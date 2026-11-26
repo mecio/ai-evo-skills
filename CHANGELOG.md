@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Allow direct-command activity notes in the Discord publisher feed: require a command when the recipe is
+  empty and render these messages without a recipe line. Cover command planning, local note emission and
+  offline publication in one integration test.
+- Add a validated activity context to ready recipe steps in both current and delegated execution, including
+  materialized `for_each` ids and explicit coordinates for plans that do not carry a session. Add the
+  best-effort `activity note --context ... --note-id ...` interface with deterministic logical-note ids,
+  explicit payload conflicts, direct-command opt-in, offline tests and runtime documentation.
+- Add a standalone Discord issue activity publisher with per-issue enablement and state, atomic delivery cursors,
+  crash reconciliation, archive+lock and restore lifecycle, guarded final deletion, an injectable REST client,
+  generic `setup-sync` integration, offline tests and operational documentation. `setup-sync` reconciles declared
+  developer-local providers, points missing values to exact guides and supports non-persistent optional skips.
+  Recipe execution remains independent of Discord availability.
 - Extend the Acme workflow recovery example with chronological supersession, explicit replacement of published
   attempts, submit-time branch OID guards, selective child-stack rebase/republication, a non-destructive squash
   preview and a separate command for abandoning local sessions. Add schemas, documentation and regression tests.

@@ -10,6 +10,60 @@
     "handoff"
   ],
   "properties": {
+    "activity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "version",
+        "issue",
+        "session",
+        "recipe",
+        "step",
+        "command",
+        "note_context"
+      ],
+      "properties": {
+        "type": {
+          "const": "ai-evo-activity-context"
+        },
+        "version": {
+          "const": "1.0"
+        },
+        "issue": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "session": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$"
+        },
+        "recipe": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "string", "minLength": 1, "maxLength": 64}
+          ]
+        },
+        "step": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*(\\.(?:[a-z][a-z0-9_]*|[0-9]+))*$"
+            }
+          ]
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "note_context": {
+          "type": "string",
+          "pattern": "^v1\\.[A-Za-z0-9_-]+$"
+        }
+      }
+    },
     "version": {
       "const": "1.0"
     },

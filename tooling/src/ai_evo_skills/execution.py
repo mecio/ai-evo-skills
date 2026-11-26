@@ -48,6 +48,24 @@ def validate_step_consistency(step: dict[str, Any]) -> None:
     recipe = 'resolved' if 'uses' in step else 'not-applicable'
     if step['handoff']['planning']['recipe'] != recipe:
         raise ExecutionError('handoff planning status does not match the plan kind')
+    if 'activity' in step:
+        from .activity import validate_context
+        try:
+            validate_context(step['activity'])
+        except ValueError as exc:
+            raise ExecutionError(str(exc)) from exc
+        expected_command = step.get('uses', step.get('command'))
+        expected_step = step.get('id')
+        if step['activity']['command'] != expected_command or step['activity']['step'] != expected_step:
+            raise ExecutionError('activity context does not match the executable command step')
+        if 'uses' in step and step['activity']['recipe'] is None:
+            raise ExecutionError('recipe steps require a recipe in the activity context')
+        if 'uses' in step and step['activity']['step'] is None:
+            raise ExecutionError('recipe steps require a step in the activity context')
+        if 'uses' not in step and step['activity']['recipe'] is not None:
+            raise ExecutionError('direct commands must not claim a recipe in the activity context')
+        if 'uses' not in step and step['activity']['step'] is not None:
+            raise ExecutionError('direct commands must not claim a recipe step in the activity context')
 
 
 class _InputPump:

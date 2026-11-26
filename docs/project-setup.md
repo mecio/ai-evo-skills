@@ -21,6 +21,7 @@ A normal installation can use a separate specification repository:
 ├── README.md
 ├── entrypoint.md
 ├── component-map.md
+├── setup.yaml                           developer-local setup requirements, without secrets
 ├── directives/
 ├── templates/
 ├── scripts/                                optional project-owned helpers
@@ -39,6 +40,15 @@ A normal installation can use a separate specification repository:
 configuration from the application repository when desired. Both may be shared across Git worktrees, while
 `.ai-evo-skills.yaml` and generated native links belong to the worktree in which the CLI runs. The CLI always
 finds that worktree with `git rev-parse --show-toplevel`.
+
+Runtime worklogs and private developer integration settings belong under `.ai-evo-work`, not in either repository.
+The optional [Discord activity publisher](discord-publisher.md) keeps only bot secrets in a global private file;
+issue enablement, thread association and delivery state live inside each issue directory and move with its archive
+lifecycle.
+
+`init` creates `.ai-evo-prj/setup.yaml` with an empty provider list. Projects may declare optional or required local
+providers there without storing their private values. Run [setup-sync](setup-sync.md) after initialization to
+reconcile safe local files, receive exact remediation links or skip an optional provider for that invocation only.
 
 Directories immediately below `skills/catalog/recipes` are public recipe entrypoints except for the two
 reserved underscore collections. `_steps` contains `ai-evo-kind: step` services, while `_iterations` contains

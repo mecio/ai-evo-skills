@@ -168,9 +168,82 @@ Version 1 supports a single iteration level. A child recipe expanded by `for_eac
 
 ### Issue activity feed
 
-For an issue workflow, `recipe advance` finds the issue and session from the planned `worklog_session_name` or `session_name` command input. When the plan cannot provide those coordinates, pass `--activity-issue <number> --activity-session <worklog_session_name>` explicitly to every `recipe advance` call. The core records recipe and command start/completion/failure events under `.ai-evo-work/issue-<number>/activity/events.jsonl` and updates `current.json`. Repeating the same transition does not duplicate its events. The activity feed is observational: a write failure is reported on stderr and does not change the recipe transition.
+For an issue workflow, `recipe advance` finds the issue and canonical session from a planned
+`worklog_session_name` or `session_name` command input. When deriving coordinates from the plan, all such
+inputs must identify the same coordinates; conflicting values are an error. When the plan has no coordinates, pass
+`--activity-issue <number> --activity-session <worklog_session_name>` explicitly to every `recipe advance`
+call. Explicit coordinates are also useful when the session is owned by the outer workflow. The session must
+contain the same final `issue-<number>` component as `--activity-issue`.
 
-During a long command, the executor can report a concise microactivity with `activity note --issue <number> --session <worklog_session_name> --recipe <recipe-name> --command <command-name> --status progress --event-id <unique-id> --message <description>`. Use `waiting` when a decision is needed and `failed` for an observed problem. The event id makes retries idempotent. This command writes only to the local worklog; external publishers consume the feed separately. Keep outputs and secrets out of activity messages.
+When coordinates are available, every `ready` step contains the same structured `activity` object in
+`current` and `delegated` mode. `command execute` preserves it in the delegated handoff. A materialized
+`for_each` step carries its indexed runtime id, such as `implement.1.cover`:
+
+```json
+{
+  "type": "ai-evo-activity-context",
+  "version": "1.0",
+  "issue": 42,
+  "session": "issue-42/attempt-01/04-implement",
+  "recipe": "acme-recipe-implement",
+  "step": "implement.1.cover",
+  "command": "acme-cmd-cover",
+  "note_context": "v1.eyJjb21tYW5kIjoiLi4uIn0"
+}
+```
+
+The fields contain coordinates and names only: they never contain command output, credentials or secrets.
+If neither the plan nor `recipe advance` supplies coordinates, the `activity` object is absent; the core does
+not infer an issue from the branch, current directory or AI response. A directly planned command follows the
+same rule. Use `command plan ... --activity-issue <number> --activity-session <session>` to opt in explicitly;
+its context has `recipe` and `step` set to `null`. Omitting those options produces no activity context.
+Notes from direct commands are stored with an empty `recipe` field and their full command name. The Discord
+publisher accepts this form and displays the command without a recipe line.
+
+During a long step, the recommended executor interface is to pass the received token rather than copying five
+coordinate fields:
+
+```sh
+./.ai-evo/bin/ai-evo-skills activity note \
+  --context "$NOTE_CONTEXT" \
+  --note-id controller-scan \
+  --status progress \
+  --message "Checking controller behavior"
+```
+
+`NOTE_CONTEXT` is the exact `step.activity.note_context` value. `--note-id` names one logical note within the
+step and uses 1–64 lowercase letters, digits, dots, underscores or hyphens. Keep the same note id and message
+when retrying or resuming the same observation. The core derives a stable `event_id` from the issue, session,
+recipe, materialized step id, command and note id. Consequently a retry is idempotent, different `for_each`
+iterations remain distinct, and multiple notes in one step use different note ids. A new workflow attempt has
+a new session and therefore a separate identity. Do not use a timestamp or fresh UUID as the only retry
+identity.
+
+The deduplication key remains `(session, event_id)`. Repeating an identical event returns the existing event.
+Reusing that key with a different message, status, command or recipe returns an explicit conflict and leaves
+both `events.jsonl` and `current.json` unchanged. In context mode the command reports
+`recorded: false`, `conflict: true` on stdout, writes the diagnostic to stderr and exits successfully so an
+observability failure does not fail the command being observed. Other feed write failures have the same
+best-effort result with `conflict: false`. Invalid caller input or an invalid context token still exits nonzero.
+The executor should surface the diagnostic and continue its primary task.
+
+The existing explicit interface remains supported for callers that already own event ids:
+`activity note --issue <number> --session <session> --recipe <recipe> --command <command> --status progress
+--event-id <stable-id> --message <description>`. It is strict: a conflicting explicit id exits nonzero. Use
+`waiting` when a decision is needed and `failed` for an observed problem. Activity messages must be concise
+descriptions, never raw command output, credentials or secrets.
+
+The core records automatic recipe and command start/completion/failure events under
+`.ai-evo-work/issue-<number>/activity/events.jsonl` and updates the reconstructible `current.json` view.
+Repeating the same transition does not duplicate its events. An automatic logger failure is reported on
+stderr and does not change the recipe transition.
+
+`recipe advance` and `activity note` write local worklog state only; neither calls Discord or any other
+external service.
+
+The optional [Discord issue activity publisher](discord-publisher.md) consumes this feed in a separate process.
+It has its own retry and recovery state under the issue worklog and is never called by `recipe advance`; recipe
+execution therefore does not depend on Discord availability.
 
 Keep the unmodified recipe plan and an ordered `results` array, initially empty. Immediately before each
 execution, pass this JSON on stdin to `.ai-evo/bin/ai-evo-skills recipe advance`:

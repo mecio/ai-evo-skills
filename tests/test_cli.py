@@ -135,11 +135,21 @@ class CliIntegrationTest(unittest.TestCase):
         with temporary:
             self.initialize(root, "codex")
             self.assertTrue((root / ".ai-evo-prj/entrypoint.md").is_file())
+            self.assertEqual('version: "1.0"\nsetups: []\n',
+                             (root / ".ai-evo-prj/setup.yaml").read_text(encoding="utf-8"))
             self.assertTrue((root / ".ai-evo-prj/skills/config/effort-profiles/abc-default.yaml").is_file())
             self.assertTrue((root / ".ai-evo-prj/skills/catalog/recipes/_steps").is_dir())
             self.assertTrue((root / ".ai-evo-prj/skills/catalog/recipes/_iterations").is_dir())
             self.assertIn("!AGENTS.md", (root / ".gitignore").read_text())
             self.assertEqual(0, self.run_cli(root, "validate").returncode)
+
+    def test_init_rejects_the_engine_checkout_as_current_project(self):
+        with tempfile.TemporaryDirectory(prefix="ai-evo-test.") as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            result = self.run_cli(root, "init", "--namespace", "abc", "--adapter", "codex")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("run init from the application Git worktree", result.stderr)
 
     def test_missing_entrypoint_is_invalid(self):
         temporary, root = self.repository()

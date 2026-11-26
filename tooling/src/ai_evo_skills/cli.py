@@ -5,8 +5,10 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,7 +25,27 @@ from .output_contract import load_output_schema, execute_structured
 from .recipe_runtime import advance_recipe, validate_recipe_snapshot
 from .naming import recipe_name_error
 from .claude_policy import normalize_claude_arguments, require_claude_grants, ClaudePolicyError
-from .activity import append as append_activity, coordinates_from_plan, observe_transition
+from .activity import (
+    ActivityConflict,
+    append as append_activity,
+    coordinates_from_plan,
+    decode_context,
+    make_context,
+    note_event_id,
+    observe_transition,
+    validate_coordinates,
+)
+from .discord_client import DiscordClientError, DiscordRestClient
+from .discord_publisher import (
+    DiscordPublisher,
+    PublisherError,
+    can_delete_archived,
+    load_secrets,
+    publisher_lock,
+    resolve_worklog_root,
+    validate_local_workspace,
+)
+from .setup_sync import SetupSyncError, render_report as render_setup_report, synchronize as synchronize_setup
 
 PROTOCOL_VERSION = "1.0"
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -1227,7 +1249,10 @@ def cmd_init(args: argparse.Namespace) -> None:
     if len(args.adapter) != len(set(args.adapter)):
         raise EvoError("each adapter may be enabled only once")
     if not engine.is_dir():
-        raise EvoError(f"{engine}: create the engine symlink before init")
+        raise EvoError(
+            f"{engine}: missing project engine link; run init from the application Git worktree, "
+            "not from inside the AI Evo engine checkout"
+        )
     targets = []
     entrypoint_paths: list[str] = []
     entries_to_create: list[tuple[Path, Path]] = []
@@ -1269,6 +1294,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         (project / "entrypoint.md", engine / "templates/project/entrypoint.tpl.md"),
         (project / "component-map.md", engine / "templates/project/component-map.tpl.md"),
         (project / "README.md", engine / "templates/project/README.tpl.md"),
+        (project / "setup.yaml", engine / "templates/project/setup.tpl.yaml"),
         (project / "directives/README.md", engine / "templates/directives/README.tpl.md"),
     ]
     profile_template = engine / "templates/skills/effort-profile.tpl.yaml"
@@ -1502,6 +1528,8 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
 
 
 def cmd_command_plan(args: argparse.Namespace) -> None:
+    if (args.activity_issue is None) != (args.activity_session is None):
+        raise EvoError('--activity-issue and --activity-session must be supplied together')
     context = validated_context()
     skill = context.registry.get(args.name)
     if not skill or skill.kind != "command":
@@ -1514,6 +1542,12 @@ def cmd_command_plan(args: argparse.Namespace) -> None:
         "application": command_application(context, skill, args.profile, args.adapter),
         "handoff": resolved_handoff(skill, recipe=False),
     }
+    if args.activity_issue is not None:
+        try:
+            issue, session = validate_coordinates(args.activity_issue, args.activity_session)
+            payload['activity'] = make_context(issue, session, None, None, skill.name)
+        except ValueError as exc:
+            raise EvoError(str(exc)) from exc
     print(json.dumps(payload, indent=2))
 
 
@@ -1524,9 +1558,12 @@ def cmd_recipe_advance(args: argparse.Namespace) -> None:
         request = json.load(sys.stdin)
     except (ValueError, OSError) as exc:
         raise EvoError(f"invalid recipe runtime JSON: {exc}") from exc
-    transition = advance_recipe(request)
-    coordinates = ((args.activity_issue, args.activity_session) if args.activity_issue is not None
-                   else coordinates_from_plan(request['plan']))
+    try:
+        coordinates = (validate_coordinates(args.activity_issue, args.activity_session)
+                       if args.activity_issue is not None else coordinates_from_plan(request['plan']))
+    except ValueError as exc:
+        raise EvoError(str(exc)) from exc
+    transition = advance_recipe(request, activity_coordinates=coordinates)
     if coordinates is not None:
         try:
             observe_transition(Path.cwd(), coordinates[0], coordinates[1], request, transition)
@@ -1538,9 +1575,125 @@ def cmd_recipe_advance(args: argparse.Namespace) -> None:
 
 
 def cmd_activity_note(args: argparse.Namespace) -> None:
+    if args.context:
+        supplied = [args.issue, args.session, args.recipe, args.command]
+        if any(value is not None for value in supplied):
+            raise EvoError('--context cannot be combined with --issue, --session, --recipe or --command')
+        if bool(args.note_id) == bool(args.event_id):
+            raise EvoError('--context requires exactly one of --note-id or --event-id')
+        try:
+            context = decode_context(args.context)
+            event_id = args.event_id or note_event_id(context, args.note_id)
+        except ValueError as exc:
+            raise EvoError(str(exc)) from exc
+        if not args.message.strip() or len(args.message) > 500:
+            raise EvoError('activity must contain 1-500 characters')
+        if not event_id or len(event_id) > 300:
+            raise EvoError('invalid event id')
+        try:
+            event = append_activity(
+                Path.cwd(), context['issue'], context['session'], context['recipe'] or '',
+                context['command'], args.message, args.status, event_id,
+            )
+        except (ActivityConflict, OSError, ValueError, KeyError) as exc:
+            print(f'activity note failed: {exc}', file=sys.stderr)
+            print(json.dumps({
+                'type': 'ai-evo-activity-note-result', 'version': '1.0',
+                'recorded': False, 'conflict': isinstance(exc, ActivityConflict),
+                'event_id': event_id, 'error': str(exc),
+            }, ensure_ascii=False, indent=2))
+            return
+        print(json.dumps({
+            'type': 'ai-evo-activity-note-result', 'version': '1.0',
+            'recorded': True, 'conflict': False, 'event_id': event_id, 'event': event,
+        }, ensure_ascii=False, indent=2))
+        return
+    if args.note_id:
+        raise EvoError('--note-id requires --context')
+    missing = [name for name in ('issue', 'session', 'recipe', 'event_id')
+               if getattr(args, name) is None]
+    if missing:
+        raise EvoError('legacy activity note requires ' + ', '.join('--' + name.replace('_', '-') for name in missing))
     event = append_activity(Path.cwd(), args.issue, args.session, args.recipe,
                             args.command or '', args.message, args.status, args.event_id)
     print(json.dumps(event, ensure_ascii=False, indent=2))
+
+
+def _discord_publisher(root: Path) -> DiscordPublisher:
+    secrets = load_secrets(root)
+    return DiscordPublisher(root, DiscordRestClient(secrets["bot_token"]))
+
+
+def cmd_setup_sync(args: argparse.Namespace) -> None:
+    def decide(requirement, result) -> str:
+        print(f"{result.status.upper():<9}{requirement.id}: {result.message}", file=sys.stderr)
+        options = "[i]nstructions, [s]kip for this run, [q]uit" if not requirement.required else "[i]nstructions, [q]uit"
+        while True:
+            choice = input(f"Choose {options}: ").strip().lower()
+            if choice in {"i", "instructions"}:
+                return "instructions"
+            if not requirement.required and choice in {"s", "skip"}:
+                return "skip"
+            if choice in {"q", "quit"}:
+                return "stop"
+    report = synchronize_setup(Path.cwd(), skipped=set(args.skip), decide=decide if sys.stdin.isatty() else None)
+    print(render_setup_report(report), end="")
+    if report.exit_code:
+        raise SystemExit(report.exit_code)
+
+
+def cmd_discord_publisher_once(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(Path.cwd())
+    with publisher_lock(root):
+        report = _discord_publisher(root).process_once()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["errors"]:
+        raise SystemExit(1)
+
+
+def cmd_discord_publisher_run(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(Path.cwd())
+    stopped = threading.Event()
+
+    def stop(_signum, _frame) -> None:
+        stopped.set()
+
+    previous = {number: signal.signal(number, stop) for number in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        with publisher_lock(root):
+            publisher = _discord_publisher(root)
+            delay = args.interval
+            while not stopped.is_set():
+                report = publisher.process_once()
+                if report["actions"] or report["sent"] or report["reconciled"]:
+                    print(json.dumps(report, ensure_ascii=False), flush=True)
+                if report["errors"]:
+                    print(json.dumps({"discord_publisher_errors": report["errors"]}, ensure_ascii=False),
+                          file=sys.stderr, flush=True)
+                    delay = min(args.max_backoff, max(args.interval, delay * 2))
+                else:
+                    delay = args.interval
+                stopped.wait(delay)
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def cmd_discord_publisher_check(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(Path.cwd())
+    report = validate_local_workspace(root)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["errors"]:
+        raise SystemExit(1)
+
+
+def cmd_discord_publisher_can_delete(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(Path.cwd())
+    allowed, reason = can_delete_archived(root, args.issue)
+    print(json.dumps({"schema_version": 1, "issue": args.issue, "allowed": allowed, "reason": reason},
+                     ensure_ascii=False, indent=2))
+    if not allowed:
+        raise SystemExit(1)
 
 
 def cmd_recipe_recover(args: argparse.Namespace) -> None:
@@ -1758,13 +1911,27 @@ def parser() -> argparse.ArgumentParser:
     profile = sub.add_parser("profile"); profile_sub = profile.add_subparsers(dest="profile_command", required=True)
     resolve = profile_sub.add_parser("resolve"); resolve.add_argument("--adapter", required=True); resolve.add_argument("--ai-effort-profile", dest="profile"); resolve.set_defaults(func=cmd_profile_resolve)
     command_root = sub.add_parser("command"); command_sub = command_root.add_subparsers(dest="command_command", required=True)
-    command_plan = command_sub.add_parser("plan"); command_plan.add_argument("name"); command_plan.add_argument("--adapter", required=True); command_plan.add_argument("--ai-effort-profile", dest="profile"); command_plan.add_argument("--input", action="append", default=[]); command_plan.set_defaults(func=cmd_command_plan)
+    command_plan = command_sub.add_parser("plan"); command_plan.add_argument("name"); command_plan.add_argument("--adapter", required=True); command_plan.add_argument("--ai-effort-profile", dest="profile"); command_plan.add_argument("--input", action="append", default=[]); command_plan.add_argument("--activity-issue", type=int); command_plan.add_argument("--activity-session"); command_plan.set_defaults(func=cmd_command_plan)
     execute = command_sub.add_parser("execute"); execute.add_argument("--resume-session"); execute.add_argument("--correction", action="store_true"); execute.add_argument("--timeout", type=positive_timeout, default=900.0); execute.add_argument("--artifacts-dir"); execute.set_defaults(func=cmd_command_execute)
     recipe_root = sub.add_parser("recipe"); recipe_sub = recipe_root.add_subparsers(dest="recipe_command", required=True)
     plan = recipe_sub.add_parser("plan"); plan.add_argument("name"); plan.add_argument("--adapter", required=True); plan.add_argument("--ai-effort-profile", dest="profile"); plan.add_argument("--input", action="append", default=[]); plan.set_defaults(func=cmd_recipe_plan)
     advance = recipe_sub.add_parser("advance"); advance.add_argument("--activity-issue", type=int); advance.add_argument("--activity-session"); advance.set_defaults(func=cmd_recipe_advance)
     activity_root = sub.add_parser("activity"); activity_sub = activity_root.add_subparsers(dest="activity_command", required=True)
-    note = activity_sub.add_parser("note"); note.add_argument("--issue", type=int, required=True); note.add_argument("--session", required=True); note.add_argument("--recipe", required=True); note.add_argument("--command"); note.add_argument("--status", choices=("progress", "waiting", "failed"), default="progress"); note.add_argument("--event-id", required=True); note.add_argument("--message", required=True); note.set_defaults(func=cmd_activity_note)
+    note = activity_sub.add_parser("note"); note.add_argument("--context"); note.add_argument("--note-id"); note.add_argument("--issue", type=int); note.add_argument("--session"); note.add_argument("--recipe"); note.add_argument("--command"); note.add_argument("--status", choices=("progress", "waiting", "failed"), default="progress"); note.add_argument("--event-id"); note.add_argument("--message", required=True); note.set_defaults(func=cmd_activity_note)
+    setup_sync = sub.add_parser("setup-sync")
+    setup_sync.add_argument("--skip", action="append", default=[])
+    setup_sync.set_defaults(func=cmd_setup_sync)
+    discord = sub.add_parser("discord-publisher")
+    discord_sub = discord.add_subparsers(dest="discord_publisher_command", required=True)
+    discord_once = discord_sub.add_parser("once"); discord_once.set_defaults(func=cmd_discord_publisher_once)
+    discord_run = discord_sub.add_parser("run")
+    discord_run.add_argument("--interval", type=positive_timeout, default=5.0)
+    discord_run.add_argument("--max-backoff", type=positive_timeout, default=60.0)
+    discord_run.set_defaults(func=cmd_discord_publisher_run)
+    discord_check = discord_sub.add_parser("check"); discord_check.set_defaults(func=cmd_discord_publisher_check)
+    discord_delete = discord_sub.add_parser("can-delete")
+    discord_delete.add_argument("--issue", type=int, required=True)
+    discord_delete.set_defaults(func=cmd_discord_publisher_can_delete)
     recover = recipe_sub.add_parser("recover")
     recover.add_argument("--source-state", required=True)
     recover.add_argument("--plan", required=True)
@@ -1782,7 +1949,8 @@ def main() -> None:
         if os.environ.get("AI_EVO_EXECUTION_HANDOFF") == "resolved" and args.func in (cmd_command_plan, cmd_recipe_plan, cmd_command_execute, cmd_recipe_advance, cmd_recipe_recover):
             raise EvoError("handoff is already resolved: execute the supplied task without planning or delegating again")
         args.func(args)
-    except (EvoError, ExecutionError, ProcessTreeError, OSError, KeyError) as exc:
+    except (EvoError, ExecutionError, ActivityConflict, ProcessTreeError, PublisherError, DiscordClientError, SetupSyncError,
+            OSError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(124 if isinstance(exc, ExecutionTimeout) else 1) from exc
 

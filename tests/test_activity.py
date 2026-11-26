@@ -1,15 +1,39 @@
+import copy
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from argparse import Namespace
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from ai_evo_skills.activity import append, coordinates_from_plan, observe_transition
+import test_cli as fixtures
+from ai_evo_skills.activity import (
+    ActivityConflict,
+    append,
+    coordinates_from_plan,
+    decode_context,
+    make_context,
+    note_event_id,
+    observe_transition,
+)
+from ai_evo_skills.cli import cmd_activity_note, cmd_recipe_advance
+from ai_evo_skills.discord_publisher import DiscordPublisher
+from ai_evo_skills.execution import validate_plan
+from ai_evo_skills.recipe_runtime import advance_recipe
+from test_discord_publisher import FakeDiscord
 
 
 class ActivityTest(unittest.TestCase):
+    repository = fixtures.CliIntegrationTest.repository
+    initialize = fixtures.CliIntegrationTest.initialize
+    add_command = fixtures.CliIntegrationTest.add_command
+    run_cli = fixtures.CliIntegrationTest.run_cli
+
     def test_note_ids_are_scoped_to_session(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -21,6 +45,43 @@ class ActivityTest(unittest.TestCase):
                             'Seconda attività', 'progress', 'note-1')
             self.assertEqual(1, first['sequence'])
             self.assertEqual(2, second['sequence'])
+
+    def test_reused_event_id_with_changed_payload_is_a_conflict(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / '.ai-evo').mkdir()
+            (root / '.ai-evo-work').mkdir()
+            arguments = (root, 42, 'issue-42/attempt-01/a', 'enabu-recipe-02-analyze',
+                         'enabu-cmd-analyze', 'Prima attività', 'progress', 'note-1')
+            original = append(*arguments)
+            self.assertEqual(original, append(*arguments))
+            events_path = root / '.ai-evo-work/issue-42/activity/events.jsonl'
+            before = events_path.read_bytes()
+            with self.assertRaisesRegex(ActivityConflict, 'event conflict'):
+                append(*arguments[:-3], 'Contenuto cambiato', 'progress', 'note-1')
+            self.assertEqual(before, events_path.read_bytes())
+            self.assertEqual(original, json.loads((events_path.parent / 'current.json').read_text()))
+
+    def test_context_token_and_logical_note_identity_are_stable_and_distinct(self):
+        session = 'issue-42/attempt-01/04-implement'
+        first = make_context(42, session, 'enabu-recipe-04-implement',
+                             'items.0.apply', 'enabu-cmd-apply')
+        resumed = make_context(42, session, 'enabu-recipe-04-implement',
+                               'items.0.apply', 'enabu-cmd-apply')
+        next_iteration = make_context(42, session, 'enabu-recipe-04-implement',
+                                      'items.1.apply', 'enabu-cmd-apply')
+        self.assertEqual(first, resumed)
+        self.assertEqual(first, decode_context(first['note_context']))
+        self.assertEqual(note_event_id(first, 'controller-scan'),
+                         note_event_id(resumed, 'controller-scan'))
+        self.assertNotEqual(note_event_id(first, 'controller-scan'),
+                            note_event_id(first, 'model-scan'))
+        self.assertNotEqual(note_event_id(first, 'controller-scan'),
+                            note_event_id(next_iteration, 'controller-scan'))
+        next_attempt = make_context(42, 'issue-42/attempt-02/04-implement',
+                                    'enabu-recipe-04-implement', 'items.0.apply', 'enabu-cmd-apply')
+        self.assertNotEqual(note_event_id(first, 'controller-scan'),
+                            note_event_id(next_attempt, 'controller-scan'))
 
     def test_iterated_step_completion_keeps_command(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -60,12 +121,185 @@ class ActivityTest(unittest.TestCase):
             self.assertEqual('Verifica controller', event['activity'])
             self.assertTrue((root / '.ai-evo-work/issue-42/activity/current.json').is_file())
 
+    def test_context_note_is_best_effort_and_reports_conflicts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / '.ai-evo').mkdir()
+            (root / '.ai-evo-work').mkdir()
+            context = make_context(
+                42, 'issue-42/attempt-01/02-analyze', 'enabu-recipe-02-analyze',
+                'analyze', 'enabu-cmd-analyze',
+            )
+            command = [
+                sys.executable, '-m', 'ai_evo_skills.cli', 'activity', 'note',
+                '--context', context['note_context'], '--note-id', 'controller-scan',
+                '--message', 'Verifica controller',
+            ]
+            environment = {**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1] / 'tooling/src')}
+            first = subprocess.run(command, cwd=root, env=environment, capture_output=True, text=True)
+            self.assertEqual(0, first.returncode, first.stderr)
+            self.assertTrue(json.loads(first.stdout)['recorded'])
+            second = subprocess.run(
+                [*command[:-1], 'Messaggio incompatibile'], cwd=root, env=environment,
+                capture_output=True, text=True,
+            )
+            self.assertEqual(0, second.returncode, second.stderr)
+            result = json.loads(second.stdout)
+            self.assertFalse(result['recorded'])
+            self.assertTrue(result['conflict'])
+            self.assertIn('activity note failed', second.stderr)
+            events = (root / '.ai-evo-work/issue-42/activity/events.jsonl').read_text().splitlines()
+            self.assertEqual(1, len(events))
+
+    def test_context_note_write_error_is_visible_but_nonblocking(self):
+        context = make_context(
+            42, 'issue-42/attempt-01/02-analyze', 'enabu-recipe-02-analyze',
+            'analyze', 'enabu-cmd-analyze',
+        )
+        args = Namespace(
+            context=context['note_context'], note_id='controller-scan', event_id=None,
+            issue=None, session=None, recipe=None, command=None,
+            status='progress', message='Verifica controller',
+        )
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch('ai_evo_skills.cli.append_activity', side_effect=OSError('disk full')), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            cmd_activity_note(args)
+        self.assertFalse(json.loads(stdout.getvalue())['recorded'])
+        self.assertIn('disk full', stderr.getvalue())
+
     def test_coordinates_use_nested_issue_and_session(self):
         plan = {'execution': {'steps': [{'id': 'record', 'with': {
             'session_name': 'issue-10/attempt-01/subissues/issue-42/04-implement-attempt-01',
         }}]}}
         self.assertEqual((42, 'issue-10/attempt-01/subissues/issue-42/04-implement-attempt-01'),
                          coordinates_from_plan(plan))
+
+    def test_conflicting_plan_coordinates_are_rejected(self):
+        plan = {'execution': {'steps': [
+            {'id': 'one', 'with': {'session_name': 'issue-41/attempt-01/a'}},
+            {'id': 'two', 'with': {'worklog_session_name': 'issue-42/attempt-01/b'}},
+        ]}}
+        with self.assertRaisesRegex(ValueError, 'conflicting activity coordinates'):
+            coordinates_from_plan(plan)
+
+    def test_ready_context_has_current_delegated_parity_and_no_guessing(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, 'codex')
+            (root / '.ai-evo-work').mkdir()
+            self.add_command(root)
+            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+            self.assertEqual(0, result.returncode, result.stderr)
+            base = json.loads(result.stdout)
+            base.pop('version')
+            base.pop('command')
+            base.update({'id': 'inspect', 'uses': 'abc-inspect'})
+            base['handoff']['planning']['recipe'] = 'resolved'
+
+            def plan(step):
+                return {
+                    'version': '1.0', 'recipe': 'abc-recipe-flow',
+                    'profile': step['application']['profile'],
+                    'execution': {'mode': 'sequential', 'failure': 'fail-fast', 'steps': [step]},
+                    'result': {'type': 'ai-evo-step-output', 'step': 'inspect'},
+                }
+
+            session = 'issue-42/attempt-01/inspect'
+            current_step = copy.deepcopy(base)
+            current_step['with'] = {'session_name': session}
+            current = advance_recipe({'plan': plan(current_step), 'results': []})
+            delegated_step = copy.deepcopy(current_step)
+            delegated_step['application']['mode'] = 'delegated'
+            delegated = advance_recipe({'plan': plan(delegated_step), 'results': []})
+            self.assertEqual(current['step']['activity'], delegated['step']['activity'])
+            self.assertEqual({
+                'issue': 42, 'session': session, 'recipe': 'abc-recipe-flow',
+                'step': 'inspect', 'command': 'abc-inspect',
+            }, {key: current['step']['activity'][key]
+                for key in ('issue', 'session', 'recipe', 'step', 'command')})
+            validate_plan(delegated['step'])
+            note = self.run_cli(
+                root, 'activity', 'note',
+                '--context', current['step']['activity']['note_context'],
+                '--note-id', 'inspection-progress', '--message', 'Inspecting the target',
+            )
+            self.assertEqual(0, note.returncode, note.stderr)
+            self.assertTrue(json.loads(note.stdout)['recorded'], note.stderr + note.stdout)
+            self.assertTrue((root / '.ai-evo-work/issue-42/activity/events.jsonl').is_file())
+
+            without_coordinates = copy.deepcopy(base)
+            without_coordinates['with'] = {}
+            no_activity = advance_recipe({'plan': plan(without_coordinates), 'results': []})
+            self.assertNotIn('activity', no_activity['step'])
+            explicit = advance_recipe(
+                {'plan': plan(without_coordinates), 'results': []},
+                activity_coordinates=(42, session),
+            )
+            self.assertEqual(session, explicit['step']['activity']['session'])
+
+    def test_direct_command_uses_only_explicit_activity_coordinates(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, 'codex')
+            self.add_command(root)
+            plain = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+            self.assertNotIn('activity', json.loads(plain.stdout))
+            planned = self.run_cli(
+                root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
+                '--activity-issue', '42', '--activity-session', 'issue-42/attempt-01/direct',
+            )
+            self.assertEqual(0, planned.returncode, planned.stderr)
+            activity = json.loads(planned.stdout)['activity']
+            self.assertIsNone(activity['recipe'])
+            self.assertIsNone(activity['step'])
+
+    def test_direct_command_note_reaches_discord_publisher_offline(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, 'codex')
+            self.add_command(root)
+            work = root / '.ai-evo-work'
+            work.mkdir()
+            planned = self.run_cli(
+                root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
+                '--activity-issue', '42', '--activity-session', 'issue-42/attempt-01/direct',
+            )
+            self.assertEqual(0, planned.returncode, planned.stderr)
+            context = json.loads(planned.stdout)['activity']
+            note = self.run_cli(
+                root, 'activity', 'note', '--context', context['note_context'],
+                '--note-id', 'inspection', '--message', 'Checking the target',
+            )
+            self.assertEqual(0, note.returncode, note.stderr)
+            self.assertTrue(json.loads(note.stdout)['recorded'], note.stdout)
+            event = json.loads((work / 'issue-42/activity/events.jsonl').read_text().splitlines()[0])
+            self.assertEqual('', event['recipe'])
+            config = work / 'issue-42/discord/config.json'
+            config.parent.mkdir()
+            config.write_text(json.dumps({
+                'schema_version': 1, 'enabled': True, 'channel_id': '200000000000000000',
+            }))
+            fake = FakeDiscord()
+            report = DiscordPublisher(work, fake).process_once()
+            self.assertEqual((1, []), (report['sent'], report['errors']))
+            message = next(iter(fake.messages.values()))[0]['content']
+            self.assertIn('Command: `abc-inspect`', message)
+            self.assertNotIn('Recipe:', message)
+
+    def test_automatic_logger_error_does_not_change_recipe_transition(self):
+        request = {'plan': {'recipe': 'abc-recipe-flow'}, 'results': []}
+        transition = {'type': 'ai-evo-recipe-transition', 'version': '1.0',
+                      'status': 'ready', 'step': {'id': 'inspect'}}
+        args = Namespace(activity_issue=42, activity_session='issue-42/attempt-01/inspect')
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch('ai_evo_skills.cli.advance_recipe', return_value=transition), \
+                patch('ai_evo_skills.cli.observe_transition', side_effect=OSError('disk full')), \
+                patch('sys.stdin', io.StringIO(json.dumps(request))), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            cmd_recipe_advance(args)
+        self.assertEqual(transition, json.loads(stdout.getvalue()))
+        self.assertIn('activity logging failed: disk full', stderr.getvalue())
 
     def test_recipe_command_progress_and_retry(self):
         with tempfile.TemporaryDirectory() as temporary:

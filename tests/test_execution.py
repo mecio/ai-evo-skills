@@ -11,6 +11,7 @@ import unittest
 
 import yaml
 import test_cli as fixtures
+from ai_evo_skills.activity import make_context
 
 
 class ExecutionTest(unittest.TestCase):
@@ -101,12 +102,17 @@ class ExecutionTest(unittest.TestCase):
             self.assertNotEqual(0, launcher_guard.returncode)
             self.assertIn('handoff is already resolved', launcher_guard.stderr)
             step = self.command_plan(root)
+            step['activity'] = make_context(
+                42, 'issue-42/attempt-01/direct', None, None, step['command']
+            )
             # Removing the catalog proves execute does not invoke the planner again.
             Path(step['skill_path']).unlink()
             probe = '''import json, os, subprocess, sys
 payload = json.load(sys.stdin)
 assert payload['plan']['handoff']['allow_planning'] is False
 assert payload['plan']['handoff']['planning']['command'] == 'resolved'
+assert payload['plan']['activity']['issue'] == 42
+assert payload['plan']['activity']['session'] == 'issue-42/attempt-01/direct'
 assert os.getcwd() == payload['plan']['application']['working_directory']
 assert os.environ['AI_EVO_EXECUTION_HANDOFF'] == 'resolved'
 for operation in ('command', 'recipe'):

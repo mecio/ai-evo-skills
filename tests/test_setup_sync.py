@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from ai_evo_skills.setup_sync import SetupSyncError, synchronize, workspace_root
+
+
+class SetupSyncTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / ".ai-evo").mkdir()
+        (self.root / ".ai-evo-prj").mkdir()
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def manifest(self, *, required: bool = False) -> None:
+        (self.root / ".ai-evo-prj/setup.yaml").write_text(
+            f'version: "1.0"\nsetups:\n  - id: discord-publisher\n    required: {str(required).lower()}\n',
+            encoding="utf-8",
+        )
+
+    def invoke(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "ai_evo_skills.cli", "setup-sync", *arguments],
+            cwd=self.root, text=True, capture_output=True, check=False,
+        )
+
+    def test_skip_is_current_run_only_and_writes_nothing(self) -> None:
+        self.manifest()
+        skipped = synchronize(self.root, skipped={"discord-publisher"})
+        self.assertEqual((0, "skipped"), (skipped.exit_code, skipped.results[0].status))
+        self.assertFalse((self.root / ".ai-evo-work").exists())
+        next_run = synchronize(self.root)
+        self.assertEqual((2, "missing"), (next_run.exit_code, next_run.results[0].status))
+        self.assertTrue((self.root / ".ai-evo-work/discord/secrets.json").is_file())
+
+    def test_cli_skip_exits_successfully_without_state_or_secret_files(self) -> None:
+        self.manifest()
+        result = self.invoke("--skip", "discord-publisher")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("SKIPPED  discord-publisher: skipped for this run", result.stdout)
+        self.assertIn("analysis may continue", result.stdout)
+        self.assertFalse((self.root / ".ai-evo-work").exists())
+
+    def test_missing_setup_prepares_secure_skeleton_and_points_to_guide(self) -> None:
+        self.manifest()
+        result = self.invoke()
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("MISSING  discord-publisher", result.stdout)
+        self.assertIn(".ai-evo/docs/discord-publisher.md#discord-bot-token", result.stdout)
+        directory = self.root / ".ai-evo-work/discord"
+        path = directory / "secrets.json"
+        self.assertEqual({"schema_version": 1, "bot_token": None}, json.loads(path.read_text(encoding="utf-8")))
+        self.assertEqual((0o700, 0o600), (directory.stat().st_mode & 0o777, path.stat().st_mode & 0o777))
+
+    def test_completed_setup_repairs_permissions_and_becomes_ready(self) -> None:
+        self.manifest()
+        self.invoke()
+        directory = self.root / ".ai-evo-work/discord"
+        path = directory / "secrets.json"
+        path.write_text(json.dumps({"schema_version": 1, "bot_token": "private"}), encoding="utf-8")
+        directory.chmod(0o755)
+        path.chmod(0o644)
+        result = self.invoke()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("FIXED", result.stdout)
+        self.assertIn("analysis may continue", result.stdout)
+        self.assertNotIn("private", result.stdout)
+        self.assertEqual((0o700, 0o600), (directory.stat().st_mode & 0o777, path.stat().st_mode & 0o777))
+
+    def test_explicit_skip_does_not_repair_existing_files(self) -> None:
+        self.manifest()
+        directory = self.root / ".ai-evo-work/discord"
+        directory.mkdir(parents=True, mode=0o755)
+        path = directory / "secrets.json"
+        path.write_text(json.dumps({"schema_version": 1, "bot_token": "private"}), encoding="utf-8")
+        path.chmod(0o644)
+        result = self.invoke("--skip", "discord-publisher")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual((0o755, 0o644), (directory.stat().st_mode & 0o777, path.stat().st_mode & 0o777))
+
+    def test_required_setup_cannot_be_skipped(self) -> None:
+        self.manifest(required=True)
+        with self.assertRaisesRegex(SetupSyncError, "cannot be skipped"):
+            synchronize(self.root, skipped={"discord-publisher"})
+
+    def test_enabled_issue_auto_detects_discord_without_manifest(self) -> None:
+        config = self.root / ".ai-evo-work/issue-42/discord/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({
+            "schema_version": 1, "enabled": True, "channel_id": "200000000000000000",
+        }), encoding="utf-8")
+        report = synchronize(self.root, skipped={"discord-publisher"})
+        self.assertEqual("skipped", report.results[0].status)
+        self.assertFalse((self.root / ".ai-evo-work/discord").exists())
+
+    def test_no_declared_or_detected_setup_is_ready_without_writes(self) -> None:
+        report = synchronize(self.root)
+        self.assertEqual((0, []), (report.exit_code, report.results))
+        self.assertFalse((self.root / ".ai-evo-work").exists())
+
+    def test_explicit_known_skip_is_valid_before_provider_is_declared(self) -> None:
+        report = synchronize(self.root, skipped={"discord-publisher"})
+        self.assertEqual((0, "skipped"), (report.exit_code, report.results[0].status))
+        self.assertFalse((self.root / ".ai-evo-work").exists())
+
+    def test_discovery_does_not_cross_a_nested_git_worktree_boundary(self) -> None:
+        nested = self.root / "vendor/engine"
+        (nested / ".git").mkdir(parents=True)
+        (nested / "bin").mkdir()
+        with self.assertRaisesRegex(SetupSyncError, "not from inside .ai-evo"):
+            workspace_root(nested / "bin")
+
+
+if __name__ == "__main__":
+    unittest.main()

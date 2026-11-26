@@ -6,6 +6,7 @@ import unittest
 import yaml
 
 import test_cli as fixtures
+from ai_evo_skills.activity import note_event_id
 from ai_evo_skills.execution import ExecutionError
 from ai_evo_skills.recipe_runtime import advance_recipe
 
@@ -136,9 +137,17 @@ class RecipeForEachTest(unittest.TestCase):
         with self.project() as (root, path, data):
             plan = self.plan(root, path, data)
             records = [self.result('produce', '["a","b"]'), self.result('items.0.apply', 'a')]
-            first = advance_recipe({'plan': plan, 'results': records})
-            second = advance_recipe({'plan': deepcopy(plan), 'results': deepcopy(records)})
+            coordinates = (42, 'issue-42/attempt-01/iterate')
+            first = advance_recipe({'plan': plan, 'results': records}, coordinates)
+            second = advance_recipe(
+                {'plan': deepcopy(plan), 'results': deepcopy(records)}, coordinates
+            )
             self.assertEqual(first, second)
+            self.assertEqual('items.1.apply', first['step']['activity']['step'])
+            self.assertEqual(
+                note_event_id(first['step']['activity'], 'apply-item'),
+                note_event_id(second['step']['activity'], 'apply-item'),
+            )
             failed = {'step': 'items.1.apply', 'status': 'failed', 'exit_code': 17}
             self.assertEqual('failed', advance_recipe({'plan': plan, 'results': records + [failed]})['status'])
             with self.assertRaises(ExecutionError):

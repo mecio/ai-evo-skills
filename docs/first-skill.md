@@ -22,12 +22,17 @@ cd /path/to/project
 ln -s /chosen/path/ai-evo-skills .ai-evo
 uv sync --frozen --project .ai-evo
 ./.ai-evo/bin/ai-evo-skills init --namespace acme --adapter codex --adapter claude
+./.ai-evo/bin/ai-evo-skills setup-sync
 ```
 
 Enable only the adapters you use. The namespace must contain 3–6 lowercase ASCII letters; all examples below
 use `acme`. `init` creates `.ai-evo-prj`, project configuration and missing client entrypoints. An existing
 `AGENTS.md` must already reference `.ai-evo-prj/entrypoint.md`; initialization checks it. Existing
 `CLAUDE.md` files are accepted without that reference, and both files preserve their contents.
+
+`setup-sync` checks developer-local prerequisites declared by the project. The initial manifest is empty, so a new
+project reports ready without creating `.ai-evo-work`. Optional integrations can be skipped for the current run;
+missing non-skipped values stop with an exact guide link. See [developer-local setup](setup-sync.md).
 
 The generated catalog separates public entrypoints from recipe internals. Commands live under
 `skills/catalog/commands`, shared recipes directly under `skills/catalog/recipes`, recipe-only steps under

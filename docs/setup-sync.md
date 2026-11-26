@@ -1,0 +1,60 @@
+# Developer-local setup synchronization
+
+[Back to the README](../README.md)
+
+`setup-sync` reconciles developer-local prerequisites without mixing them with project initialization or skill
+publication. `init` creates the shared project structure; `setup-sync` checks the private environment under
+`.ai-evo-work`; ordinary `sync` continues to publish skills only.
+
+Run it after `init` and whenever local integrations or credentials change:
+
+```sh
+.ai-evo/bin/ai-evo-skills setup-sync
+```
+
+Invoke the launcher while the current directory is the application project root or one of its ordinary
+subdirectories. Do not `cd .ai-evo/bin`: discovery stops at the first Git-worktree boundary and refuses to operate
+from inside the engine checkout, preventing setup from targeting the wrong repository.
+
+The project declares expected providers in `.ai-evo-prj/setup.yaml`:
+
+```yaml
+version: "1.0"
+setups:
+  - id: discord-publisher
+    required: false
+```
+
+`init` creates an empty manifest. Providers may also activate themselves from local evidence; for example, an
+enabled issue Discord configuration makes the Discord provider applicable even when it is absent from the manifest.
+The manifest contains no secrets. Provider-specific private values remain under `.ai-evo-work`.
+
+## Results and repair
+
+The command reports one of these states for each applicable provider:
+
+- `READY`: complete and valid;
+- `FIXED`: safe directories or permission modes were reconciled;
+- `MISSING`: user input is required, followed by an exact guide anchor;
+- `INVALID`: existing data cannot be repaired without an explicit user decision;
+- `SKIPPED`: an optional provider was skipped for this invocation only.
+
+For a missing optional provider in an interactive terminal, choose instructions, skip for this run or stop. Choosing
+instructions prepares safe directories and skeleton files, then reports the value to complete and its guide. A
+non-interactive invocation prepares the same safe skeleton and exits incomplete unless the provider is skipped:
+
+```sh
+.ai-evo/bin/ai-evo-skills setup-sync --skip discord-publisher
+```
+
+Skip is deliberately ephemeral. It writes no preference, log, setup state, directory or secret file and performs no
+repair or inspection for that provider. An explicit skip of a known provider is valid even before the provider is
+declared or auto-detected, which lets a fresh checkout continue without creating its files. The next invocation
+checks normally again. A provider declared with `required: true` cannot be skipped.
+
+Exit status is `0` when every provider is ready, fixed or skipped for this run; `2` when user input remains missing;
+and `1` for invalid configuration or an operational error. This lets an outer workflow continue analysis after an
+explicit optional skip while stopping with actionable instructions otherwise.
+
+`setup-sync` never invents a secret, sends it to a service, prints it, or stores a skip decision. Add future local
+setup types as providers behind this command instead of adding provider-specific setup commands.

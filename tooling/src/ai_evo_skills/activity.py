@@ -1,13 +1,121 @@
 """Issue activity feed for recipe and command progress."""
 from __future__ import annotations
 
+import base64
+import binascii
 import fcntl
+import hashlib
 import json
 import os
 import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+SESSION_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,255}')
+STEP_RE = re.compile(r'[a-z][a-z0-9_]*(?:\.(?:[a-z][a-z0-9_]*|[0-9]+))*')
+NOTE_ID_RE = re.compile(r'[a-z0-9][a-z0-9._-]{0,63}')
+
+
+class ActivityConflict(ValueError):
+    """A session-scoped event id was reused with a different payload."""
+
+
+def _issue_from_session(session: str) -> int | None:
+    issues = re.findall(r'(?:^|/)issue-([1-9][0-9]*)(?:/|$)', session)
+    return int(issues[-1]) if issues else None
+
+
+def validate_coordinates(issue: int, session: str) -> tuple[int, str]:
+    if not isinstance(issue, int) or isinstance(issue, bool) or issue < 1:
+        raise ValueError('issue must be positive')
+    if not isinstance(session, str) or not SESSION_RE.fullmatch(session):
+        raise ValueError('invalid session')
+    if _issue_from_session(session) != issue:
+        raise ValueError('activity session must identify the selected issue')
+    return issue, session
+
+
+def _context_payload(issue: int, session: str, recipe: str | None,
+                     step: str | None, command: str) -> dict:
+    validate_coordinates(issue, session)
+    if recipe is not None and (not isinstance(recipe, str) or not recipe or len(recipe) > 64):
+        raise ValueError('invalid activity recipe')
+    if step is not None and (not isinstance(step, str) or not STEP_RE.fullmatch(step)):
+        raise ValueError('invalid activity step')
+    if (recipe is None) != (step is None):
+        raise ValueError('activity recipe and step must either both be present or both be null')
+    if not isinstance(command, str) or not command or len(command) > 128:
+        raise ValueError('invalid activity command')
+    return {
+        'type': 'ai-evo-activity-context',
+        'version': '1.0',
+        'issue': issue,
+        'session': session,
+        'recipe': recipe,
+        'step': step,
+        'command': command,
+    }
+
+
+def _encode_context(payload: dict) -> str:
+    raw = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(',', ':')).encode('ascii')
+    encoded = base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+    return 'v1.' + encoded
+
+
+def make_context(issue: int, session: str, recipe: str | None,
+                 step: str | None, command: str) -> dict:
+    """Build the structured executor context and its opaque CLI token."""
+    payload = _context_payload(issue, session, recipe, step, command)
+    return {**payload, 'note_context': _encode_context(payload)}
+
+
+def decode_context(token: str) -> dict:
+    """Decode and validate an activity-note context token."""
+    if not isinstance(token, str) or not token.startswith('v1.'):
+        raise ValueError('invalid activity context token')
+    encoded = token[3:]
+    try:
+        raw = base64.b64decode(encoded + '=' * (-len(encoded) % 4), altchars=b'-_', validate=True)
+        value = json.loads(raw.decode('ascii'))
+    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError('invalid activity context token') from exc
+    if not isinstance(value, dict) or set(value) != {
+        'type', 'version', 'issue', 'session', 'recipe', 'step', 'command'
+    }:
+        raise ValueError('invalid activity context token')
+    if value.get('type') != 'ai-evo-activity-context' or value.get('version') != '1.0':
+        raise ValueError('unsupported activity context token')
+    payload = _context_payload(value.get('issue'), value.get('session'), value.get('recipe'),
+                               value.get('step'), value.get('command'))
+    if _encode_context(payload) != token:
+        raise ValueError('activity context token is not canonical')
+    return {**payload, 'note_context': token}
+
+
+def validate_context(context: dict) -> None:
+    """Validate that structured fields and the note token describe the same context."""
+    if not isinstance(context, dict) or 'note_context' not in context:
+        raise ValueError('invalid activity context')
+    decoded = decode_context(context['note_context'])
+    if decoded != context:
+        raise ValueError('activity context fields do not match note_context')
+
+
+def note_event_id(context: dict, note_id: str) -> str:
+    """Derive one stable event id for a logical note in a resolved step instance."""
+    validate_context(context)
+    if not isinstance(note_id, str) or not NOTE_ID_RE.fullmatch(note_id):
+        raise ValueError('note id must use 1-64 lowercase letters, digits, dot, underscore or hyphen')
+    identity = {
+        key: context[key]
+        for key in ('issue', 'session', 'recipe', 'step', 'command')
+    }
+    identity['note_id'] = note_id
+    canonical = json.dumps(identity, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+    return 'note:v1:' + hashlib.sha256(canonical.encode('ascii')).hexdigest()
 
 
 def worklog_root(start: Path) -> Path:
@@ -43,21 +151,25 @@ def coordinates_from_plan(plan: dict) -> tuple[int, str] | None:
             else:
                 yield node
 
+    coordinates: list[tuple[int, str]] = []
     for step in visit(plan['execution']['steps']):
         values = step.get('with', {})
         for key in ('worklog_session_name', 'session_name'):
             session = values.get(key)
             if not isinstance(session, str):
                 continue
-            issues = re.findall(r'(?:^|/)issue-([1-9][0-9]*)(?:/|$)', session)
-            if issues:
-                return int(issues[-1]), session
-    return None
+            issue = _issue_from_session(session)
+            if issue is not None:
+                coordinates.append((issue, session))
+    unique = list(dict.fromkeys(coordinates))
+    if len(unique) > 1:
+        raise ValueError('plan contains conflicting activity coordinates')
+    return unique[0] if unique else None
 
 
 def append(start: Path, issue: int, session: str, recipe: str, command: str,
            activity: str, status: str, event_id: str) -> dict:
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,255}', session):
+    if not SESSION_RE.fullmatch(session):
         raise ValueError('invalid session')
     if status not in {'started', 'completed', 'failed', 'waiting', 'progress'}:
         raise ValueError('invalid status')
@@ -73,7 +185,16 @@ def append(start: Path, issue: int, session: str, recipe: str, command: str,
         events = [json.loads(line) for line in events_path.read_text(encoding='utf-8').splitlines()] if events_path.exists() else []
         for event in events:
             if event['event_id'] == event_id and event['session'] == session:
-                return event
+                expected = {
+                    'issue': issue, 'session': session, 'recipe': recipe,
+                    'command': command or None, 'activity': activity, 'status': status,
+                    'event_id': event_id,
+                }
+                if all(event.get(key) == value for key, value in expected.items()):
+                    return event
+                raise ActivityConflict(
+                    f'activity event conflict for session {session!r} and event_id {event_id!r}'
+                )
         event = {
             'schema_version': 1, 'sequence': len(events) + 1, 'event_id': event_id,
             'recorded_at': datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z'),

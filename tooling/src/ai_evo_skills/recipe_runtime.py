@@ -11,6 +11,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
+from .activity import coordinates_from_plan, make_context, validate_coordinates
 from .execution import ExecutionError, validate_plan, validate_step_consistency
 from .naming import recipe_name_error
 
@@ -49,6 +50,8 @@ def validate_request(request: Any) -> None:
 
     def validate_step_references(step: dict[str, Any], available: set[str], *, allow_item: bool) -> None:
         nonlocal conditional
+        if 'activity' in step:
+            raise ExecutionError(f'{step["id"]}: activity context is runtime-only')
         validate_step_consistency(step)
         references = list(step['with'].values())
         if 'when' in step:
@@ -160,10 +163,14 @@ def instantiate_iteration_step(step: dict[str, Any], loop_id: str, index: int, i
     return instantiated
 
 
-def advance_recipe(request: Any) -> dict[str, Any]:
+def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = None) -> dict[str, Any]:
     """Validate an ordered result journal and prepare exactly one next transition."""
     validate_request(request)
     plan, results = request['plan'], request['results']
+    if activity_coordinates is None:
+        activity_coordinates = coordinates_from_plan(plan)
+    else:
+        activity_coordinates = validate_coordinates(*activity_coordinates)
     nodes = plan['execution']['steps']
     outputs: dict[str, Any] = {}
     transition = {'type': 'ai-evo-recipe-transition', 'version': '1.0'}
@@ -183,6 +190,11 @@ def advance_recipe(request: Any) -> dict[str, Any]:
                 resolved = resolve_output(value, outputs)
                 prepared['with'][name] = (resolved if isinstance(resolved, str) else
                                           json.dumps(resolved, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+            if activity_coordinates is not None:
+                prepared['activity'] = make_context(
+                    activity_coordinates[0], activity_coordinates[1], plan['recipe'],
+                    prepared['id'], prepared['uses'],
+                )
             if prepared['application']['mode'] == 'delegated':
                 validate_plan(prepared)
             return {**transition, 'status': 'ready', 'step': prepared}

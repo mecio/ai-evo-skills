@@ -188,11 +188,15 @@ See the [execution reference](docs/execution.md) for delegation, native restrict
   shorter invocations and recipe examples.
 - [Project setup and publication](docs/project-setup.md): directory layout, initialization, configuration,
   shared worktrees and validation boundaries.
+- [Developer-local setup synchronization](docs/setup-sync.md): declared prerequisites, safe repair, guide-linked
+  missing values and per-invocation optional skips.
 - [Authoring commands, recipes and profiles](docs/authoring.md): artifact creation, input contracts and
   effort profile settings.
 - [Execution and adapters](docs/execution.md): internal CLI, native restrictions, process supervision,
   session reuse and maintainer verification.
 - [Recipe runtime](docs/recipe-runtime.md): conditions, sequential iteration, input and output resolution, journals and skips.
+- [Discord issue activity publisher](docs/discord-publisher.md): private configuration, per-issue thread state,
+  crash reconciliation, archive+lock lifecycle and offline verification.
 - [Recipe naming migration](docs/recipe-naming-migration.md): naming rules and manual migration steps.
 - [Changelog](CHANGELOG.md): unreleased changes and release history.
 

@@ -1,0 +1,264 @@
+"""Generic developer-local setup reconciliation."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import yaml
+
+from .discord_publisher import atomic_write_json, prepare_worklog_root, publisher_lock
+from .yaml_loading import load_strict_yaml
+
+
+SETUP_ID = re.compile(r"^[a-z][a-z0-9-]*$")
+ISSUE_DIRECTORY = re.compile(r"^issue-[1-9][0-9]*$")
+PROVIDERS = {"discord-publisher"}
+DISCORD_GUIDE = ".ai-evo/docs/discord-publisher.md#discord-bot-token"
+
+
+class SetupSyncError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class SetupRequirement:
+    id: str
+    required: bool = False
+
+
+@dataclass
+class SetupResult:
+    id: str
+    status: str
+    message: str
+    guide: str | None = None
+    actions: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SetupReport:
+    results: list[SetupResult]
+
+    @property
+    def exit_code(self) -> int:
+        if any(result.status == "invalid" for result in self.results):
+            return 1
+        if any(result.status == "missing" for result in self.results):
+            return 2
+        return 0
+
+
+def workspace_root(start: Path) -> Path:
+    current = start.resolve()
+    for candidate in (current, *current.parents):
+        marker = candidate / ".ai-evo"
+        if marker.is_dir() or marker.is_symlink():
+            return candidate
+        if os.path.lexists(candidate / ".git"):
+            break
+    raise SetupSyncError(
+        "current path is not inside an AI Evo application worktree; "
+        "run setup-sync from the project root or one of its ordinary subdirectories, not from inside .ai-evo"
+    )
+
+
+def load_requirements(workspace: Path) -> list[SetupRequirement]:
+    path = workspace / ".ai-evo-prj" / "setup.yaml"
+    if not os.path.lexists(path):
+        return []
+    try:
+        metadata = path.lstat()
+        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+            raise SetupSyncError(f"{path}: setup manifest must be a regular file")
+        value = load_strict_yaml(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise SetupSyncError(f"{path}: cannot read setup manifest: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != {"version", "setups"} or value.get("version") != "1.0":
+        raise SetupSyncError(f"{path}: expected version 1.0 and setups")
+    items = value.get("setups")
+    if not isinstance(items, list):
+        raise SetupSyncError(f"{path}: setups must be a list")
+    requirements: list[SetupRequirement] = []
+    for index, item in enumerate(items):
+        if (not isinstance(item, dict) or set(item) != {"id", "required"}
+                or not isinstance(item.get("id"), str) or not SETUP_ID.fullmatch(item["id"])
+                or type(item.get("required")) is not bool):
+            raise SetupSyncError(f"{path}: setups[{index}] must contain id and boolean required")
+        if item["id"] not in PROVIDERS:
+            raise SetupSyncError(f"{path}: unknown setup provider {item['id']!r}")
+        requirements.append(SetupRequirement(item["id"], item["required"]))
+    ids = [item.id for item in requirements]
+    if len(ids) != len(set(ids)):
+        raise SetupSyncError(f"{path}: setup ids must be unique")
+    return requirements
+
+
+def _discord_detected(workspace: Path) -> bool:
+    root = workspace / ".ai-evo-work"
+    if not os.path.lexists(root):
+        return False
+    if os.path.lexists(root / "discord" / "secrets.json"):
+        return True
+    for parent in (root, root / "archive"):
+        if not parent.is_dir() or parent.is_symlink():
+            continue
+        for issue in parent.iterdir():
+            if not ISSUE_DIRECTORY.fullmatch(issue.name) or not issue.is_dir() or issue.is_symlink():
+                continue
+            config = issue / "discord" / "config.json"
+            state = issue / "discord" / "state.json"
+            if os.path.lexists(state):
+                return True
+            if not os.path.lexists(config):
+                continue
+            try:
+                value = json.loads(config.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                return True
+            if isinstance(value, dict) and value.get("enabled") is True:
+                return True
+    return False
+
+
+def requested_setups(workspace: Path) -> list[SetupRequirement]:
+    declared = load_requirements(workspace)
+    by_id = {item.id: item for item in declared}
+    if _discord_detected(workspace) and "discord-publisher" not in by_id:
+        by_id["discord-publisher"] = SetupRequirement("discord-publisher", False)
+    return list(by_id.values())
+
+
+def _discord_inspect(workspace: Path) -> SetupResult:
+    directory = workspace / ".ai-evo-work" / "discord"
+    path = directory / "secrets.json"
+    if not os.path.lexists(path):
+        return SetupResult("discord-publisher", "missing", "Discord bot token is not configured", DISCORD_GUIDE)
+    if directory.is_symlink() or not directory.is_dir():
+        return SetupResult("discord-publisher", "invalid", "Discord secrets directory is not a real directory", DISCORD_GUIDE)
+    if path.is_symlink() or not path.is_file():
+        return SetupResult("discord-publisher", "invalid", "Discord secrets file is not a regular file", DISCORD_GUIDE)
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return SetupResult("discord-publisher", "invalid", f"Discord secrets contain invalid JSON: {exc}", DISCORD_GUIDE)
+    if not isinstance(value, dict) or set(value) != {"schema_version", "bot_token"} or value.get("schema_version") != 1:
+        return SetupResult("discord-publisher", "invalid", "Discord secrets have an invalid schema", DISCORD_GUIDE)
+    token = value.get("bot_token")
+    if token is None or token == "":
+        return SetupResult("discord-publisher", "missing", "Discord bot token is not configured", DISCORD_GUIDE)
+    if not isinstance(token, str) or len(token) > 300 or "\n" in token or "\r" in token:
+        return SetupResult("discord-publisher", "invalid", "Discord bot token is invalid", DISCORD_GUIDE)
+    if directory.stat().st_mode & 0o077 or path.stat().st_mode & 0o077:
+        return SetupResult("discord-publisher", "repairable", "Discord secret permissions need repair", DISCORD_GUIDE)
+    return SetupResult("discord-publisher", "ready", "Discord credentials are configured")
+
+
+def _discord_sync(workspace: Path) -> SetupResult:
+    root = prepare_worklog_root(workspace)
+    directory = root / "discord"
+    actions: list[str] = []
+    if not os.path.lexists(directory):
+        try:
+            directory.mkdir(mode=0o700)
+            actions.append(f"created {directory}")
+        except FileExistsError:
+            pass
+    if directory.is_symlink() or not directory.is_dir():
+        return SetupResult("discord-publisher", "invalid", "Discord secrets directory is not a real directory",
+                           DISCORD_GUIDE, actions)
+    with publisher_lock(root):
+        if directory.stat().st_mode & 0o777 != 0o700:
+            directory.chmod(0o700)
+            actions.append(f"set mode 0700 on {directory}")
+        path = directory / "secrets.json"
+        if not os.path.lexists(path):
+            atomic_write_json(path, {"schema_version": 1, "bot_token": None})
+            actions.append(f"created {path} with mode 0600")
+        elif path.is_symlink() or not path.is_file():
+            return SetupResult("discord-publisher", "invalid", "Discord secrets file is not a regular file",
+                               DISCORD_GUIDE, actions)
+        elif path.stat().st_mode & 0o777 != 0o600:
+            path.chmod(0o600)
+            actions.append(f"set mode 0600 on {path}")
+    result = _discord_inspect(workspace)
+    result.actions = actions
+    if result.status == "ready" and actions:
+        result.status = "fixed"
+    return result
+
+
+def _inspect(workspace: Path, setup_id: str) -> SetupResult:
+    if setup_id == "discord-publisher":
+        return _discord_inspect(workspace)
+    raise SetupSyncError(f"unknown setup provider {setup_id!r}")
+
+
+def _sync(workspace: Path, setup_id: str) -> SetupResult:
+    if setup_id == "discord-publisher":
+        return _discord_sync(workspace)
+    raise SetupSyncError(f"unknown setup provider {setup_id!r}")
+
+
+Decision = Callable[[SetupRequirement, SetupResult], str]
+
+
+def synchronize(start: Path, *, skipped: set[str] | None = None,
+                decide: Decision | None = None) -> SetupReport:
+    workspace = workspace_root(start)
+    requirements = requested_setups(workspace)
+    skipped = skipped or set()
+    unknown = sorted(skipped - PROVIDERS)
+    if unknown:
+        raise SetupSyncError("unknown setup provider to skip: " + ", ".join(unknown))
+    requested_ids = {item.id for item in requirements}
+    requirements.extend(SetupRequirement(setup_id, False) for setup_id in sorted(skipped - requested_ids))
+    results: list[SetupResult] = []
+    for requirement in requirements:
+        if requirement.id in skipped and requirement.required:
+            raise SetupSyncError(f"required setup {requirement.id!r} cannot be skipped")
+        if requirement.id in skipped:
+            results.append(SetupResult(requirement.id, "skipped", "skipped for this run"))
+            continue
+        current = _inspect(workspace, requirement.id)
+        if current.status == "ready":
+            results.append(current)
+            continue
+        if current.status == "repairable":
+            results.append(_sync(workspace, requirement.id))
+            continue
+        decision = decide(requirement, current) if decide is not None and not requirement.required else "instructions"
+        if decision == "skip":
+            if requirement.required:
+                raise SetupSyncError(f"required setup {requirement.id!r} cannot be skipped")
+            results.append(SetupResult(requirement.id, "skipped", "skipped for this run"))
+        elif decision == "instructions":
+            results.append(_sync(workspace, requirement.id))
+        elif decision == "stop":
+            results.append(current)
+        else:
+            raise SetupSyncError(f"invalid setup decision {decision!r}")
+    return SetupReport(results)
+
+
+def render_report(report: SetupReport) -> str:
+    if not report.results:
+        return "READY    no local setup is required\n"
+    lines: list[str] = []
+    for result in report.results:
+        for action in result.actions:
+            lines.append(f"FIXED    {action}")
+        lines.append(f"{result.status.upper():<9}{result.id}: {result.message}")
+        if result.guide and result.status in {"missing", "invalid"}:
+            lines.append(f"GUIDE    {result.guide}")
+    if report.exit_code == 0:
+        lines.append("READY    local setup is sufficient; analysis may continue")
+    elif report.exit_code == 2:
+        lines.append("INCOMPLETE complete the indicated guide section and run setup-sync again")
+    else:
+        lines.append("ERROR    local setup is invalid")
+    return "\n".join(lines) + "\n"
