@@ -54,6 +54,14 @@ project/
 └── .ai-evo-work  -> developer work area, optionally a separate private repository
 ```
 
+A single `.ai-evo` core checkout can serve multiple application projects. Each project has its own
+`.ai-evo-prj` catalog, which the team can maintain in one shared repository, while `.ai-evo-work` belongs to one
+developer for that project. A developer may synchronize that personal work area between their own machines using
+a separate private repository without turning it into team catalog or core state.
+
+In short: one core can serve many projects, one project catalog can serve the whole team, and each developer keeps
+their own work area for each project.
+
 This boundary keeps core upgrades independent from catalog changes and prevents issue state or private developer
 configuration from becoming part of either the reusable engine or the shared project catalog. See
 [project setup and publication](docs/project-setup.md) for the complete checkout layout and
