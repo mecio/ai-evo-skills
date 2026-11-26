@@ -34,6 +34,37 @@ AI Evo Skills is a small, project-local orchestration layer built on the Agent S
 The engine supplies the CLI, schemas, adapters and templates. Your project supplies the prompts, directives
 and catalog. Initialization creates the structure and a default effort profile; you author the actual skills.
 
+## Three project areas
+
+An AI Evo Skills installation separates reusable machinery, project knowledge and developer work into three
+dedicated areas:
+
+| Area | Role | Contents and ownership |
+|---|---|---|
+| **Core — `.ai-evo`** | Reusable engine | The `ai-evo-skills` CLI, Python implementation, schemas, adapters, templates and core documentation. It normally points to a dedicated engine checkout and contains no application-specific knowledge or developer worklogs. |
+| **Project catalog — `.ai-evo-prj`** | Shared project configuration | Project directives, commands, recipes, effort profiles, setup declarations and optional deterministic helper scripts. It may be a directory or a symbolic link to a separate specification repository shared by the team. It must not contain developer secrets or runtime issue state. |
+| **Work area — `.ai-evo-work`** | Developer-owned runtime state | Issue activity feeds, checkpoints, generated work artifacts, archive state, Discord thread state and private local integration configuration. It is personal to the developer and may live in a separate private repository when work must move between machines. Plaintext secrets remain ignored; encrypted configuration copies may be versioned deliberately. |
+
+In a project checkout, the layout is therefore:
+
+```text
+project/
+├── .ai-evo       -> reusable core checkout
+├── .ai-evo-prj   -> project catalog or specification repository
+└── .ai-evo-work  -> developer work area, optionally a separate private repository
+```
+
+This boundary keeps core upgrades independent from catalog changes and prevents issue state or private developer
+configuration from becoming part of either the reusable engine or the shared project catalog. See
+[project setup and publication](docs/project-setup.md) for the complete checkout layout and
+[developer-local setup synchronization](docs/setup-sync.md) for local provider preparation.
+
+> [!NOTE]
+> **Setup follow-up:** extend the installation and setup flow so it prepares or validates all three dedicated
+> areas, including their symbolic links, initial directory structure and ignore rules. `init` and `setup-sync`
+> currently cover only parts of this lifecycle; the follow-up must preserve existing directories, never invent a
+> secret and report any missing developer action with an exact remediation guide.
+
 ```text
 skills/catalog/
 ├── commands/                   published shared commands
