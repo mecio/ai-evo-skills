@@ -166,6 +166,12 @@ Version 1 supports a single iteration level. A child recipe expanded by `for_eac
 
 ## Coordinator loop
 
+### Issue activity feed
+
+For an issue workflow, `recipe advance` finds the issue and session from the planned `worklog_session_name` or `session_name` command input. When the plan cannot provide those coordinates, pass `--activity-issue <number> --activity-session <worklog_session_name>` explicitly to every `recipe advance` call. The core records recipe and command start/completion/failure events under `.ai-evo-work/issue-<number>/activity/events.jsonl` and updates `current.json`. Repeating the same transition does not duplicate its events. The activity feed is observational: a write failure is reported on stderr and does not change the recipe transition.
+
+During a long command, the executor can report a concise microactivity with `activity note --issue <number> --session <worklog_session_name> --recipe <recipe-name> --command <command-name> --status progress --event-id <unique-id> --message <description>`. Use `waiting` when a decision is needed and `failed` for an observed problem. The event id makes retries idempotent. This command writes only to the local worklog; external publishers consume the feed separately. Keep outputs and secrets out of activity messages.
+
 Keep the unmodified recipe plan and an ordered `results` array, initially empty. Immediately before each
 execution, pass this JSON on stdin to `.ai-evo/bin/ai-evo-skills recipe advance`:
 

@@ -32,7 +32,7 @@ def main():
             return result.stdout
 
         cli('init', '--namespace', 'acme', '--adapter', 'codex')
-        example = ENGINE / 'examples/acme'
+        example = ENGINE / 'examples/recovery'
         shutil.copytree(example / 'catalog', root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
         shutil.copytree(example / 'scripts', root / '.ai-evo-prj/scripts')
         cli('validate')
@@ -42,6 +42,7 @@ def main():
         source = {'plan': plan, 'results': []}
         review = 'SIMULATED review: fixture text, no repository inspection or AI execution.\n'
         source['results'].append({'step': 'review', 'status': 'succeeded', 'output': review})
+        source['results'].append({'step': 'check_review', 'status': 'succeeded', 'output': review})
         # Deliberate fixture failure, not the outcome of an actual report command.
         source['results'].append({'step': 'report', 'status': 'failed', 'exit_code': 1})
         if json.loads(cli('recipe', 'advance', payload=source, expected_exit=1))['status'] != 'failed':

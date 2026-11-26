@@ -120,7 +120,9 @@ class RuntimeTestsCatalogTest(unittest.TestCase):
             specs = root / '.ai-evo-prj'
             for catalog in (fixtures.ENGINE / 'examples/acme/catalog', EXAMPLE / 'catalog'):
                 shutil.copytree(catalog, specs / 'skills/catalog', dirs_exist_ok=True)
-            shutil.copytree(EXAMPLE / 'scripts', specs / 'scripts')
+            shutil.copytree(fixtures.ENGINE / 'examples/acme/scripts', specs / 'scripts', dirs_exist_ok=True)
+            shutil.copytree(EXAMPLE / 'scripts', specs / 'scripts', dirs_exist_ok=True)
+            shutil.copytree(fixtures.ENGINE / 'examples/acme/config', specs / 'skills/config', dirs_exist_ok=True)
             config = specs / 'skills/config/acme-worktrees.json'
             for action in ('validate', 'sync'):
                 result = self.run_cli(root, action)

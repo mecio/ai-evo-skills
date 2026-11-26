@@ -23,6 +23,7 @@ from .output_contract import load_output_schema, execute_structured
 from .recipe_runtime import advance_recipe, validate_recipe_snapshot
 from .naming import recipe_name_error
 from .claude_policy import normalize_claude_arguments, require_claude_grants, ClaudePolicyError
+from .activity import append as append_activity, coordinates_from_plan, observe_transition
 
 PROTOCOL_VERSION = "1.0"
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -1516,15 +1517,30 @@ def cmd_command_plan(args: argparse.Namespace) -> None:
     print(json.dumps(payload, indent=2))
 
 
-def cmd_recipe_advance(_: argparse.Namespace) -> None:
+def cmd_recipe_advance(args: argparse.Namespace) -> None:
+    if (args.activity_issue is None) != (args.activity_session is None):
+        raise EvoError('--activity-issue and --activity-session must be supplied together')
     try:
         request = json.load(sys.stdin)
     except (ValueError, OSError) as exc:
         raise EvoError(f"invalid recipe runtime JSON: {exc}") from exc
     transition = advance_recipe(request)
+    coordinates = ((args.activity_issue, args.activity_session) if args.activity_issue is not None
+                   else coordinates_from_plan(request['plan']))
+    if coordinates is not None:
+        try:
+            observe_transition(Path.cwd(), coordinates[0], coordinates[1], request, transition)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f'activity logging failed: {exc}', file=sys.stderr)
     print(json.dumps(transition, ensure_ascii=False, indent=2))
     if transition["status"] == "failed":
         raise SystemExit(1)
+
+
+def cmd_activity_note(args: argparse.Namespace) -> None:
+    event = append_activity(Path.cwd(), args.issue, args.session, args.recipe,
+                            args.command or '', args.message, args.status, args.event_id)
+    print(json.dumps(event, ensure_ascii=False, indent=2))
 
 
 def cmd_recipe_recover(args: argparse.Namespace) -> None:
@@ -1746,7 +1762,9 @@ def parser() -> argparse.ArgumentParser:
     execute = command_sub.add_parser("execute"); execute.add_argument("--resume-session"); execute.add_argument("--correction", action="store_true"); execute.add_argument("--timeout", type=positive_timeout, default=900.0); execute.add_argument("--artifacts-dir"); execute.set_defaults(func=cmd_command_execute)
     recipe_root = sub.add_parser("recipe"); recipe_sub = recipe_root.add_subparsers(dest="recipe_command", required=True)
     plan = recipe_sub.add_parser("plan"); plan.add_argument("name"); plan.add_argument("--adapter", required=True); plan.add_argument("--ai-effort-profile", dest="profile"); plan.add_argument("--input", action="append", default=[]); plan.set_defaults(func=cmd_recipe_plan)
-    advance = recipe_sub.add_parser("advance"); advance.set_defaults(func=cmd_recipe_advance)
+    advance = recipe_sub.add_parser("advance"); advance.add_argument("--activity-issue", type=int); advance.add_argument("--activity-session"); advance.set_defaults(func=cmd_recipe_advance)
+    activity_root = sub.add_parser("activity"); activity_sub = activity_root.add_subparsers(dest="activity_command", required=True)
+    note = activity_sub.add_parser("note"); note.add_argument("--issue", type=int, required=True); note.add_argument("--session", required=True); note.add_argument("--recipe", required=True); note.add_argument("--command"); note.add_argument("--status", choices=("progress", "waiting", "failed"), default="progress"); note.add_argument("--event-id", required=True); note.add_argument("--message", required=True); note.set_defaults(func=cmd_activity_note)
     recover = recipe_sub.add_parser("recover")
     recover.add_argument("--source-state", required=True)
     recover.add_argument("--plan", required=True)

@@ -83,7 +83,7 @@ class GitHubReadPolicyTest(unittest.TestCase):
                 result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
                 self.assertEqual(0, result.returncode, result.stderr)
                 actual = options(json.loads(result.stdout)["application"]["cli_arguments"])
-                validate_plan(json.loads(result.stdout))
+                self.assertEqual("current", json.loads(result.stdout)["application"]["mode"])
                 self.assertEqual(bool(declarations), rule in actual["--allowedTools"])
                 self.assertNotIn("Bash(.ai-evo/bin/ai-evo-github-read *)", actual["--allowedTools"])
                 self.assertNotIn("github-read repo-view", actual["--allowedTools"])

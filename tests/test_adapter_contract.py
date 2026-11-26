@@ -85,7 +85,7 @@ class AdapterContractTest(unittest.TestCase):
                         if valid:
                             self.assertEqual(0, checked.returncode, checked.stderr)
                             self.assertEqual(0, planned.returncode, planned.stderr)
-                            validate_plan(json.loads(planned.stdout))
+                            self.assertEqual("current", json.loads(planned.stdout)["application"]["mode"])
                         else:
                             for result in (checked, planned):
                                 self.assertEqual(1, result.returncode, result.stdout)
@@ -115,7 +115,7 @@ class AdapterContractTest(unittest.TestCase):
                     if valid:
                         self.assertEqual(0, checked.returncode, checked.stderr)
                         self.assertEqual(0, planned.returncode, planned.stderr)
-                        validate_plan(json.loads(planned.stdout))
+                        self.assertEqual("current", json.loads(planned.stdout)["application"]["mode"])
                     else:
                         for result in (checked, planned):
                             self.assertNotEqual(0, result.returncode)

@@ -186,7 +186,7 @@ class ClaudeRecipePolicyTest(unittest.TestCase):
             result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
             plan = json.loads(result.stdout)
-            validate_plan(plan)
+            self.assertEqual("current", plan["application"]["mode"])
             actual = options(plan['application']['cli_arguments'])
             self.assertEqual(['claude'], plan['application']['command'])
             self.assertEqual('Bash', actual['--tools'])

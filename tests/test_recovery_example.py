@@ -24,7 +24,7 @@ class RecoveryExampleTest(unittest.TestCase):
                 self.assertEqual(next_step, report['next_step'])
 
     def test_helper_preserves_bytes_and_rejects_empty_or_invalid_utf8(self):
-        helper = fixtures.ENGINE / 'examples/acme/scripts/acme-check-review-output.py'
+        helper = fixtures.ENGINE / 'examples/recovery/scripts/acme-check-review-output.py'
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'review.txt'
             for content, valid in ((b'Finding: example.  \r\n', True), (b' \n', False), (b'\xff', False)):
@@ -46,7 +46,7 @@ class AcmeStepExampleTest(unittest.TestCase):
         with temporary:
             result = self.run_cli(root, 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
-            shutil.copytree(fixtures.ENGINE / 'examples/acme/catalog', root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
+            shutil.copytree(fixtures.ENGINE / 'examples/recovery/catalog', root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
             for action in ('validate', 'sync'):
                 result = self.run_cli(root, action)
                 self.assertEqual(0, result.returncode, result.stderr)

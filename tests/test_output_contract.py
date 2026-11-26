@@ -37,7 +37,9 @@ class OutputContractTest(unittest.TestCase):
         skill.write_text(fixtures.VALID_COMMAND.replace("inputs: {}", "output-schema: references/output.json\ninputs: {}"))
         result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
         self.assertEqual(0, result.returncode, result.stderr)
-        return skill, json.loads(result.stdout)
+        plan = json.loads(result.stdout)
+        plan["application"]["mode"] = "delegated"
+        return skill, plan
 
     def execute(self, root, plan, raw, directory, status=0, timeout=None):
         plan = copy.deepcopy(plan)
@@ -189,6 +191,7 @@ class OutputContractTest(unittest.TestCase):
             planned = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertEqual(0, planned.returncode, planned.stderr)
             plan = json.loads(planned.stdout)
+            plan['application']['mode'] = 'delegated'
             self.assertEqual('json-array', plan['application']['output_contract']['format'])
             validate_plan(plan)
             broken = copy.deepcopy(plan)

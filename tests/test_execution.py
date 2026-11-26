@@ -22,7 +22,9 @@ class ExecutionTest(unittest.TestCase):
     def command_plan(self, root):
         result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
         self.assertEqual(0, result.returncode, result.stderr)
-        return json.loads(result.stdout)
+        step = json.loads(result.stdout)
+        step["application"]["mode"] = "delegated"
+        return step
 
     def execute(self, root, step, *args):
         return subprocess.run(

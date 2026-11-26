@@ -6,7 +6,7 @@ import unittest
 import yaml
 
 import test_cli as fixtures
-from ai_evo_skills.execution import ExecutionError, validate_plan
+from ai_evo_skills.execution import ExecutionError
 from ai_evo_skills.recipe_runtime import advance_recipe
 
 
@@ -91,13 +91,13 @@ class RecipeForEachTest(unittest.TestCase):
             transition = advance_recipe({'plan': plan, 'results': records})
             self.assertEqual('items.0.apply', transition['step']['id'])
             self.assertEqual('alpha', transition['step']['with']['value'])
-            validate_plan(transition['step'])
+            self.assertEqual('current', transition['step']['application']['mode'])
             records.append(self.result('items.0.apply', 'done-alpha'))
 
             transition = advance_recipe({'plan': plan, 'results': records})
             self.assertEqual('items.1.apply', transition['step']['id'])
             self.assertEqual('{"sequence":1}', transition['step']['with']['value'])
-            validate_plan(transition['step'])
+            self.assertEqual('current', transition['step']['application']['mode'])
             records.append(self.result('items.1.apply', 'done-object'))
 
             transition = advance_recipe({'plan': plan, 'results': records})

@@ -18,6 +18,13 @@ class RecipeConditionsTest(unittest.TestCase):
     initialize = fixtures.CliIntegrationTest.initialize
     run_cli = fixtures.CliIntegrationTest.run_cli
 
+    def assert_ready_step(self, step):
+        if step['application']['mode'] == 'delegated':
+            validate_plan(step)
+        else:
+            self.assertEqual('current', step['application']['mode'])
+            self.assertTrue(all(isinstance(value, str) for value in step['with'].values()))
+
     @contextmanager
     def project(self):
         temporary, root = self.repository()
@@ -67,7 +74,7 @@ class RecipeConditionsTest(unittest.TestCase):
                 transition = advance_recipe({'plan': plan, 'results': results})
                 self.assertEqual('ready', transition['status'])
                 self.assertEqual(sid, transition['step']['id'])
-                validate_plan(transition['step'])
+                self.assert_ready_step(transition['step'])
                 results.append(self.result(sid, sid))
             self.assertEqual('aggregate', advance_recipe({'plan': plan, 'results': results})['output'])
 
@@ -97,7 +104,7 @@ class RecipeConditionsTest(unittest.TestCase):
                 self.assertEqual(status, transition['status'])
                 if status == 'ready':
                     self.assertNotIn('when', transition['step'])
-                    validate_plan(transition['step'])
+                    self.assert_ready_step(transition['step'])
 
     def test_trim_is_explicit_preserves_outputs_and_only_normalizes_value(self):
         with self.project() as (root, path, data):
@@ -192,7 +199,7 @@ class RecipeConditionsTest(unittest.TestCase):
             aggregate = advance_recipe({'plan': plan, 'results': results})
             self.assertEqual('ready', aggregate['status'])
             self.assertEqual(skipped_output('unit'), json.loads(aggregate['step']['with']['unit']))
-            validate_plan(aggregate['step'])
+            self.assert_ready_step(aggregate['step'])
             results.append(self.result('aggregate', 'legacy passed; unit skipped'))
             self.assertEqual('legacy passed; unit skipped', advance_recipe({'plan': plan, 'results': results})['output'])
             plan['result']['step'] = 'unit'
@@ -292,8 +299,14 @@ class RecipeConditionsTest(unittest.TestCase):
                             records.append(transition['result'])
                             continue
                         step = transition['step']
-                        executed = subprocess.run(fixtures.COMMAND + ['command', 'execute'], cwd=root,
-                                                  env=fixtures.CLI_ENV, input=json.dumps(step), text=True, capture_output=True)
+                        if step['application']['mode'] == 'current':
+                            executed = subprocess.run(step['application']['command'], cwd=root,
+                                                      env=fixtures.CLI_ENV, input=json.dumps({'plan': step}),
+                                                      text=True, capture_output=True)
+                        else:
+                            executed = subprocess.run(fixtures.COMMAND + ['command', 'execute'], cwd=root,
+                                                      env=fixtures.CLI_ENV, input=json.dumps(step),
+                                                      text=True, capture_output=True)
                         records.append({'step': step['id'], 'status': 'failed', 'exit_code': executed.returncode}
                                        if executed.returncode else self.result(step['id'], executed.stdout))
                     else:
@@ -339,20 +352,20 @@ class RecipeConditionsTest(unittest.TestCase):
             with self.assertRaisesRegex(ExecutionError, 'capability'):
                 advance_recipe({'plan': plan, 'results': []})
 
-    def test_acme_example_validates_and_runs_both_branches_for_both_coordinators(self):
+    def test_runtime_example_validates_and_runs_both_branches_for_both_coordinators(self):
         temporary, root = self.repository()
         with temporary:
             initialized = self.run_cli(root, 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
             self.assertEqual(0, initialized.returncode, initialized.stderr)
-            shutil.copytree(fixtures.ENGINE / 'examples/acme/catalog',
+            shutil.copytree(fixtures.ENGINE / 'examples/runtime-tests/catalog',
                             root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
             checked = self.run_cli(root, 'validate')
             self.assertEqual(0, checked.returncode, checked.stderr)
             for adapter in ('codex', 'claude'):
-                planned = self.run_cli(root, 'recipe', 'plan', 'acme-recipe-review-security-if-changed', '--adapter', adapter)
+                planned = self.run_cli(root, 'recipe', 'plan', 'acme-recipe-test-legacy-and-unit', '--adapter', adapter)
                 self.assertEqual(0, planned.returncode, planned.stderr)
                 plan = json.loads(planned.stdout)
-                for context in ('clean', 'changed'):
+                for context in ('php72', 'php83'):
                     results, executed = [], []
                     while True:
                         transition = advance_recipe({'plan': plan, 'results': results})
@@ -360,21 +373,21 @@ class RecipeConditionsTest(unittest.TestCase):
                             self.assertEqual('report', transition['output'])
                             break
                         if transition['status'] == 'skipped':
+                            self.assertEqual('unit_tests', transition['result']['step'])
                             results.append(transition['result'])
                             continue
                         step = transition['step']
+                        self.assert_ready_step(step)
                         executed.append(step['id'])
-                        if step['id'] in ('review', 'report'):
-                            self.assertEqual('security', step['with']['focus'])
                         if step['id'] == 'report':
-                            if context == 'clean':
-                                self.assertEqual(skipped_output('review'), json.loads(step['with']['review']))
+                            if context == 'php72':
+                                self.assertEqual(skipped_output('unit_tests'),
+                                                 json.loads(step['with']['unit_result']))
                             else:
-                                self.assertEqual('review', step['with']['review'])
-                        validate_plan(step)
-                        step['application']['command'] = [sys.executable, '-c', 'import sys; sys.stdout.write(' + repr(context + '\n' if step['id'] == 'detect' else step['id']) + ')']
-                        result = subprocess.run(fixtures.COMMAND + ['command', 'execute'], cwd=root,
-                                                env=fixtures.CLI_ENV, input=json.dumps(step), text=True, capture_output=True)
-                        self.assertEqual(0, result.returncode, result.stderr)
-                        results.append(self.result(step['id'], result.stdout))
-                    self.assertEqual(['detect'] + (['review'] if context == 'changed' else []) + ['report'], executed)
+                                self.assertEqual('unit_tests', step['with']['unit_result'])
+                        output = context + '\n' if step['id'] == 'php_context' else step['id']
+                        results.append(self.result(step['id'], output))
+                    expected = ['php_context', 'legacy_tests']
+                    if context == 'php83':
+                        expected.append('unit_tests')
+                    self.assertEqual(expected + ['report'], executed)

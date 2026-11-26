@@ -125,6 +125,7 @@ class ProcessLifecycleTest(unittest.TestCase):
                     plan = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
                     self.assertEqual(0, plan.returncode, plan.stderr)
                     step = json.loads(plan.stdout)
+                    step["application"]["mode"] = "delegated"
                     grandchild = "import os,signal,time; from pathlib import Path; signal.signal(signal.SIGTERM,signal.SIG_IGN); Path('grandchild.pid').write_text(str(os.getpid())); time.sleep(60)"
                     leader = "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',sys.argv[1]]); time.sleep(60)"
                     step['application']['command'] = [sys.executable, '-c', leader, grandchild]
@@ -167,6 +168,7 @@ class ProcessLifecycleTest(unittest.TestCase):
                     planned = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
                     self.assertEqual(0, planned.returncode, planned.stderr)
                     step = json.loads(planned.stdout)
+                    step["application"]["mode"] = "delegated"
                     leaf = "import os,signal,time; from pathlib import Path; signal.signal(signal.SIGTERM,signal.SIG_IGN); signal.signal(signal.SIGINT,signal.SIG_IGN); Path('detached.pid').write_text(str(os.getpid())); time.sleep(60)"
                     middle = "import subprocess,sys; subprocess.Popen([sys.executable,'-c',sys.argv[1]],start_new_session=True)"
                     leader = "import subprocess,sys,time; from pathlib import Path; subprocess.run([sys.executable,'-c',sys.argv[1],sys.argv[2]],start_new_session=True); exec(\"while not Path('detached.pid').exists(): time.sleep(0.01)\"); time.sleep(0 if sys.argv[3]=='normal' else 60)"

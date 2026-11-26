@@ -1,6 +1,6 @@
 # Recover the valid prefix of a previous run
 
-This example connects the [Acme command/recipe catalog](../acme/README.md) to the core recovery API.
+This example uses an isolated Acme fixture under `examples/recovery/catalog` to exercise the core recovery API.
 A review command succeeds and the reporting command fails.
 A new run can reuse the review result only if it is still compatible and valid.
 Recovery never changes the failed result into success or selects isolated results after an invalid step.
@@ -20,7 +20,7 @@ the local check script, recovery and `recipe advance`. Review/report results and
 
 | Case | Recovered steps | Next step |
 |---|---|---|
-| Unchanged fixture | `review` | `report` |
+| Unchanged fixture | `review`, `check_review` | `report` |
 | Changed review dependency | None | `review` |
 
 Both cases verify that the previous state stays byte-for-byte unchanged. Temporary artifacts are removed
@@ -28,7 +28,7 @@ on exit. The evidence shortcuts inside the demo must not be copied into a real r
 
 ## Recover a real run
 
-Install Acme as described in its README. The coordinator must
+Adapt the fixture recipe and commands to your project. The coordinator must
 have retained the original complete plan and ordered results as `previous/state.json`, plus failure
 diagnostics and the historical evidence necessary to establish validity. Missing evidence means no reuse.
 Run from the same application root, with the same adapter, profile and functional inputs:
@@ -59,7 +59,7 @@ provenance and the stop reason, and continue the ordinary coordinator loop using
 Do not reinitialize its results. A changed command, policy, executor, input or unchecked dependency stops
 reuse before the affected step. A failed or skipped source step also ends the recoverable prefix.
 
-Acme does not have a `recover_from_session` input: that convenience belongs to catalog integrations,
+The fixture does not have a `recover_from_session` input: that convenience belongs to catalog integrations,
 not the generic recipe schema. Core recovery writes runtime state and provenance; it does not recreate
 worklogs, replay side effects, reset Git, or restore branches. A catalog with external bookkeeping must
 verify and rebuild it before exposing the new state for execution. Use `--session-parameter` only for an
