@@ -91,15 +91,36 @@ class SetupSyncTest(unittest.TestCase):
         with self.assertRaisesRegex(SetupSyncError, "cannot be skipped"):
             synchronize(self.root, skipped={"discord-publisher"})
 
-    def test_enabled_issue_auto_detects_discord_without_manifest(self) -> None:
-        config = self.root / ".ai-evo-work/issue-42/discord/config.json"
+    def test_global_config_auto_detects_discord_without_manifest(self) -> None:
+        config = self.root / ".ai-evo-work/discord/config.json"
         config.parent.mkdir(parents=True)
         config.write_text(json.dumps({
             "schema_version": 1, "enabled": True, "channel_id": "200000000000000000",
         }), encoding="utf-8")
         report = synchronize(self.root, skipped={"discord-publisher"})
         self.assertEqual("skipped", report.results[0].status)
-        self.assertFalse((self.root / ".ai-evo-work/discord").exists())
+        self.assertTrue(config.exists())
+        self.assertFalse((config.parent / "secrets.json").exists())
+
+    def test_encrypted_config_auto_detects_discord_without_manifest(self) -> None:
+        encrypted = self.root / ".ai-evo-work/discord/config.json.enc"
+        encrypted.parent.mkdir(parents=True)
+        encrypted.write_text("encrypted fixture", encoding="utf-8")
+        report = synchronize(self.root, skipped={"discord-publisher"})
+        self.assertEqual("skipped", report.results[0].status)
+        self.assertFalse((encrypted.parent / "secrets.json").exists())
+
+    def test_encrypted_only_setup_points_to_decrypt_without_creating_skeleton(self) -> None:
+        directory = self.root / ".ai-evo-work/discord"
+        directory.mkdir(parents=True, mode=0o700)
+        for name in ("secrets.json.enc", "config.json.enc"):
+            (directory / name).write_text("encrypted fixture", encoding="utf-8")
+        result = self.invoke()
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("config decrypt", result.stdout)
+        self.assertIn(".ai-evo/docs/discord-publisher.md#encrypted-copies-for-git", result.stdout)
+        self.assertFalse((directory / "secrets.json").exists())
+        self.assertFalse((directory / "config.json").exists())
 
     def test_no_declared_or_detected_setup_is_ready_without_writes(self) -> None:
         report = synchronize(self.root)

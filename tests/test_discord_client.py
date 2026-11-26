@@ -71,6 +71,22 @@ class DiscordRestClientTest(unittest.TestCase):
             found = client.find_message(self.THREAD, "ai-evo:event:" + "a" * 64, None)
         self.assertEqual(self.MESSAGE, found)
 
+    def test_rename_thread_updates_only_its_name(self) -> None:
+        captured = []
+        renamed = {"id": self.THREAD, "parent_id": self.CHANNEL, "name": "Issue #42 · Useful title [abc12345]",
+                   "thread_metadata": {"archived": False, "locked": False}}
+
+        def open_request(request, timeout):
+            captured.append(request)
+            return Response(renamed)
+
+        client = DiscordRestClient("private-token")
+        with patch("urllib.request.urlopen", side_effect=open_request):
+            result = client.set_thread_name(self.THREAD, renamed["name"])
+        self.assertEqual(renamed["name"], result["name"])
+        self.assertEqual("PATCH", captured[0].method)
+        self.assertEqual({"name": renamed["name"]}, json.loads(captured[0].data))
+
     def test_http_diagnostic_redacts_token(self) -> None:
         token = "private-token"
         error = urllib.error.HTTPError(

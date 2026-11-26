@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import math
 import os
@@ -36,13 +37,18 @@ from .activity import (
     validate_coordinates,
 )
 from .discord_client import DiscordClientError, DiscordRestClient
+from .discord_crypto import encrypt_discord_json, decrypt_discord_json
 from .discord_publisher import (
     DiscordPublisher,
+    GitHubIssueTitleResolver,
     PublisherError,
+    activity_control_lock,
+    activity_mute_status,
     can_delete_archived,
     load_secrets,
     publisher_lock,
     resolve_worklog_root,
+    set_activity_mute,
     validate_local_workspace,
 )
 from .setup_sync import SetupSyncError, render_report as render_setup_report, synchronize as synchronize_setup
@@ -1619,9 +1625,10 @@ def cmd_activity_note(args: argparse.Namespace) -> None:
     print(json.dumps(event, ensure_ascii=False, indent=2))
 
 
-def _discord_publisher(root: Path) -> DiscordPublisher:
+def _discord_publisher(root: Path, project: Path) -> DiscordPublisher:
     secrets = load_secrets(root)
-    return DiscordPublisher(root, DiscordRestClient(secrets["bot_token"]))
+    return DiscordPublisher(root, DiscordRestClient(secrets["bot_token"]),
+                            title_resolver=GitHubIssueTitleResolver(project))
 
 
 def cmd_setup_sync(args: argparse.Namespace) -> None:
@@ -1645,7 +1652,8 @@ def cmd_setup_sync(args: argparse.Namespace) -> None:
 def cmd_discord_publisher_once(args: argparse.Namespace) -> None:
     root = resolve_worklog_root(Path.cwd())
     with publisher_lock(root):
-        report = _discord_publisher(root).process_once()
+        with activity_control_lock(root):
+            report = _discord_publisher(root, Path.cwd()).process_once(only_issue=args.issue)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["errors"]:
         raise SystemExit(1)
@@ -1661,11 +1669,12 @@ def cmd_discord_publisher_run(args: argparse.Namespace) -> None:
     previous = {number: signal.signal(number, stop) for number in (signal.SIGINT, signal.SIGTERM)}
     try:
         with publisher_lock(root):
-            publisher = _discord_publisher(root)
+            publisher = _discord_publisher(root, Path.cwd())
             delay = args.interval
             while not stopped.is_set():
-                report = publisher.process_once()
-                if report["actions"] or report["sent"] or report["reconciled"]:
+                with activity_control_lock(root):
+                    report = publisher.process_once()
+                if report["actions"] or report["sent"] or report["reconciled"] or report["activity_skipped"]:
                     print(json.dumps(report, ensure_ascii=False), flush=True)
                 if report["errors"]:
                     print(json.dumps({"discord_publisher_errors": report["errors"]}, ensure_ascii=False),
@@ -1685,6 +1694,35 @@ def cmd_discord_publisher_check(args: argparse.Namespace) -> None:
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["errors"]:
         raise SystemExit(1)
+
+
+def cmd_discord_publisher_activity(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(Path.cwd())
+    if args.activity_command == "status":
+        report = activity_mute_status(root)
+    else:
+        report = set_activity_mute(root, args.activity_command == "mute")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+def cmd_discord_publisher_config(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(Path.cwd())
+    if args.password is not None:
+        password = args.password
+    elif args.password_stdin:
+        password = sys.stdin.readline().rstrip("\r\n")
+    elif sys.stdin.isatty():
+        password = getpass.getpass("Discord configuration password: ")
+    else:
+        raise EvoError("provide --password or --password-stdin in a non-interactive session")
+    if args.config_command == "encrypt":
+        with activity_control_lock(root):
+            report = encrypt_discord_json(root, password, force=args.force)
+    else:
+        with publisher_lock(root):
+            with activity_control_lock(root):
+                report = decrypt_discord_json(root, password, force=args.force)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
 def cmd_discord_publisher_can_delete(args: argparse.Namespace) -> None:
@@ -1923,12 +1961,27 @@ def parser() -> argparse.ArgumentParser:
     setup_sync.set_defaults(func=cmd_setup_sync)
     discord = sub.add_parser("discord-publisher")
     discord_sub = discord.add_subparsers(dest="discord_publisher_command", required=True)
-    discord_once = discord_sub.add_parser("once"); discord_once.set_defaults(func=cmd_discord_publisher_once)
+    discord_once = discord_sub.add_parser("once")
+    discord_once.add_argument("--issue", type=int)
+    discord_once.set_defaults(func=cmd_discord_publisher_once)
     discord_run = discord_sub.add_parser("run")
     discord_run.add_argument("--interval", type=positive_timeout, default=5.0)
     discord_run.add_argument("--max-backoff", type=positive_timeout, default=60.0)
     discord_run.set_defaults(func=cmd_discord_publisher_run)
     discord_check = discord_sub.add_parser("check"); discord_check.set_defaults(func=cmd_discord_publisher_check)
+    discord_activity = discord_sub.add_parser("activity")
+    discord_activity_sub = discord_activity.add_subparsers(dest="activity_command", required=True)
+    for action in ("mute", "unmute", "status"):
+        discord_activity_sub.add_parser(action).set_defaults(func=cmd_discord_publisher_activity)
+    discord_config = discord_sub.add_parser("config")
+    discord_config_sub = discord_config.add_subparsers(dest="config_command", required=True)
+    for action in ("encrypt", "decrypt"):
+        item = discord_config_sub.add_parser(action)
+        password_input = item.add_mutually_exclusive_group()
+        password_input.add_argument("--password")
+        password_input.add_argument("--password-stdin", action="store_true")
+        item.add_argument("--force", action="store_true")
+        item.set_defaults(func=cmd_discord_publisher_config)
     discord_delete = discord_sub.add_parser("can-delete")
     discord_delete.add_argument("--issue", type=int, required=True)
     discord_delete.set_defaults(func=cmd_discord_publisher_can_delete)

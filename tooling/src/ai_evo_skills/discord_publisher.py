@@ -7,6 +7,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import tempfile
 import uuid
 from contextlib import contextmanager
@@ -40,9 +41,46 @@ class DiscordClient(Protocol):
     def find_threads(self, channel_id: str, name: str) -> list[dict[str, Any]]: ...
     def create_thread(self, channel_id: str, name: str) -> dict[str, Any]: ...
     def get_thread(self, thread_id: str) -> dict[str, Any]: ...
+    def set_thread_name(self, thread_id: str, name: str) -> dict[str, Any]: ...
     def set_thread_state(self, thread_id: str, *, archived: bool, locked: bool) -> dict[str, Any]: ...
     def send_message(self, thread_id: str, content: str) -> str: ...
     def find_message(self, thread_id: str, marker: str, after_message_id: str | None) -> str | None: ...
+
+
+class IssueTitleResolver(Protocol):
+    def __call__(self, issue: int) -> str: ...
+
+
+class GitHubIssueTitleResolver:
+    """Read an issue title from the GitHub repository containing the project checkout."""
+
+    def __init__(self, project: Path, *, timeout: float = 30.0):
+        self.project = project.resolve(strict=True)
+        self.timeout = timeout
+
+    def __call__(self, issue: int) -> str:
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in {"GH_REPO", "GH_DEBUG", "DEBUG"}}
+        environment.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_PAGER="cat", PAGER="cat",
+                           GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1",
+                           GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+        try:
+            result = subprocess.run(
+                ["gh", "issue", "view", str(issue), "--json", "title"],
+                cwd=self.project, env=environment, capture_output=True, text=True,
+                timeout=self.timeout, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise StateError("cannot read GitHub issue title; check gh and repository access") from exc
+        if result.returncode != 0 or len(result.stdout) > 16 * 1024:
+            raise StateError("cannot read GitHub issue title; check gh authentication and repository access")
+        try:
+            value = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise StateError("GitHub returned an invalid issue title response") from exc
+        if not isinstance(value, dict) or set(value) != {"title"}:
+            raise StateError("GitHub returned an invalid issue title response")
+        return _issue_title(value.get("title"))
 
 
 def timestamp() -> str:
@@ -100,6 +138,15 @@ def _token(value: Any) -> str:
     return value
 
 
+def _issue_title(value: Any) -> str:
+    if not isinstance(value, str):
+        raise StateError("GitHub issue title is invalid")
+    title = " ".join(value.split())
+    if not title or len(title) > 1024:
+        raise StateError("GitHub issue title is invalid")
+    return title
+
+
 def load_secrets(root: Path) -> dict[str, Any]:
     directory = root / "discord"
     if directory.is_symlink() or not directory.is_dir():
@@ -108,30 +155,36 @@ def load_secrets(root: Path) -> dict[str, Any]:
         raise ConfigurationError("Discord secrets directory permissions are too broad; use mode 0700")
     path = directory / "secrets.json"
     value = _read_object(path, "Discord secrets")
-    if set(value) != {"schema_version", "bot_token"} or value.get("schema_version") != 1:
-        raise ConfigurationError("Discord secrets must contain only schema_version 1 and bot_token")
-    _token(value.get("bot_token"))
+    validate_secrets_value(value)
     mode = path.stat().st_mode & 0o777
     if mode & 0o077:
         raise ConfigurationError("Discord secrets permissions are too broad; use mode 0600")
     return value
 
 
-def load_issue_config(path: Path) -> dict[str, Any] | None:
+def validate_secrets_value(value: dict[str, Any]) -> None:
+    if set(value) != {"schema_version", "bot_token"} or value.get("schema_version") != 1:
+        raise ConfigurationError("Discord secrets must contain only schema_version 1 and bot_token")
+    _token(value.get("bot_token"))
+
+
+def load_global_config(path: Path) -> dict[str, Any] | None:
     if not os.path.lexists(path):
         return None
-    value = _read_object(path, "Discord issue configuration")
-    allowed = {"schema_version", "enabled", "channel_id", "thread_name"}
-    if set(value) - allowed or value.get("schema_version") != 1:
-        raise ConfigurationError("Discord issue configuration has unsupported fields or schema_version")
-    if type(value.get("enabled")) is not bool:
-        raise ConfigurationError("Discord issue configuration enabled must be boolean")
-    _snowflake(value.get("channel_id"), "channel id")
-    if "thread_name" in value:
-        name = value["thread_name"]
-        if not isinstance(name, str) or not name.strip() or len(name) > 80 or "\n" in name or "\r" in name:
-            raise ConfigurationError("Discord issue thread_name must contain 1-80 characters on one line")
+    value = _read_object(path, "Discord publisher configuration")
+    validate_global_config_value(value)
     return value
+
+
+def validate_global_config_value(value: dict[str, Any]) -> None:
+    allowed = {"schema_version", "enabled", "channel_id", "activity_muted"}
+    if set(value) - allowed or value.get("schema_version") != 1:
+        raise ConfigurationError("Discord publisher configuration has unsupported fields or schema_version")
+    if type(value.get("enabled")) is not bool:
+        raise ConfigurationError("Discord publisher configuration enabled must be boolean")
+    if type(value.get("activity_muted", False)) is not bool:
+        raise ConfigurationError("Discord publisher configuration activity_muted must be boolean")
+    _snowflake(value.get("channel_id"), "channel id")
 
 
 def _default_state(issue: int) -> dict[str, Any]:
@@ -145,10 +198,12 @@ def load_state(path: Path, issue: int) -> dict[str, Any]:
         value = _read_object(path, "Discord publisher state")
     except ConfigurationError as exc:
         raise StateError(str(exc)) from exc
-    allowed = {"schema_version", "issue", "issue_instance_id", "pending_thread",
-               "thread_lifecycle", "thread", "delivery", "pending_delivery"}
+    allowed = {"schema_version", "issue", "issue_title", "issue_instance_id", "pending_thread",
+               "thread_lifecycle", "thread", "delivery", "pending_delivery", "skipped_activity"}
     if set(value) - allowed or value.get("schema_version") != 1 or value.get("issue") != issue:
         raise StateError("Discord publisher state has unsupported fields, schema_version, or issue")
+    if "issue_title" in value and _issue_title(value["issue_title"]) != value["issue_title"]:
+        raise StateError("Discord publisher state has invalid issue_title")
     instance_id = value.get("issue_instance_id")
     if instance_id is not None and (not isinstance(instance_id, str) or not re.fullmatch(r"[0-9a-f]{32}", instance_id)):
         raise StateError("Discord publisher state has invalid issue_instance_id")
@@ -185,6 +240,13 @@ def load_state(path: Path, issue: int) -> dict[str, Any]:
             _snowflake(delivery.get("last_message_id"), "message id")
         except ConfigurationError as exc:
             raise StateError(str(exc)) from exc
+    skipped = value.get("skipped_activity")
+    if skipped is not None and (
+        not isinstance(skipped, dict) or set(skipped) != {"last_sequence", "last_event_id"}
+        or type(skipped.get("last_sequence")) is not int or skipped["last_sequence"] < 1
+        or not isinstance(skipped.get("last_event_id"), str) or not skipped["last_event_id"]
+    ):
+        raise StateError("Discord publisher state has invalid skipped activity cursor")
     pending = value.get("pending_delivery")
     if pending is not None:
         if (not isinstance(pending, dict) or set(pending) != {"sequence", "event_id", "delivery_key"}
@@ -326,10 +388,18 @@ def format_event(event: dict[str, Any], marker: str) -> str:
     return rendered
 
 
-def _thread_name(config: dict[str, Any], issue: int, instance_id: str) -> str:
-    base = config.get("thread_name", f"Issue #{issue}").strip()
+def _thread_name(issue: int, title: str, instance_id: str) -> str:
+    prefix = f"Issue #{issue} · "
     suffix = f" [{instance_id[:8]}]"
-    return base[:100 - len(suffix)] + suffix
+    title = _issue_title(title)
+    available = 100 - len(prefix) - len(suffix)
+    if len(title) > available:
+        clipped = title[:available - 1].rstrip()
+        word_boundary = clipped.rsplit(" ", 1)[0].rstrip() if " " in clipped else clipped
+        if len(word_boundary) >= available // 2:
+            clipped = word_boundary
+        title = clipped + "…"
+    return prefix + title + suffix
 
 
 def _thread_record(value: dict[str, Any]) -> dict[str, Any]:
@@ -369,39 +439,63 @@ def _discover(root: Path) -> list[tuple[int, Path, bool]]:
 
 
 class DiscordPublisher:
-    def __init__(self, work_root: Path, client: DiscordClient, *, reader: EventReader | None = None):
+    def __init__(self, work_root: Path, client: DiscordClient, *, title_resolver: IssueTitleResolver,
+                 reader: EventReader | None = None):
         self.root = work_root.resolve(strict=True)
         self.client = client
+        self.title_resolver = title_resolver
         self.reader = reader or EventReader()
 
     @staticmethod
     def _new_report() -> dict[str, Any]:
         return {"schema_version": 1, "checked": 0, "sent": 0, "reconciled": 0,
                 "threads_created": 0, "threads_reused": 0, "threads_closed": 0,
-                "threads_reopened": 0, "skipped": 0, "errors": [], "actions": []}
+                "threads_reopened": 0, "threads_renamed": 0, "skipped": 0, "activity_skipped": 0,
+                "errors": [], "actions": []}
 
-    def process_once(self) -> dict[str, Any]:
+    def process_once(self, *, only_issue: int | None = None) -> dict[str, Any]:
         report = self._new_report()
-        for issue, path, active in _discover(self.root):
+        if only_issue is not None and only_issue < 1:
+            raise ValueError("issue must be positive")
+        try:
+            config = load_global_config(self.root / "discord" / "config.json")
+        except (ConfigurationError, OSError) as exc:
+            report["errors"].append({"location": "global", "error": str(exc)})
+            config = None
+        discovered = _discover(self.root)
+        if only_issue is not None:
+            discovered = [item for item in discovered if item[0] == only_issue]
+            if not discovered:
+                report["errors"].append({"issue": only_issue, "error": "issue worklog does not exist"})
+                return report
+        for issue, path, active in discovered:
             report["checked"] += 1
             try:
-                self._process_issue(issue, path, active, report)
+                self._process_issue(issue, path, active, config, report)
             except (PublisherError, DiscordClientError, OSError, ValueError) as exc:
                 report["errors"].append({"issue": issue, "location": "active" if active else "archive",
                                          "error": str(exc)})
         return report
 
-    def _process_issue(self, issue: int, issue_path: Path, active: bool, report: dict[str, Any]) -> None:
+    def _process_issue(self, issue: int, issue_path: Path, active: bool,
+                       config: dict[str, Any] | None, report: dict[str, Any]) -> None:
         discord_dir = issue_path / "discord"
         if os.path.lexists(discord_dir) and (discord_dir.is_symlink() or not discord_dir.is_dir()):
             raise ConfigurationError("Discord issue directory must be a real directory")
-        config = load_issue_config(discord_dir / "config.json") if discord_dir.is_dir() else None
         state_path = discord_dir / "state.json"
         state_exists = os.path.lexists(state_path)
         if active:
+            if config is not None and config.get("activity_muted") is True:
+                state = load_state(state_path, issue)
+                skipped = self._skip_activity(issue, issue_path, state_path, state, self.reader)
+                report["activity_skipped"] += skipped
+                report["skipped"] += 1
+                return
             if config is None or config["enabled"] is not True:
                 report["skipped"] += 1
                 return
+            if not discord_dir.exists():
+                discord_dir.mkdir(mode=0o700)
             state = load_state(state_path, issue)
             self._process_active(issue, issue_path, config, state_path, state, report)
             return
@@ -416,6 +510,12 @@ class DiscordPublisher:
             state["issue_instance_id"] = uuid.uuid4().hex
             atomic_write_json(state_path, state)
 
+    def _ensure_issue_title(self, issue: int, state_path: Path, state: dict[str, Any]) -> str:
+        if "issue_title" not in state:
+            state["issue_title"] = _issue_title(self.title_resolver(issue))
+            atomic_write_json(state_path, state)
+        return state["issue_title"]
+
     def _find_unique(self, channel_id: str, name: str) -> dict[str, Any] | None:
         matches = self.client.find_threads(channel_id, name)
         if len(matches) > 1:
@@ -425,9 +525,10 @@ class DiscordPublisher:
     def _ensure_active_thread(self, issue: int, issue_path: Path, config: dict[str, Any],
                               state_path: Path, state: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
         self._ensure_identity(issue, state_path, state)
+        title = self._ensure_issue_title(issue, state_path, state)
+        name = _thread_name(issue, title, state["issue_instance_id"])
         thread = state.get("thread")
         if thread is None:
-            name = _thread_name(config, issue, state["issue_instance_id"])
             intended = {"channel_id": config["channel_id"], "name": name}
             if "pending_thread" in state and state["pending_thread"] != intended:
                 raise StateError("Discord thread creation configuration changed; explicit recovery is required")
@@ -458,6 +559,15 @@ class DiscordPublisher:
             atomic_write_json(state_path, state)
             report["threads_reopened"] += 1
             report["actions"].append({"issue": issue, "action": "thread-reopened"})
+            thread = state["thread"]
+        if thread["name"] != name:
+            renamed = self.client.set_thread_name(thread["id"], name)
+            state["thread"] = _thread_record(renamed)
+            if state["thread"]["name"] != name:
+                raise StateError("Discord did not confirm the issue thread title")
+            atomic_write_json(state_path, state)
+            report["threads_renamed"] += 1
+            report["actions"].append({"issue": issue, "action": "thread-renamed"})
         return state["thread"]
 
     def _process_archived(self, issue: int, state_path: Path, state: dict[str, Any],
@@ -496,12 +606,29 @@ class DiscordPublisher:
     @staticmethod
     def _validate_cursor(events: list[dict[str, Any]], state: dict[str, Any]) -> int:
         delivery = state.get("delivery")
-        if delivery is None:
+        skipped = state.get("skipped_activity")
+        for label, cursor in (("delivery", delivery), ("skipped activity", skipped)):
+            if cursor is not None:
+                sequence = cursor["last_sequence"]
+                if sequence > len(events) or events[sequence - 1]["event_id"] != cursor["last_event_id"]:
+                    raise StateError(f"{label} cursor does not match the activity feed")
+        return max(delivery["last_sequence"] if delivery else 0,
+                   skipped["last_sequence"] if skipped else 0)
+
+    @staticmethod
+    def _skip_activity(issue: int, issue_path: Path, state_path: Path,
+                       state: dict[str, Any], reader: EventReader) -> int:
+        events = reader.read(issue_path / "activity" / "events.jsonl", issue)
+        cursor = DiscordPublisher._validate_cursor(events, state)
+        if cursor == len(events):
             return 0
-        sequence = delivery["last_sequence"]
-        if sequence > len(events) or events[sequence - 1]["event_id"] != delivery["last_event_id"]:
-            raise StateError("delivery cursor does not match the activity feed")
-        return sequence
+        if not state_path.parent.exists():
+            state_path.parent.mkdir(mode=0o700)
+        state["skipped_activity"] = {"last_sequence": len(events),
+                                     "last_event_id": events[-1]["event_id"]}
+        state.pop("pending_delivery", None)
+        atomic_write_json(state_path, state)
+        return len(events) - cursor
 
     def _confirm(self, state_path: Path, state: dict[str, Any], event: dict[str, Any], message_id: str) -> None:
         try:
@@ -510,6 +637,8 @@ class DiscordPublisher:
             raise StateError(str(exc)) from exc
         state["delivery"] = {"last_sequence": event["sequence"], "last_event_id": event["event_id"],
                              "last_message_id": message_id}
+        if state.get("skipped_activity", {}).get("last_sequence", 0) < event["sequence"]:
+            state.pop("skipped_activity", None)
         state.pop("pending_delivery", None)
         atomic_write_json(state_path, state)
 
@@ -581,7 +710,15 @@ def can_delete_archived(root: Path, issue: int) -> tuple[bool, str]:
 
 def validate_local_workspace(root: Path) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
-    needs_secrets = False
+    encrypted = root / "discord" / "config.json.enc"
+    if os.path.lexists(encrypted) and not os.path.lexists(root / "discord" / "config.json"):
+        errors.append({"location": "global", "error": "encrypted Discord configuration needs config decrypt"})
+    try:
+        config = load_global_config(root / "discord" / "config.json")
+    except (ConfigurationError, OSError) as exc:
+        errors.append({"location": "global", "error": str(exc)})
+        config = None
+    needs_secrets = bool(config and config["enabled"])
     checked = 0
     reader = EventReader()
     for issue, path, active in _discover(root):
@@ -590,10 +727,9 @@ def validate_local_workspace(root: Path) -> dict[str, Any]:
             discord_dir = path / "discord"
             if os.path.lexists(discord_dir) and (discord_dir.is_symlink() or not discord_dir.is_dir()):
                 raise ConfigurationError("Discord issue directory must be a real directory")
-            config = load_issue_config(discord_dir / "config.json") if discord_dir.is_dir() else None
             state_path = discord_dir / "state.json"
             state = load_state(state_path, issue) if os.path.lexists(state_path) else _default_state(issue)
-            needs_secrets = needs_secrets or bool(config and config.get("enabled")) or bool(state.get("thread"))
+            needs_secrets = needs_secrets or bool(state.get("thread"))
             if active and config and config.get("enabled"):
                 events = reader.read(path / "activity" / "events.jsonl", issue)
                 DiscordPublisher._validate_cursor(events, state)
@@ -605,6 +741,80 @@ def validate_local_workspace(root: Path) -> dict[str, Any]:
         except (ConfigurationError, FileNotFoundError) as exc:
             errors.append({"location": "global", "error": str(exc)})
     return {"schema_version": 1, "checked": checked, "needs_secrets": needs_secrets, "errors": errors}
+
+
+def activity_mute_status(root: Path) -> dict[str, Any]:
+    config = load_global_config(root / "discord" / "config.json")
+    if config is None:
+        raise ConfigurationError("Discord publisher configuration is missing")
+    return {"schema_version": 1, "activity_muted": config.get("activity_muted", False)}
+
+
+def set_activity_mute(root: Path, muted: bool) -> dict[str, Any]:
+    """Change the global activity switch without sending or losing local events."""
+    with activity_control_lock(root):
+        with activity_feed_lock(root):
+            return _set_activity_mute_locked(root, muted)
+
+
+def _set_activity_mute_locked(root: Path, muted: bool) -> dict[str, Any]:
+    if type(muted) is not bool:
+        raise ValueError("activity mute value must be boolean")
+    config_path = root / "discord" / "config.json"
+    config = load_global_config(config_path)
+    if config is None:
+        raise ConfigurationError("Discord publisher configuration is missing")
+    current = config.get("activity_muted", False)
+    if muted:
+        config["activity_muted"] = True
+        atomic_write_json(config_path, config)
+    elif not current:
+        return {"schema_version": 1, "activity_muted": False, "activity_skipped": 0}
+
+    reader = EventReader()
+    skipped = 0
+    for issue, path, active in _discover(root):
+        discord_dir = path / "discord"
+        if os.path.lexists(discord_dir) and (discord_dir.is_symlink() or not discord_dir.is_dir()):
+            raise ConfigurationError("Discord issue directory must be a real directory")
+        state_path = discord_dir / "state.json"
+        if not active and not os.path.lexists(state_path):
+            continue
+        state = load_state(state_path, issue)
+        skipped += DiscordPublisher._skip_activity(issue, path, state_path, state, reader)
+
+    if not muted:
+        config["activity_muted"] = False
+        atomic_write_json(config_path, config)
+    return {"schema_version": 1, "activity_muted": muted, "activity_skipped": skipped}
+
+
+@contextmanager
+def activity_control_lock(root: Path) -> Iterator[None]:
+    """Serialize a publisher pass with changes to the global activity switch."""
+    directory = root / "discord"
+    if directory.is_symlink() or not directory.is_dir():
+        raise ConfigurationError("Discord configuration directory must be a real directory")
+    descriptor = os.open(directory / ".activity-control.lock",
+                         os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ConfigurationError("Discord activity control lock must be a regular file")
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def activity_feed_lock(root: Path) -> Iterator[None]:
+    """Pause local event appends for the short mute/unmute cursor update."""
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
 
 
 @contextmanager

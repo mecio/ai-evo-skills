@@ -42,9 +42,9 @@ configuration from the application repository when desired. Both may be shared a
 finds that worktree with `git rev-parse --show-toplevel`.
 
 Runtime worklogs and private developer integration settings belong under `.ai-evo-work`, not in either repository.
-The optional [Discord activity publisher](discord-publisher.md) keeps only bot secrets in a global private file;
-issue enablement, thread association and delivery state live inside each issue directory and move with its archive
-lifecycle.
+The optional [Discord activity publisher](discord-publisher.md) keeps bot secrets and a single destination-channel
+configuration under the global private `discord/` directory. Thread association and delivery state live inside
+each issue directory and move with its archive lifecycle.
 
 `init` creates `.ai-evo-prj/setup.yaml` with an empty provider list. Projects may declare optional or required local
 providers there without storing their private values. Run [setup-sync](setup-sync.md) after initialization to

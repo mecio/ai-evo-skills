@@ -25,8 +25,8 @@ setups:
     required: false
 ```
 
-`init` creates an empty manifest. Providers may also activate themselves from local evidence; for example, an
-enabled issue Discord configuration makes the Discord provider applicable even when it is absent from the manifest.
+`init` creates an empty manifest. Providers may also activate themselves from local evidence; for example, a
+global Discord configuration makes the Discord provider applicable even when it is absent from the manifest.
 The manifest contains no secrets. Provider-specific private values remain under `.ai-evo-work`.
 
 ## Results and repair
@@ -51,6 +51,10 @@ Skip is deliberately ephemeral. It writes no preference, log, setup state, direc
 repair or inspection for that provider. An explicit skip of a known provider is valid even before the provider is
 declared or auto-detected, which lets a fresh checkout continue without creating its files. The next invocation
 checks normally again. A provider declared with `required: true` cannot be skipped.
+
+If a checkout has only encrypted Discord configuration copies, `setup-sync` points to
+[`discord-publisher config decrypt`](discord-publisher.md#encrypted-copies-for-git) and leaves the missing plaintext
+files absent. After decryption, rerun `setup-sync` to validate the restored local configuration.
 
 Exit status is `0` when every provider is ready, fixed or skipped for this run; `2` when user input remains missing;
 and `1` for invalid configuration or an operational error. This lets an outer workflow continue analysis after an

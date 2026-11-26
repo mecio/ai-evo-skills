@@ -275,13 +275,13 @@ class ActivityTest(unittest.TestCase):
             self.assertTrue(json.loads(note.stdout)['recorded'], note.stdout)
             event = json.loads((work / 'issue-42/activity/events.jsonl').read_text().splitlines()[0])
             self.assertEqual('', event['recipe'])
-            config = work / 'issue-42/discord/config.json'
+            config = work / 'discord/config.json'
             config.parent.mkdir()
             config.write_text(json.dumps({
                 'schema_version': 1, 'enabled': True, 'channel_id': '200000000000000000',
             }))
             fake = FakeDiscord()
-            report = DiscordPublisher(work, fake).process_once()
+            report = DiscordPublisher(work, fake, title_resolver=lambda issue: "Inspect the target").process_once()
             self.assertEqual((1, []), (report['sent'], report['errors']))
             message = next(iter(fake.messages.values()))[0]['content']
             self.assertIn('Command: `abc-inspect`', message)

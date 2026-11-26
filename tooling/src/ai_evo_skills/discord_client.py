@@ -139,6 +139,12 @@ class DiscordRestClient:
         thread_id = _snowflake(thread_id, "thread id")
         return self._thread(self._request("GET", f"/channels/{thread_id}"))
 
+    def set_thread_name(self, thread_id: str, name: str) -> dict[str, Any]:
+        thread_id = _snowflake(thread_id, "thread id")
+        if not isinstance(name, str) or not 1 <= len(name) <= 100:
+            raise ValueError("invalid Discord thread name")
+        return self._thread(self._request("PATCH", f"/channels/{thread_id}", {"name": name}))
+
     def set_thread_state(self, thread_id: str, *, archived: bool, locked: bool) -> dict[str, Any]:
         thread_id = _snowflake(thread_id, "thread id")
         return self._thread(self._request("PATCH", f"/channels/{thread_id}", {

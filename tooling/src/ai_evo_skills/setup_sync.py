@@ -19,6 +19,7 @@ SETUP_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 ISSUE_DIRECTORY = re.compile(r"^issue-[1-9][0-9]*$")
 PROVIDERS = {"discord-publisher"}
 DISCORD_GUIDE = ".ai-evo/docs/discord-publisher.md#discord-bot-token"
+DISCORD_ENCRYPTED_GUIDE = ".ai-evo/docs/discord-publisher.md#encrypted-copies-for-git"
 
 
 class SetupSyncError(RuntimeError):
@@ -102,7 +103,9 @@ def _discord_detected(workspace: Path) -> bool:
     root = workspace / ".ai-evo-work"
     if not os.path.lexists(root):
         return False
-    if os.path.lexists(root / "discord" / "secrets.json"):
+    if any(os.path.lexists(root / "discord" / name) for name in (
+        "secrets.json", "config.json", "secrets.json.enc", "config.json.enc"
+    )):
         return True
     for parent in (root, root / "archive"):
         if not parent.is_dir() or parent.is_symlink():
@@ -110,17 +113,8 @@ def _discord_detected(workspace: Path) -> bool:
         for issue in parent.iterdir():
             if not ISSUE_DIRECTORY.fullmatch(issue.name) or not issue.is_dir() or issue.is_symlink():
                 continue
-            config = issue / "discord" / "config.json"
             state = issue / "discord" / "state.json"
             if os.path.lexists(state):
-                return True
-            if not os.path.lexists(config):
-                continue
-            try:
-                value = json.loads(config.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError):
-                return True
-            if isinstance(value, dict) and value.get("enabled") is True:
                 return True
     return False
 
@@ -137,6 +131,9 @@ def _discord_inspect(workspace: Path) -> SetupResult:
     directory = workspace / ".ai-evo-work" / "discord"
     path = directory / "secrets.json"
     if not os.path.lexists(path):
+        if os.path.lexists(directory / "secrets.json.enc"):
+            return SetupResult("discord-publisher", "missing", "Encrypted Discord files need config decrypt",
+                               DISCORD_ENCRYPTED_GUIDE)
         return SetupResult("discord-publisher", "missing", "Discord bot token is not configured", DISCORD_GUIDE)
     if directory.is_symlink() or not directory.is_dir():
         return SetupResult("discord-publisher", "invalid", "Discord secrets directory is not a real directory", DISCORD_GUIDE)
@@ -177,6 +174,9 @@ def _discord_sync(workspace: Path) -> SetupResult:
             actions.append(f"set mode 0700 on {directory}")
         path = directory / "secrets.json"
         if not os.path.lexists(path):
+            if os.path.lexists(directory / "secrets.json.enc"):
+                return SetupResult("discord-publisher", "missing", "Encrypted Discord files need config decrypt",
+                                   DISCORD_ENCRYPTED_GUIDE, actions)
             atomic_write_json(path, {"schema_version": 1, "bot_token": None})
             actions.append(f"created {path} with mode 0600")
         elif path.is_symlink() or not path.is_file():

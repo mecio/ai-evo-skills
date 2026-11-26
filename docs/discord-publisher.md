@@ -2,12 +2,13 @@
 
 [Back to the README](../README.md)
 
-The Discord publisher is a process separate from recipe execution. It reads the issue activity feed, creates or
-recovers one Discord thread for each explicitly enabled issue, publishes confirmed JSONL records in sequence and
-stores delivery state beside that issue. Discord downtime never changes a recipe transition or an activity event.
+The Discord publisher is a process separate from recipe execution. When globally enabled, it creates or recovers
+one Discord thread for each active issue, publishes confirmed activity records in sequence and stores delivery
+state beside that issue. Discord downtime never changes a recipe transition or an activity event.
 
-The implementation uses the Discord REST API directly and has no third-party runtime dependency. The client is an
-injected interface in the publisher, so the complete state machine can be tested offline with a fake client.
+The publisher uses the Discord REST API directly. The client is an injected interface, so the complete state
+machine can be tested offline with a fake client. The optional configuration encryption commands use
+`cryptography`.
 
 ## Private layout
 
@@ -17,29 +18,35 @@ into configuration. The supported layout is:
 ```text
 .ai-evo-work/
 ├── discord/
-│   └── secrets.json
+│   ├── secrets.json
+│   ├── config.json
+│   ├── secrets.json.enc
+│   ├── config.json.enc
+│   └── .activity-control.lock
 ├── issue-42/
 │   ├── activity/
 │   │   ├── events.jsonl
 │   │   └── current.json
 │   └── discord/
-│       ├── config.json
 │       └── state.json
 └── archive/
     └── issue-37/
         ├── activity/
         └── discord/
-            ├── config.json
             └── state.json
 ```
 
-Only bot credentials are global. Issue enablement, channel selection, thread identity and delivery position move
-with the issue. There is no global issue/thread index that can retain a removed issue.
+Bot credentials and the destination Forum are configured once for the workspace. Thread identity and delivery
+position move with each issue. There is no global issue/thread index that can retain a removed issue.
+Keep `discord/secrets.json`, `discord/config.json` and the local `.activity-control.lock` out of Git. If
+`.ai-evo-work` is itself a Git repository, ignore those paths in its own `.gitignore`; a rule in the application
+repository does not control a symlinked work repository. If either JSON file was tracked earlier, remove it from
+the index while retaining the local copy.
 
 ## Discord bot token
 
-Declare the optional provider in `.ai-evo-prj/setup.yaml` when the project wants Discord prepared before the first
-issue enables it:
+Declare the optional provider in `.ai-evo-prj/setup.yaml` when the project wants Discord prepared before enabling
+the publisher:
 
 ```yaml
 version: "1.0"
@@ -48,7 +55,7 @@ setups:
     required: false
 ```
 
-An enabled issue configuration also activates this setup automatically. Run the generic synchronizer:
+A global Discord configuration also activates this setup automatically. Run the generic synchronizer:
 
 ```sh
 .ai-evo/bin/ai-evo-skills setup-sync
@@ -80,29 +87,72 @@ The skip applies only to that invocation, writes nothing and is checked again ne
 and files, symbolic links, unexpected fields, multiline tokens and malformed JSON. It never includes the token or
 the secret-file contents in messages, reports or diagnostics.
 
-Enable an individual issue with `.ai-evo-work/issue-42/discord/config.json`:
+Select the destination for all active issues with `.ai-evo-work/discord/config.json`:
 
 ```json
 {
   "schema_version": 1,
   "enabled": true,
   "channel_id": "123456789012345678",
-  "thread_name": "Issue 42 — OAuth login"
+  "activity_muted": false
 }
 ```
 
-`thread_name` is optional and may contain 1–80 characters on one line. The publisher appends an eight-character
-instance suffix generated before the first remote call. The resulting exact name is stable across restart and
-lets the publisher recover a thread created immediately before a process crash. A new worklog instance for a
-reused issue number receives a different suffix and does not reopen the old issue's thread.
+`enabled: true` creates one thread per active issue in the selected channel, including issues without activity yet.
+Set `enabled: false` to stop creating threads and publishing activity. There is no per-issue `config.json`.
+`activity_muted` is optional and defaults to `false`. Use the activity commands below to change it while the
+publisher is running; they update the global file atomically.
+The publisher reads the GitHub issue title through the authenticated `gh` CLI in the application checkout and
+names each thread `Issue #<number> · <issue title> [<instance suffix>]`. The name is normalized and the title is
+truncated as needed to stay within Discord's 100-character limit. It generates the eight-character suffix before
+the first remote call and stores both the title and suffix in issue state, so the exact name survives restarts and
+lets it recover a thread created just before a process crash. A new worklog instance for a reused issue number
+receives a different suffix. Existing number-only threads are renamed in place, preserving their Discord id and
+message history. The cached title is not refreshed on every publisher pass.
+
+Run the publisher from the application checkout with `gh` authenticated for that repository. Failure to read a
+title stops creation or migration for that issue and leaves the other issue feeds independent.
 
 The file must contain `enabled` and a valid Discord snowflake `channel_id` even while disabled. Merely creating an
-issue, activity feed or `discord/` directory never enables publication. Coordinates remain per issue rather than
-in the global secret file.
+issue or activity feed never enables publication. The channel ID is separate from `secrets.json`.
+
+## Encrypted copies for Git
+
+Keep the plaintext `secrets.json` and `config.json` ignored by Git. To create committable encrypted copies of both
+files, run from the project root:
+
+```sh
+.ai-evo/bin/ai-evo-skills discord-publisher config encrypt
+```
+
+The command prompts for a password of at least 6 characters. It writes `discord/secrets.json.enc` and
+`discord/config.json.enc` atomically with mode `0600`; it retains the plaintext files for the local publisher.
+The files use a random salt with scrypt and authenticated AES-256-GCM encryption. Repeating `encrypt` with the same
+password and unchanged JSON leaves existing encrypted files untouched. The `.enc` files may be added to the
+`.ai-evo-work` Git repository. Run `encrypt` again after editing the token, channel configuration or global activity
+mute before committing updated ciphertext.
+
+To restore both local JSON files from the encrypted copies:
+
+```sh
+.ai-evo/bin/ai-evo-skills discord-publisher config decrypt
+```
+
+Decryption verifies both files before writing either plaintext file. Existing different plaintext is preserved;
+pass `--force` to replace it. Decrypt requires the publisher to be stopped. Encrypt accepts `--force` to replace
+encrypted copies when intentionally changing passwords. Neither command prints JSON values or passwords.
+On a checkout containing only the `.enc` files, decrypt first and then run `setup-sync` to validate the restored
+configuration. Decrypt sets the private directory to `0700` and plaintext files to `0600`. If `setup-sync` already
+created a token skeleton before encrypted copies were added, use `decrypt --force` to replace it. With encrypted
+copies already present, `setup-sync` points to this section and leaves the plaintext files absent.
+The requested non-interactive form is `config encrypt --password 'YOUR-LONG-PASSPHRASE'` (and likewise for
+`decrypt`). A password in an argument can appear in shell history and process listings. Use the interactive prompt
+or `--password-stdin` when that exposure matters.
 
 The parent may be a guild text, announcement, forum or media channel. Text and announcement parents receive a
-public thread; forum and media parents receive a post with a neutral starter message. Unsupported channel types
-fail without changing local delivery state.
+public thread; forum and media parents receive a post with a neutral starter message. For a Forum, leave required
+tags disabled because the publisher does not assign tags. Unsupported channel types fail without changing local
+delivery state.
 
 ## Local state
 
@@ -112,11 +162,12 @@ fail without changing local delivery state.
 {
   "schema_version": 1,
   "issue": 42,
+  "issue_title": "Useful issue title",
   "issue_instance_id": "45e0c5f3667a4936b6b18d3accc196fc",
   "thread": {
     "id": "234567890123456789",
     "channel_id": "123456789012345678",
-    "name": "Issue 42 — OAuth login [45e0c5f3]",
+    "name": "Issue #42 · Useful issue title [45e0c5f3]",
     "archived": false,
     "locked": false,
     "confirmed_at": "2026-11-26T14:35:00Z"
@@ -157,7 +208,7 @@ not an unconditional exactly-once claim. The service never advances a cursor fro
 Thread creation has the analogous recovery mechanism: the issue instance id is saved before the API call and the
 publisher searches active and public archived threads for the exact stable name before creating one. Multiple
 matches are an explicit recovery error. If a recorded thread is deleted or inaccessible, the publisher reports
-the condition and never silently creates a replacement. Changing an issue's configured `channel_id` after an
+the condition and never silently creates a replacement. Changing the global `channel_id` after an
 association exists is also an explicit recovery error; the publisher does not silently migrate or abandon a thread.
 
 Messages contain only modeled event fields: concise activity, status, session, recording time and the recipe
@@ -185,6 +236,14 @@ Perform one convergence pass and exit nonzero if any issue fails:
 .ai-evo/bin/ai-evo-skills discord-publisher once
 ```
 
+For a controlled first pass, select one issue without changing the global channel configuration:
+
+```sh
+.ai-evo/bin/ai-evo-skills discord-publisher once --issue 42
+```
+
+This option processes only that issue for this invocation. Normal `once` and `run` still process all issues.
+
 Run a foreground polling service:
 
 ```sh
@@ -196,11 +255,33 @@ and refuses a second publisher for the same work root. An external service manag
 polls produce no output; failures are reported on stderr without secrets and use exponential backoff. The event
 reader caches unchanged files, and issues with no new event or lifecycle transition make no Discord call.
 
+## Global activity mute
+
+From the project root, use:
+
+```sh
+.ai-evo/bin/ai-evo-skills discord-publisher activity mute
+.ai-evo/bin/ai-evo-skills discord-publisher activity status
+.ai-evo/bin/ai-evo-skills discord-publisher activity unmute
+```
+
+Mute affects all issues. Activity notes and automatic recipe events continue to append to the local feed. While
+muted, the publisher skips their Discord delivery and does not create new threads for active issues. On unmute it
+marks any remaining muted activity as skipped, including events recorded while the publisher was stopped. Only
+events recorded afterward are delivered. `state.json` keeps a separate `skipped_activity` cursor for these events;
+the confirmed `delivery` cursor still means Discord accepted a message. An uncertain pending delivery may already
+have reached Discord before mute; the mute clears its pending retry rather than sending it again.
+
+The commands use a local lock shared with publisher passes, so a toggle takes effect after any pass already in
+progress finishes. Archived issues still receive archive+lock reconciliation while activity is muted. Mute does
+not alter the issue feed or erase existing Discord messages. `enabled: false` is a separate publisher switch and
+does not have these skip semantics.
+
 ## Archive, restore and deletion
 
 Directory position is the lifecycle source of truth:
 
-- `.ai-evo-work/issue-42/` is active. An enabled issue has an open, unlocked thread and publishes new events.
+- `.ai-evo-work/issue-42/` is active. When the global publisher is enabled, it has an open, unlocked thread and publishes new events.
 - `.ai-evo-work/archive/issue-42/` is archived. It never publishes events and converges the existing thread to
   `archived: true, locked: true`.
 - moving the directory back restores the same thread with `archived: false, locked: false` and resumes from the
@@ -240,4 +321,5 @@ Use these rules rather than editing `state.json` casually:
   `can-delete` succeeds.
 
 No real Discord call is required by the test suite. Live activation still requires a server, parent channel,
-enabled issue configuration, bot token and permissions, and should be performed only with authorization.
+enabled global configuration, bot token and permissions. The first `once` pass can create a thread for every
+active issue, so review the active issue count before starting it.

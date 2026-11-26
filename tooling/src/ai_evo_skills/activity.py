@@ -169,6 +169,18 @@ def coordinates_from_plan(plan: dict) -> tuple[int, str] | None:
 
 def append(start: Path, issue: int, session: str, recipe: str, command: str,
            activity: str, status: str, event_id: str) -> dict:
+    """Append locally, sharing the work-root lock only with mute transitions."""
+    root = worklog_root(start).resolve(strict=True)
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_SH)
+        return _append_locked(start, issue, session, recipe, command, activity, status, event_id)
+    finally:
+        os.close(descriptor)
+
+
+def _append_locked(start: Path, issue: int, session: str, recipe: str, command: str,
+                   activity: str, status: str, event_id: str) -> dict:
     if not SESSION_RE.fullmatch(session):
         raise ValueError('invalid session')
     if status not in {'started', 'completed', 'failed', 'waiting', 'progress'}:
