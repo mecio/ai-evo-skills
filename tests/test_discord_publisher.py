@@ -15,18 +15,22 @@ from ai_evo_skills.discord_client import DiscordClientError
 from ai_evo_skills.discord_publisher import (
     DiscordPublisher,
     EventReader,
+    GitHubIssueDescriptionResolver,
     GitHubIssueTitleResolver,
+    IssueMetadata,
     StateError,
     activity_control_lock,
     activity_mute_status,
     can_delete_archived,
     delivery_key,
     format_event,
+    load_issue_milestone,
     load_secrets,
     publisher_lock,
     set_activity_mute,
     validate_local_workspace,
 )
+from ai_evo_skills.worklog_paths import locate_issue_worklog
 
 
 class FakeDiscord:
@@ -38,6 +42,7 @@ class FakeDiscord:
         self.fail_send_once = False
         self.accept_then_fail_once = False
         self.fail_set_once = False
+        self.fail_delete_once = False
 
     def _id(self) -> str:
         self.next_id += 1
@@ -82,6 +87,17 @@ class FakeDiscord:
         value["archived"], value["locked"] = archived, locked
         return dict(value)
 
+    def delete_thread(self, thread_id: str) -> bool:
+        self.calls.append(("delete_thread", thread_id))
+        if self.fail_delete_once:
+            self.fail_delete_once = False
+            raise DiscordClientError("temporary delete failure")
+        if thread_id not in self.threads:
+            return False
+        del self.threads[thread_id]
+        self.messages.pop(thread_id, None)
+        return True
+
     def send_message(self, thread_id: str, content: str) -> str:
         self.calls.append(("send_message", thread_id, content))
         if self.fail_send_once:
@@ -125,12 +141,36 @@ class DiscordPublisherTest(unittest.TestCase):
         (config_dir / "config.json").write_text(json.dumps(value), encoding="utf-8")
         return directory
 
-    def event(self, issue: int, number: int = 1, *, activity: str | None = None) -> dict[str, Any]:
+    def event(self, issue: int, number: int = 1, *, activity: str | None = None,
+              pull_request_url: str | None = None) -> dict[str, Any]:
         return append(self.root, issue, f"issue-{issue}/attempt-01/02-analyze", "enabu-recipe-02-analyze",
-                      "enabu-cmd-analyze", activity or f"step {number}", "completed", f"event-{number}")
+                      "enabu-cmd-analyze", activity or f"step {number}", "completed", f"event-{number}",
+                      pull_request_url=pull_request_url)
+
+    def metadata(self, issue: int, milestone: str | None, *, directory: Path | None = None,
+                 title: str | None = None, body: str | None = None) -> None:
+        directory = directory or self.work / f"issue-{issue}"
+        directory.mkdir(parents=True, exist_ok=True)
+        value = {
+            "schema_version": 1,
+            "issue": issue,
+            "repository": "mulino/enabu",
+            "source": "github",
+            "milestone": milestone,
+            "observed_at": "2026-11-27T17:04:26Z",
+        }
+        if title is not None:
+            value["title"] = title
+        if body is not None:
+            value["body"] = body
+        (directory / "issue-metadata.json").write_text(json.dumps(value), encoding="utf-8")
 
     def publisher(self) -> DiscordPublisher:
-        return DiscordPublisher(self.work, self.fake, title_resolver=lambda issue: f"Test issue {issue}")
+        return DiscordPublisher(
+            self.work, self.fake,
+            title_resolver=lambda issue: f"Test issue {issue}",
+            description_resolver=lambda issue: f"Test description {issue}",
+        )
 
     def state(self, issue: int, *, archived: bool = False) -> dict[str, Any]:
         prefix = self.work / "archive" if archived else self.work
@@ -155,7 +195,9 @@ class DiscordPublisherTest(unittest.TestCase):
         messages = self.fake.messages[thread_id]
         self.assertIn(delivery_key(first), messages[0]["content"])
         self.assertIn(delivery_key(second), messages[1]["content"])
-        self.assertEqual("🟢 Issue #42 · **step 1** · completed", messages[0]["content"].splitlines()[0])
+        self.assertEqual("## Issue #42 · Test issue 42", messages[0]["content"].splitlines()[0])
+        self.assertIn("Test description 42", messages[0]["content"])
+        self.assertIn("🟢 Issue #42 · **step 1** · completed", messages[0]["content"])
         self.assertEqual("🟢 Issue #42 · **step 2** · completed", messages[1]["content"].splitlines()[0])
         state = self.state(42)
         self.assertEqual((2, "event-2", messages[1]["id"]),
@@ -188,6 +230,129 @@ class DiscordPublisherTest(unittest.TestCase):
         self.assertEqual("🟡 Issue #42 · **check \\*value\\*** · progress",
                          format_event(event, "marker").splitlines()[0])
 
+    def test_active_issue_message_contains_full_milestone_title_with_slash(self) -> None:
+        self.configure(42)
+        self.metadata(42, "release/18.19.0")
+        event = self.event(42)
+
+        report = self.publisher().process_once()
+
+        self.assertEqual([], report["errors"])
+        message = next(iter(self.fake.messages.values()))[0]["content"]
+        self.assertIn("Milestone: `release/18.19.0`", message.splitlines())
+        self.assertIn("GitHub: https://github.com/mulino/enabu/issues/42", message.splitlines())
+        self.assertIn(delivery_key(event), message)
+
+    def test_null_milestone_is_rendered_explicitly(self) -> None:
+        self.configure(42)
+        self.metadata(42, None)
+        self.event(42)
+
+        report = self.publisher().process_once()
+
+        self.assertEqual([], report["errors"])
+        message = next(iter(self.fake.messages.values()))[0]["content"]
+        self.assertIn("Milestone: nessuna", message.splitlines())
+
+    def test_first_activity_is_issue_intro_then_later_messages_are_compact(self) -> None:
+        self.configure(42)
+        self.metadata(
+            42, "release/18.19.0", title="Cached issue title",
+            body="Cached issue description with acceptance criteria.",
+        )
+        first = self.event(42, 1)
+        second = self.event(42, 2)
+        publisher = DiscordPublisher(
+            self.work, self.fake,
+            title_resolver=lambda _issue: self.fail("cached title should be used"),
+            description_resolver=lambda _issue: self.fail("cached body should be used"),
+        )
+
+        report = publisher.process_once()
+
+        self.assertEqual((2, []), (report["sent"], report["errors"]))
+        messages = next(iter(self.fake.messages.values()))
+        intro = messages[0]["content"]
+        self.assertEqual("## Issue #42 · Cached issue title", intro.splitlines()[0])
+        self.assertIn("Cached issue description with acceptance criteria.", intro)
+        self.assertIn("Issue: `#42`", intro)
+        self.assertIn("Repository: `mulino/enabu`", intro)
+        self.assertIn("GitHub: https://github.com/mulino/enabu/issues/42", intro)
+        self.assertIn("Milestone: `release/18.19.0`", intro)
+        self.assertIn("🟢 Issue #42 · **step 1** · completed", intro)
+        self.assertIn(delivery_key(first), intro)
+        compact = messages[1]["content"]
+        self.assertEqual("🟢 Issue #42 · **step 2** · completed", compact.splitlines()[0])
+        self.assertNotIn("Repository:", compact)
+        self.assertNotIn("GitHub:", compact)
+        self.assertNotIn("Milestone:", compact)
+        self.assertIn(delivery_key(second), compact)
+
+    def test_missing_issue_metadata_omits_milestone_without_blocking_delivery(self) -> None:
+        self.configure(42)
+        self.event(42)
+
+        report = self.publisher().process_once()
+
+        self.assertEqual((1, []), (report["sent"], report["errors"]))
+        message = next(iter(self.fake.messages.values()))[0]["content"]
+        self.assertFalse(any(line.startswith("Milestone:") for line in message.splitlines()))
+        self.assertFalse(any(line.startswith("Repository:") for line in message.splitlines()))
+        self.assertFalse(any(line.startswith("GitHub:") for line in message.splitlines()))
+
+    def test_nested_archived_issue_metadata_is_read_from_resolved_issue_root(self) -> None:
+        archived = self.work / "archive/release/18.19.0/issue-42"
+        self.metadata(42, "release/18.19.0", directory=archived)
+
+        location = locate_issue_worklog(self.work, 42)
+
+        self.assertIsNotNone(location)
+        self.assertFalse(location.active)
+        self.assertEqual((True, "release/18.19.0"), load_issue_milestone(location.path, 42))
+
+    def test_milestone_message_near_discord_limit_preserves_final_marker(self) -> None:
+        event = {
+            "issue": 42,
+            "session": "s" * 500,
+            "recipe": "r" * 500,
+            "command": "c" * 500,
+            "activity": "\\*" * 500,
+            "status": "completed",
+            "recorded_at": "2" * 100,
+            "event_id": "near-limit",
+        }
+        marker = delivery_key(event)
+
+        rendered = format_event(event, marker, milestone=(True, "release/" + "m" * 2000))
+
+        self.assertGreater(len(rendered), 1700)
+        self.assertLessEqual(len(rendered), 2000)
+        self.assertIn("\nMilestone: `release/", rendered)
+        self.assertTrue(rendered.endswith(f"`{marker}`"))
+
+    def test_long_issue_intro_preserves_event_and_delivery_marker(self) -> None:
+        event = {
+            "issue": 42,
+            "session": "s" * 256,
+            "recipe": "r" * 64,
+            "command": "c" * 128,
+            "activity": "a" * 500,
+            "status": "completed",
+            "recorded_at": "2026-11-27T10:00:00Z",
+            "event_id": "intro-limit",
+        }
+        marker = delivery_key(event)
+
+        rendered = format_event(
+            event, marker,
+            intro=("t" * 1024, "d" * (64 * 1024), IssueMetadata("owner/repo", "m" * 1024)),
+        )
+
+        self.assertLessEqual(len(rendered), 2000)
+        self.assertTrue(rendered.startswith("## Issue #42"))
+        self.assertIn("🟢 Issue #42", rendered)
+        self.assertTrue(rendered.endswith(f"`{marker}`"))
+
     def test_one_global_channel_creates_separate_threads_for_all_active_issues(self) -> None:
         self.configure(41)
         self.event(41)
@@ -212,6 +377,35 @@ class DiscordPublisherTest(unittest.TestCase):
                          (report["checked"], report["threads_created"], report["sent"], report["errors"]))
         self.assertFalse((self.work / "issue-41/discord/state.json").exists())
         self.assertTrue((self.work / "issue-42/discord/state.json").exists())
+
+    def test_nested_archive_categories_are_discovered_without_descending_into_issue_worklogs(self) -> None:
+        config = self.work / "discord"
+        config.mkdir()
+        (config / "config.json").write_text(json.dumps({
+            "schema_version": 1, "enabled": True, "channel_id": self.CHANNEL,
+        }), encoding="utf-8")
+        archived = self.work / "archive/release/18.19.0/issue-42"
+        archived.mkdir(parents=True)
+        (archived / "attempt-01/subissues/issue-99").mkdir(parents=True)
+        existing = self.fake.create_thread(self.CHANNEL, "Issue #42 [aaaaaaaa]")
+        self.fake.calls.clear()
+
+        report = self.publisher().process_once(only_issue=42)
+
+        self.assertEqual((1, 1, []),
+                         (report["checked"], report["threads_deleted"], report["errors"]))
+        self.assertNotIn(existing["id"], self.fake.threads)
+        self.assertEqual("deleted", json.loads((archived / "discord/state.json").read_text())["thread_lifecycle"])
+        self.assertFalse((archived / "attempt-01/subissues/issue-99/discord").exists())
+
+    def test_can_delete_finds_issue_in_nested_archive_category(self) -> None:
+        directory = self.work / "archive/release/18.19.0/issue-42/discord"
+        directory.mkdir(parents=True)
+        (directory / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "thread_lifecycle": "deleted",
+        }), encoding="utf-8")
+        self.assertEqual((True, "Discord thread deletion is confirmed"),
+                         can_delete_archived(self.work, 42))
 
     def test_global_config_initializes_issue_state_directory_when_missing(self) -> None:
         self.configure(41)
@@ -301,7 +495,7 @@ class DiscordPublisherTest(unittest.TestCase):
         self.publisher().process_once()
         self.assertEqual(1, len(self.fake.messages[thread_id]))
 
-    def test_archive_closes_thread_while_activity_is_muted(self) -> None:
+    def test_archive_deletes_thread_while_activity_is_muted(self) -> None:
         self.configure(42)
         self.event(42)
         self.publisher().process_once()
@@ -310,8 +504,8 @@ class DiscordPublisherTest(unittest.TestCase):
         archive.mkdir()
         (self.work / "issue-42").rename(archive / "issue-42")
         report = self.publisher().process_once()
-        self.assertEqual((1, 0, []), (report["threads_closed"], report["sent"], report["errors"]))
-        self.assertEqual((True, "Discord thread closure is confirmed"), can_delete_archived(self.work, 42))
+        self.assertEqual((1, 0, []), (report["threads_deleted"], report["sent"], report["errors"]))
+        self.assertEqual((True, "Discord thread deletion is confirmed"), can_delete_archived(self.work, 42))
 
     def test_activity_toggle_cli_is_local_and_global(self) -> None:
         self.configure(42)
@@ -413,6 +607,17 @@ class DiscordPublisherTest(unittest.TestCase):
         self.assertEqual(self.root, options["cwd"])
         self.assertNotIn("GH_REPO", options["env"])
 
+    def test_github_description_resolver_uses_checkout_and_ignores_repo_override(self) -> None:
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps({"body": "  Issue body  "}), stderr="")
+        with patch.dict(os.environ, {"GH_REPO": "wrong/repository"}), \
+                patch("ai_evo_skills.discord_publisher.subprocess.run", return_value=result) as run:
+            description = GitHubIssueDescriptionResolver(self.root)(42)
+        self.assertEqual("Issue body", description)
+        arguments, options = run.call_args
+        self.assertEqual(["gh", "issue", "view", "42", "--json", "body"], arguments[0])
+        self.assertEqual(self.root, options["cwd"])
+        self.assertNotIn("GH_REPO", options["env"])
+
     def test_incomplete_last_jsonl_record_waits_for_newline(self) -> None:
         self.configure(42)
         activity = self.work / "issue-42/activity"
@@ -497,26 +702,26 @@ class DiscordPublisherTest(unittest.TestCase):
         self.assertIn("cursor does not match", report["errors"][0]["error"])
         self.assertEqual([], self.fake.calls)
 
-    def test_archive_locks_thread_retries_and_blocks_deletion_until_confirmed(self) -> None:
+    def test_archive_deletes_thread_retries_and_blocks_worklog_deletion_until_confirmed(self) -> None:
         self.configure(42)
         self.event(42)
         self.publisher().process_once()
         archive = self.work / "archive"
         archive.mkdir()
         (self.work / "issue-42").rename(archive / "issue-42")
-        self.fake.fail_set_once = True
+        thread_id = self.state(42, archived=True)["thread"]["id"]
+        self.fake.fail_delete_once = True
         failed = self.publisher().process_once()
         self.assertEqual(1, len(failed["errors"]))
-        self.assertEqual((False, "Discord thread is not confirmed archived and locked"),
+        self.assertEqual((False, "Discord thread deletion is not confirmed"),
                          can_delete_archived(self.work, 42))
-        closed = self.publisher().process_once()
-        self.assertEqual((1, []), (closed["threads_closed"], closed["errors"]))
-        thread_id = self.state(42, archived=True)["thread"]["id"]
-        self.assertTrue(self.fake.threads[thread_id]["archived"])
-        self.assertTrue(self.fake.threads[thread_id]["locked"])
-        self.assertEqual((True, "Discord thread closure is confirmed"), can_delete_archived(self.work, 42))
+        deleted = self.publisher().process_once()
+        self.assertEqual((1, []), (deleted["threads_deleted"], deleted["errors"]))
+        self.assertNotIn(thread_id, self.fake.threads)
+        self.assertEqual("deleted", self.state(42, archived=True)["thread_lifecycle"])
+        self.assertEqual((True, "Discord thread deletion is confirmed"), can_delete_archived(self.work, 42))
 
-    def test_archived_worklog_adopts_and_closes_unique_managed_thread_without_local_state(self) -> None:
+    def test_archived_worklog_adopts_and_deletes_unique_managed_thread_without_local_state(self) -> None:
         config = self.work / "discord"
         config.mkdir()
         (config / "config.json").write_text(json.dumps({
@@ -531,12 +736,12 @@ class DiscordPublisherTest(unittest.TestCase):
         report = self.publisher().process_once()
 
         self.assertEqual((1, 1, []),
-                         (report["threads_adopted"], report["threads_closed"], report["errors"]))
+                         (report["threads_adopted"], report["threads_deleted"], report["errors"]))
         state = self.state(42, archived=True)
-        self.assertEqual(existing["id"], state["thread"]["id"])
-        self.assertTrue(state["thread"]["archived"])
-        self.assertTrue(state["thread"]["locked"])
-        self.assertEqual(["thread-adopted", "thread-closed"],
+        self.assertEqual("deleted", state["thread_lifecycle"])
+        self.assertNotIn("thread", state)
+        self.assertNotIn(existing["id"], self.fake.threads)
+        self.assertEqual(["thread-adopted", "thread-deleted"],
                          [action["action"] for action in report["actions"]])
 
     def test_archived_worklog_does_not_choose_between_duplicate_managed_threads(self) -> None:
@@ -554,8 +759,8 @@ class DiscordPublisherTest(unittest.TestCase):
 
         self.assertIn("multiple managed Discord threads", report["errors"][0]["error"])
         self.assertFalse((self.work / "archive/issue-42/discord/state.json").exists())
-        self.assertFalse(self.fake.threads[first["id"]]["archived"])
-        self.assertFalse(self.fake.threads[second["id"]]["archived"])
+        self.assertIn(first["id"], self.fake.threads)
+        self.assertIn(second["id"], self.fake.threads)
 
     def test_archived_worklog_records_confirmed_absence_and_does_not_rescan(self) -> None:
         config = self.work / "discord"
@@ -565,18 +770,46 @@ class DiscordPublisherTest(unittest.TestCase):
         }), encoding="utf-8")
         (self.work / "archive/issue-42").mkdir(parents=True)
 
-        first = self.publisher().process_once()
+        publisher = self.publisher()
+        first = publisher.process_once()
         self.assertEqual([], first["errors"])
         self.assertEqual("not-created", self.state(42, archived=True)["thread_lifecycle"])
         self.assertEqual((True, "no Discord thread was created"), can_delete_archived(self.work, 42))
         self.assertEqual(1, sum(call[0] == "list_threads" for call in self.fake.calls))
 
         self.fake.calls.clear()
-        second = self.publisher().process_once()
+        second = publisher.process_once()
         self.assertEqual([], second["errors"])
         self.assertEqual([], self.fake.calls)
 
-    def test_archived_thread_closes_even_when_global_publication_is_disabled(self) -> None:
+        existing = self.fake.create_thread(self.CHANNEL, "Issue #42")
+        self.fake.calls.clear()
+        restarted = self.publisher().process_once()
+        self.assertEqual((1, 1, []),
+                         (restarted["threads_adopted"], restarted["threads_deleted"], restarted["errors"]))
+        self.assertNotIn(existing["id"], self.fake.threads)
+        self.assertEqual("deleted", self.state(42, archived=True)["thread_lifecycle"])
+
+    def test_once_reconciles_thread_already_absent_after_lost_delete_confirmation(self) -> None:
+        self.configure(42)
+        self.event(42)
+        self.publisher().process_once()
+        thread_id = self.state(42)["thread"]["id"]
+        archive = self.work / "archive"
+        archive.mkdir()
+        (self.work / "issue-42").rename(archive / "issue-42")
+        del self.fake.threads[thread_id]
+        self.fake.messages.pop(thread_id)
+        self.fake.calls.clear()
+
+        report = self.publisher().process_once()
+
+        self.assertEqual((0, 1, []),
+                         (report["threads_deleted"], report["reconciled"], report["errors"]))
+        self.assertIn(("delete_thread", thread_id), self.fake.calls)
+        self.assertEqual("deleted", self.state(42, archived=True)["thread_lifecycle"])
+
+    def test_archived_thread_is_deleted_even_when_global_publication_is_disabled(self) -> None:
         self.configure(42)
         self.event(42)
         self.publisher().process_once()
@@ -588,9 +821,9 @@ class DiscordPublisherTest(unittest.TestCase):
         config["enabled"] = False
         config_path.write_text(json.dumps(config), encoding="utf-8")
         report = self.publisher().process_once()
-        self.assertEqual((1, []), (report["threads_closed"], report["errors"]))
+        self.assertEqual((1, []), (report["threads_deleted"], report["errors"]))
 
-    def test_archive_never_publishes_and_restore_reopens_same_thread_at_cursor(self) -> None:
+    def test_archive_never_publishes_and_restore_creates_new_thread_at_cursor(self) -> None:
         self.configure(42)
         self.event(42)
         self.publisher().process_once()
@@ -604,12 +837,17 @@ class DiscordPublisherTest(unittest.TestCase):
         extra.update({"sequence": 2, "event_id": "archived-event", "activity": "must wait"})
         activity.write_text(prior + json.dumps(extra) + "\n", encoding="utf-8")
         self.publisher().process_once()
-        self.assertEqual(1, len(self.fake.messages[thread_id]))
+        self.assertNotIn(thread_id, self.fake.threads)
         (archive / "issue-42").rename(self.work / "issue-42")
         restored = self.publisher().process_once()
-        self.assertEqual((1, 1, []), (restored["threads_reopened"], restored["sent"], restored["errors"]))
-        self.assertEqual(thread_id, self.state(42)["thread"]["id"])
+        self.assertEqual((1, 0, 1, []),
+                         (restored["threads_created"], restored["threads_reopened"],
+                          restored["sent"], restored["errors"]))
+        self.assertNotEqual(thread_id, self.state(42)["thread"]["id"])
         self.assertEqual(1, len(self.fake.threads))
+        restored_thread = self.state(42)["thread"]["id"]
+        self.assertEqual("## Issue #42 · Test issue 42",
+                         self.fake.messages[restored_thread][0]["content"].splitlines()[0])
 
     def test_archived_issue_without_thread_is_deletable(self) -> None:
         directory = self.work / "archive/issue-42"
@@ -665,6 +903,18 @@ class DiscordPublisherTest(unittest.TestCase):
         message = next(iter(self.fake.messages.values()))[0]["content"]
         self.assertNotIn("command output", message)
         self.assertIn("@everyone", message)  # REST client suppresses parsing through allowed_mentions.
+
+    def test_pull_request_activity_renders_clickable_url(self) -> None:
+        self.configure(42)
+        url = "https://github.com/mulino/enabu/pull/321"
+        event = self.event(42, activity="Pull request #321 pubblicata", pull_request_url=url)
+
+        report = self.publisher().process_once()
+
+        self.assertEqual((1, []), (report["sent"], report["errors"]))
+        message = next(iter(self.fake.messages.values()))[0]["content"]
+        self.assertIn(f"Pull request: {url}", message.splitlines())
+        self.assertIn(delivery_key(event), message)
 
     def test_cli_check_and_deletion_guard_are_offline(self) -> None:
         self.configure(42)

@@ -2,12 +2,24 @@
 
 ## Unreleased
 
+- Render the first Discord activity event in every issue thread as an introductory issue card with title,
+  description, number, repository, clickable GitHub link and locally cached milestone. Keep the event delivery
+  marker and cursor unchanged, use compact formatting for later activity, repeat the card for a restored issue's
+  new thread, show `nessuna` for an explicit null milestone and tolerate missing legacy metadata.
+- Publish a modeled Discord activity note after each newly created pull request is remotely verified. Validate and
+  persist its canonical GitHub URL, render a clickable `Pull request:` line, use stable per-PR note identities and
+  avoid reporting ordinary updates of preexisting PRs as new publications.
 - Respect Discord HTTP 429 responses in the REST client: parse `retry_after` and `Retry-After`, wait without
   advancing local delivery state, and retry the same request with a bounded attempt count. Add deterministic tests
   with an injected sleeper so the suite never performs real delays.
+- Discover issue worklogs through one safe core resolver: preserve legacy direct archives, support recursive
+  milestone categories, reject duplicates and archive symlinks, and prevent autopilot or activity logging from
+  recreating an archived issue. Reuse the same layout rules for Discord delivery, deletion guards and setup
+  detection.
 - Reconcile archived worklogs that predate issue-local Discord state: discover a unique AI Evo thread in the
-  configured Forum, persist its association, then archive and lock it. Refuse ambiguous matches and guard archived
-  worklog deletion until remote thread discovery has completed.
+  configured Forum, persist its association, then permanently delete it because the durable history remains in the
+  issue worklog. Refuse ambiguous matches, retry unresolved discovery on a new `once`, make remote deletion
+  idempotent on Discord `404`, and guard archived worklog deletion until reconciliation has completed.
 - Add status-colored circles to command/step Discord activity messages and matching squares to recipe
   transitions, making progress, completion, failures and approval waits distinguishable at a glance.
 - Add opt-in Claude hooks for IDE and terminal sessions: bind a native session to an explicit issue or
@@ -33,7 +45,8 @@
   best-effort `activity note --context ... --note-id ...` interface with deterministic logical-note ids,
   explicit payload conflicts, direct-command opt-in, offline tests and runtime documentation.
 - Add a standalone Discord issue activity publisher with per-issue enablement and state, atomic delivery cursors,
-  crash reconciliation, archive+lock and restore lifecycle, guarded final deletion, an injectable REST client,
+  crash reconciliation, destructive archived-thread deletion and restore lifecycle, guarded worklog deletion,
+  an injectable REST client,
   generic `setup-sync` integration, offline tests and operational documentation. `setup-sync` reconciles declared
   developer-local providers, points missing values to exact guides and supports non-persistent optional skips.
   Recipe execution remains independent of Discord availability.

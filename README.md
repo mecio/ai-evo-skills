@@ -319,7 +319,7 @@ See the [execution reference](docs/execution.md) for delegation, native restrict
   session reuse and maintainer verification.
 - [Recipe runtime](docs/recipe-runtime.md): conditions, sequential iteration, input and output resolution, journals and skips.
 - [Discord issue activity publisher](docs/discord-publisher.md): private configuration, per-issue thread state,
-  crash reconciliation, archive+lock lifecycle and offline verification.
+  crash reconciliation, destructive deletion for archived issue threads and offline verification.
 - [Recipe naming migration](docs/recipe-naming-migration.md): naming rules and manual migration steps.
 - [Changelog](CHANGELOG.md): unreleased changes and release history.
 

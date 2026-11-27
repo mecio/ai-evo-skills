@@ -30,10 +30,12 @@ into configuration. The supported layout is:
 │   └── discord/
 │       └── state.json
 └── archive/
-    └── issue-37/
-        ├── activity/
-        └── discord/
-            └── state.json
+    ├── issue-37/
+    ├── generica/
+    │   └── issue-38/
+    └── release/
+        └── 18.19.0/
+            └── issue-39/
 ```
 
 Bot credentials and the destination Forum are configured once for the workspace. Thread identity and delivery
@@ -212,11 +214,29 @@ the condition and never silently creates a replacement. Changing the global `cha
 association exists is also an explicit recovery error; the publisher does not silently migrate or abandon a thread.
 
 Messages contain only modeled event fields: concise activity, status, session, recording time and the recipe
-and command when applicable. A direct command note has an empty `recipe` and a non-empty `command`; its message
-shows the command without a recipe line. Raw command output and secrets are not part of the feed. REST sends
-disable all mention parsing.
+and command when applicable. The first delivered activity event in each Discord thread is rendered as an issue
+introduction followed by the normal event: issue title and description, issue number, repository, a clickable
+`https://github.com/<owner>/<repository>/issues/<number>` link and milestone. Later events use the compact activity
+format. The introduction is still the same activity event, with the same delivery marker and cursor semantics, so
+retry and crash reconciliation do not require a separate message protocol. A restored issue that receives a new
+thread gets a new introduction on that thread; an existing legacy thread is not modified mid-stream.
 
-The first line uses a colored circle for a command or step and a colored square for a recipe start or end:
+The publisher reads `issue-metadata.json` from the resolved issue root. Schema version 1 requires `issue`,
+`repository` in `owner/name` form and `milestone`; optional `title` and `body` values are preferred when present.
+Otherwise the publisher obtains the title for the thread and the description for its first activity from GitHub,
+then pins both values in issue-local Discord state. A string milestone is shown as inline code, an explicit `null`
+is shown as `nessuna`, and a missing file omits repository, link and milestone for legacy worklogs. Metadata text is
+normalized, escaped and bounded with the other fields; it is not part of the delivery key. A direct command note
+has an empty `recipe` and a non-empty `command`; its message shows the command without a recipe line. Raw command
+output and secrets are not part of the feed. REST sends disable all mention parsing.
+
+An activity event may carry one validated canonical GitHub `pull_request_url`. The publisher renders it as a
+clickable `Pull request:` line. The PR submit command records one `completed` note with a stable logical note id
+after each newly created PR has been reread and verified; updating an already existing PR does not claim a new
+publication. The activity event remains local and the normal publisher process performs Discord delivery.
+
+The event section (and the first line of every compact message) uses a colored circle for a command or step and a
+colored square for a recipe start or end:
 🔵/🟦 `started`, 🟡/🟨 `progress`, 🟢/🟩 `completed`, 🔴/🟥 `failed`, 🟣/🟪 `waiting` (developer decision needed).
 The activity name is bold, while the issue number and status remain plain text.
 For example, `🟣 Issue #42 · **approve_change** · waiting` marks a step awaiting a decision. The shape distinguishes
@@ -285,32 +305,40 @@ the confirmed `delivery` cursor still means Discord accepted a message. An uncer
 have reached Discord before mute; the mute clears its pending retry rather than sending it again.
 
 The commands use a local lock shared with publisher passes, so a toggle takes effect after any pass already in
-progress finishes. Archived issues still receive archive+lock reconciliation while activity is muted. Mute does
-not alter the issue feed or erase existing Discord messages. `enabled: false` is a separate publisher switch and
-does not have these skip semantics.
+progress finishes. Archived issues still receive destructive thread reconciliation while activity is muted. Mute
+does not alter the issue feed. `enabled: false` is a separate activity-publication switch and does not prevent
+deletion of threads whose worklogs are archived.
 
 ## Archive, restore and deletion
 
 Directory position is the lifecycle source of truth:
 
 - `.ai-evo-work/issue-42/` is active. When the global publisher is enabled, it has an open, unlocked thread and publishes new events.
-- `.ai-evo-work/archive/issue-42/` is archived. It never publishes events and converges the existing thread to
-  `archived: true, locked: true`.
-- moving the directory back restores the same thread with `archived: false, locked: false` and resumes from the
-  confirmed cursor.
+- `.ai-evo-work/archive/issue-42/` is archived. It never publishes events and permanently deletes its associated
+  Discord thread; the complete activity history remains in the local worklog.
+- moving the directory back creates a new Discord thread and resumes publication from the confirmed local cursor.
+
+Archived issue roots may be direct children of `archive/` or grouped under real category directories such as
+`archive/generica/` and `archive/release/<version>/`. Discovery is recursive through category directories but stops
+at each `issue-N` root, so nested sub-issue worklogs are not mistaken for independent archived roots.
 
 `once` and every `run` pass also reconcile archived worklogs that do not yet have issue-local Discord state. The
-publisher lists the configured Forum once, recognizes only AI Evo thread names with an eight-hex-character
-instance suffix, and adopts a thread only when exactly one of them matches the archived issue number. It then
-persists the association before converging the thread to `archived: true, locked: true`. No match is recorded as
-`thread_lifecycle: not-created`, avoiding repeated full Forum scans. Multiple matches are an explicit recovery
-error: the publisher leaves every candidate unchanged until an operator identifies the canonical association.
-Unrecognized or unrelated Forum threads are never adopted.
+publisher lists the configured Forum once, recognizes current AI Evo names with an eight-hex-character instance
+suffix and the historical number-only name, and adopts a thread only when exactly one of them matches the archived
+issue number. It persists the association before deleting the thread, then records
+`thread_lifecycle: deleted`. No match is recorded as `thread_lifecycle: not-created`. Multiple matches are an
+explicit recovery error: the publisher leaves every candidate unchanged until an operator identifies the
+canonical association. Unrecognized or unrelated Forum threads are never adopted or deleted.
+
+Each new `once` invocation repeats discovery for archived worklogs recorded as `not-created`, so it can recover a
+thread that was previously unavailable or used the historical number-only name. A long-running `run` process
+remembers a successful scan and repeats it when the set of unresolved archived issues changes, rather than on
+every polling interval.
 
 Archiving remains local and succeeds while Discord is unavailable. The publisher retains the last confirmed remote
-state and retries archive+lock later. Repeating close or reopen operations is idempotent. The bot requires View
-Channel, Read Message History, Send Messages in Threads, Create Public Threads and Manage Threads as applicable to
-the configured parent.
+association and retries deletion later. A Discord `404` confirms that a previously recorded thread is already
+absent, making retry after a lost delete response idempotent. The bot requires View Channel, Read Message History,
+Send Messages in Threads, Create Public Threads and Manage Threads as applicable to the configured parent.
 
 Before any supported workflow permanently deletes an archived worklog, require:
 
@@ -318,11 +346,11 @@ Before any supported workflow permanently deletes an archived worklog, require:
 .ai-evo/bin/ai-evo-skills work discord can-delete --issue 42
 ```
 
-The command exits successfully only when no thread was created or `state.json` confirms both archived and locked.
+The command exits successfully only when no thread was created or `state.json` confirms remote deletion.
 When Discord is configured, an archived worklog without `state.json` is unresolved until `once` or `run` performs
 the Forum discovery described above. The command rejects that condition, an unresolved thread-creation window and
-any open thread. Core deletion workflows must call the same `can_delete_archived` predicate. Direct filesystem
-removal bypasses this guard and is unsupported.
+any thread whose deletion is not confirmed. Core deletion workflows must call the same `can_delete_archived`
+predicate. Direct filesystem removal bypasses this guard and is unsupported.
 
 Archive or restore can race a poll. The publisher rechecks that the issue is still active immediately before every
 send; once it observes the archived location it performs lifecycle reconciliation only. It never reads archived
@@ -336,12 +364,12 @@ Use these rules rather than editing `state.json` casually:
   bounded retries are exhausted, leave the issue in place and retry later.
 - Other network/API failure: leave the issue in place and retry; local events and pending state are intact.
 - Permission failure: grant the required Discord permissions, then rerun `once` or leave `run` active.
-- Inaccessible recorded thread: restore access or perform an explicit, reviewed state migration. Automatic thread
-  replacement is intentionally forbidden.
+- Inaccessible recorded thread: restore permission and retry. A confirmed Discord `404` is treated as successful
+  deletion; other access errors preserve the association.
 - Corrupt cursor or state: restore the issue-local file from backup and run `check`; do not delete it to force a
   new thread.
 - Duplicate stable thread names: identify the canonical thread and repair state explicitly before restarting.
-- Archived issue awaiting closure: keep its directory under `archive/`; permanent deletion remains blocked until
+- Archived issue awaiting thread deletion: keep its directory under `archive/`; worklog deletion remains blocked until
   `can-delete` succeeds.
 
 No real Discord call is required by the test suite. Live activation still requires a server, parent channel,

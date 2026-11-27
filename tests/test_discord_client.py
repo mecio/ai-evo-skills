@@ -162,6 +162,15 @@ class DiscordRestClientTest(unittest.TestCase):
         self.assertEqual("PATCH", captured[0].method)
         self.assertEqual({"name": renamed["name"]}, json.loads(captured[0].data))
 
+    def test_delete_thread_is_idempotent_for_missing_remote_thread(self) -> None:
+        missing = urllib.error.HTTPError(
+            "https://discord.test", 404, "not found", {},
+            io.BytesIO(json.dumps({"message": "Unknown Channel"}).encode("utf-8")),
+        )
+        client = DiscordRestClient("private-token")
+        with patch("urllib.request.urlopen", side_effect=missing):
+            self.assertFalse(client.delete_thread(self.THREAD))
+
     def test_http_diagnostic_redacts_token(self) -> None:
         token = "private-token"
         error = urllib.error.HTTPError(

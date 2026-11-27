@@ -102,6 +102,17 @@ class SetupSyncTest(unittest.TestCase):
         self.assertTrue(config.exists())
         self.assertFalse((config.parent / "secrets.json").exists())
 
+    def test_nested_archived_issue_state_auto_detects_discord_without_manifest(self) -> None:
+        state = self.root / ".ai-evo-work/archive/release/18.19.0/issue-42/discord/state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"schema_version": 1, "issue": 42}), encoding="utf-8")
+
+        report = synchronize(self.root, skipped={"discord-publisher"})
+
+        self.assertEqual((0, "skipped"), (report.exit_code, report.results[0].status))
+        self.assertTrue(state.exists())
+        self.assertFalse((self.root / ".ai-evo-work/discord/secrets.json").exists())
+
     def test_encrypted_config_auto_detects_discord_without_manifest(self) -> None:
         encrypted = self.root / ".ai-evo-work/discord/config.json.enc"
         encrypted.parent.mkdir(parents=True)

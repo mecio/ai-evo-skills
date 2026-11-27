@@ -20,7 +20,7 @@ import yaml
 
 from . import __version__
 from .autopilot import (
-    AutopilotDenied, complete_attempt, promote_pending, require_operation,
+    AutopilotDenied, complete_attempt, phase_status, promote_pending, require_operation,
     set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
 )
 from .yaml_loading import load_strict_yaml
@@ -44,9 +44,11 @@ from .discord_client import DiscordClientError, DiscordRestClient
 from .discord_crypto import encrypt_discord_json, decrypt_discord_json
 from .discord_publisher import (
     DiscordPublisher,
+    GitHubIssueDescriptionResolver,
     GitHubIssueTitleResolver,
     PublisherError,
     activity_control_lock,
+    activity_delivery_status,
     activity_mute_status,
     can_delete_archived,
     load_secrets,
@@ -1662,6 +1664,7 @@ def cmd_activity_note(args: argparse.Namespace) -> None:
             event = append_activity(
                 Path.cwd(), context['issue'], context['session'], context['recipe'] or '',
                 context['command'], args.message, args.status, event_id,
+                pull_request_url=getattr(args, 'pull_request_url', None),
             )
         except (ActivityConflict, OSError, ValueError, KeyError) as exc:
             print(f'activity note failed: {exc}', file=sys.stderr)
@@ -1683,7 +1686,8 @@ def cmd_activity_note(args: argparse.Namespace) -> None:
     if missing:
         raise EvoError('legacy activity note requires ' + ', '.join('--' + name.replace('_', '-') for name in missing))
     event = append_activity(Path.cwd(), args.issue, args.session, args.recipe,
-                            args.command or '', args.message, args.status, args.event_id)
+                            args.command or '', args.message, args.status, args.event_id,
+                            pull_request_url=getattr(args, 'pull_request_url', None))
     print(json.dumps(event, ensure_ascii=False, indent=2))
 
 
@@ -1719,7 +1723,8 @@ def cmd_activity_claude_hook(_: argparse.Namespace) -> None:
 def _discord_publisher(root: Path, project: Path) -> DiscordPublisher:
     secrets = load_secrets(root)
     return DiscordPublisher(root, DiscordRestClient(secrets["bot_token"]),
-                            title_resolver=GitHubIssueTitleResolver(project))
+                            title_resolver=GitHubIssueTitleResolver(project),
+                            description_resolver=GitHubIssueDescriptionResolver(project))
 
 
 def cmd_setup_sync(args: argparse.Namespace) -> None:
@@ -1809,9 +1814,15 @@ def cmd_autopilot(args: argparse.Namespace) -> None:
             report = promote_pending(Path.cwd(), args.session, args.issue)
         elif args.autopilot_command == "complete":
             report = complete_attempt(Path.cwd(), args.issue)
+        elif args.autopilot_command == "phase":
+            report = phase_status(Path.cwd(), args.issue, args.attempt)
         else:
+            try:
+                scope = json.loads(args.scope_json) if args.scope_json is not None else None
+            except json.JSONDecodeError as exc:
+                raise AutopilotDenied("invalid_scope") from exc
             report = require_operation(Path.cwd(), args.issue, args.attempt,
-                                       args.operation, args.target_issue)
+                                       args.operation, args.target_issue, scope)
     except AutopilotDenied as exc:
         print(json.dumps({"schema_version": 1, "allowed": False, "reason": exc.reason}, indent=2))
         raise SystemExit(1) from exc
@@ -1820,6 +1831,14 @@ def cmd_autopilot(args: argparse.Namespace) -> None:
     if args.autopilot_command == "check":
         report = {"schema_version": 1, "allowed": True, "issue": args.issue,
                   "attempt": report["attempt"], "operation": args.operation}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.autopilot_command == "phase" and not report["ready"]:
+        raise SystemExit(1)
+
+
+def cmd_activity_delivery(args: argparse.Namespace) -> None:
+    report = activity_delivery_status(resolve_worklog_root(Path.cwd()), args.issue,
+                                      args.event_id, args.session)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
@@ -2270,16 +2289,26 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--attempt", required=True)
     check.add_argument("--operation", required=True)
     check.add_argument("--target-issue", type=int, required=True)
+    check.add_argument("--scope-json", help="versioned resource and ref claims from the operation-specific helper")
     check.set_defaults(func=cmd_autopilot)
+    phase = autopilot_sub.add_parser("phase", help="recheck delegation before a recipe transition")
+    phase.add_argument("--issue", type=int, required=True)
+    phase.add_argument("--attempt", required=True)
+    phase.set_defaults(func=cmd_autopilot)
     activity_root = work_sub.add_parser(
         "activity", help="record structured issue-worklog activity",
-        description="Append best-effort progress, waiting or failure notes to an issue worklog.",
+        description="Append best-effort progress, completion, waiting or failure notes to an issue worklog.",
     )
     activity_sub = activity_root.add_subparsers(dest="activity_command", required=True)
+    delivery = activity_sub.add_parser("delivery", help="inspect local and Discord delivery evidence for one event")
+    delivery.add_argument("--issue", type=int, required=True)
+    delivery.add_argument("--event-id", required=True)
+    delivery.add_argument("--session", help="required when an event id is reused across sessions")
+    delivery.set_defaults(func=cmd_activity_delivery)
     note = activity_sub.add_parser(
         "note", help="append one activity note",
         description=(
-            "Add a progress, waiting or failure note to an issue worklog. --message is always required. "
+            "Add a progress, completion, waiting or failure note to an issue worklog. --message is always required. "
             "Use --context with exactly one of --note-id or --event-id, or supply --issue, --session, "
             "--recipe and --event-id explicitly."
         ),
@@ -2290,8 +2319,10 @@ def parser() -> argparse.ArgumentParser:
     note.add_argument("--session", help="required without --context: canonical worklog session name")
     note.add_argument("--recipe", help="required without --context: recipe name")
     note.add_argument("--command", help="optional without --context: command name")
-    note.add_argument("--status", choices=("progress", "waiting", "failed"), default="progress",
+    note.add_argument("--status", choices=("progress", "completed", "waiting", "failed"), default="progress",
                       help="optional: activity status (default: progress)")
+    note.add_argument("--pull-request-url",
+                      help="optional: canonical https://github.com/<owner>/<repo>/pull/<number> URL")
     note.add_argument("--event-id", help="required without --context; with --context, alternative to --note-id")
     note.add_argument("--message", required=True, help="required: activity text, from 1 to 500 characters")
     note.set_defaults(func=cmd_activity_note)

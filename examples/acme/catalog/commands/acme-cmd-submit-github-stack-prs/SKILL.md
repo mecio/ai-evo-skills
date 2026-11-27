@@ -35,19 +35,36 @@ inputs:
 2. Prima di `gh stack submit --auto`, mostrare la tabella prescritta dalle direttive con repository, branch, comando,
    PR che possono essere create o aggiornate, effetto e ripristino possibile; attendere la conferma esplicita per
    quel solo submit. Usare `--auto` perché evita l'editor interattivo e crea le nuove pull request come draft; non
-   usare `--open`. Il comando crea le PR mancanti, aggiorna quelle esistenti e collega le loro basi nello stack.
+   usare `--open`. Prima del submit, registrare per ogni branch l'eventuale PR aperta già esistente: il comando crea
+   le PR mancanti, aggiorna quelle esistenti e collega le loro basi nello stack, e la differenza serve a distinguere
+   una nuova pubblicazione da un aggiornamento.
 3. Risolvere una sola volta `<owner>/<repo>` con `.ai-evo/bin/ai-evo-github-read repo-view`; non derivarlo dal
    remote Git. Per ogni branch dello stack, individuare una sola PR aperta con `gh pr list --head <branch> --state open`.
    Fermarsi se manca o è ambigua. Prima di ogni eventuale `gh pr ready <url> --undo`, mostrare una nuova tabella e
    attendere la conferma esplicita per quella sola conversione a draft. Se il comando fallisce con l'errore GraphQL
    relativo a Projects (classic), documentare nel rapporto l'alternativa `gh api graphql` con la mutation
    `convertPullRequestToDraft`, senza eseguirla automaticamente.
-4. Generare titolo e descrizione dai fatti locali del solo layer, confrontando `parent..branch`: il titolo è una
+4. Non appena la rilettura remota conferma una PR che non esisteva prima del submit, se l'handoff attivo contiene
+   `activity.note_context`, registrare una nota locale best-effort con URL strutturato:
+
+   ```bash
+   .ai-evo/bin/ai-evo-skills work activity note \
+     --context '<note_context>' \
+     --note-id 'pull-request-<numero>-published' \
+     --status completed \
+     --message 'Pull request #<numero> pubblicata' \
+     --pull-request-url 'https://github.com/<owner>/<repo>/pull/<numero>'
+   ```
+
+   Usare il numero e l'URL canonico appena riletti da GitHub. Lo stesso `note-id` rende idempotente un resume.
+   Non emettere questa nota per una PR preesistente soltanto aggiornata. L'assenza del contesto activity o un errore
+   osservazionale non cambia l'esito del submit; riportare la diagnostica senza ripetere la scrittura remota.
+5. Generare titolo e descrizione dai fatti locali del solo layer, confrontando `parent..branch`: il titolo è una
    sintesi concisa dei commit del layer e conserva il numero della issue quando presente; la descrizione Markdown
    contiene `## Cosa cambia` con le modifiche osservate, `## Verifiche` con le evidenze del report e `## Stack` con
    branch e base. Non dichiarare test, issue o comportamenti non dimostrati. Non includere token, credenziali,
    istruzioni della conversazione o diff completi.
-5. Scrivere ogni titolo e body in file temporanei privati (per esempio con `umask 077` e `mktemp`); non passarli mai
+6. Scrivere ogni titolo e body in file temporanei privati (per esempio con `umask 077` e `mktemp`); non passarli mai
    inline. Scrivere il titolo senza newline finale, per esempio con `printf '%s' "<titolo>" > <file-titolo>`.
    Prima di ogni PATCH, mostrare una nuova tabella con target, comando, effetto remoto, dati o metadati coinvolti e
    ripristino possibile; includere URL, titolo e sintesi della descrizione. Attendere la conferma esplicita per quel
@@ -61,7 +78,6 @@ inputs:
    `gh api repos/<owner>/<repo>/pulls/<n>` e verificare che `title`, `body`, `draft` e `base.ref` corrispondano ai
    valori attesi; riportare URL, stato draft, titolo e base risultanti. Se un submit, PATCH o rilettura fallisce,
    conservare la diagnostica e non ritentare automaticamente.
-
 ## Expected output
 
 Rapporto con tutte le PR dello stack, URL, branch, base, stato draft, titolo e descrizione applicati, oltre alle
@@ -77,7 +93,8 @@ evidenze usate per comporli.
 ## Success criteria
 
 Ogni branch dello stack ha una sola pull request aperta, collegata al parent corretto, in draft e con metadati
-derivati dal suo diff incrementale e dalle evidenze di verifica.
+derivati dal suo diff incrementale e dalle evidenze di verifica. Ogni PR creata in questa esecuzione produce, quando
+il contesto activity è disponibile, una sola nota locale con URL canonico destinata al publisher Discord.
 
 ## Examples
 

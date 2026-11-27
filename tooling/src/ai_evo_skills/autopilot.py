@@ -17,12 +17,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .activity import worklog_root
+from .worklog_paths import locate_issue_worklog
 
 
 # Only the recipe-04 initial push has a documented bounded helper so far.
 # Extend this set only while wiring an operation-specific guard at its effect site.
 OPERATIONS = frozenset({"push_branch"})
+KNOWN_OPERATIONS = OPERATIONS | frozenset({
+    "issue_update", "issue_label", "issue_create_child", "issue_link_child",
+    "push_stack", "pr_submit", "pr_draft", "pr_create", "pr_update",
+    "issue_comment", "issue_close", "push_atomic_stack",
+})
 ATTEMPT_RE = re.compile(r"attempt-(0*[1-9][0-9]*)")
+OID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
 class AutopilotDenied(ValueError):
@@ -49,10 +56,10 @@ def _issue_dir(start: Path, issue: int, *, create: bool = False) -> Path:
     if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:
         raise ValueError("issue must be positive")
     root = worklog_root(start).resolve(strict=True)
-    path = root / f"issue-{issue}"
-    archived = root / "archive" / f"issue-{issue}"
-    if archived.exists() or archived.is_symlink():
+    existing = locate_issue_worklog(root, issue)
+    if existing is not None and not existing.active:
         raise AutopilotDenied("archived_issue")
+    path = existing.path if existing is not None else root / f"issue-{issue}"
     if path.is_symlink():
         raise ValueError("issue directory must not be a symlink")
     if create:
@@ -91,7 +98,7 @@ def _write(path: Path, record: dict) -> None:
 
 
 def _pending_dir(start: Path, session: str) -> Path:
-    if not re.fullmatch(r"issue-pending(?:-[2-9][0-9]*)?", session):
+    if not re.fullmatch(r"issue-pending(?:-(?:[2-9]|[1-9][0-9]+))?", session):
         raise ValueError("invalid pending session")
     root = worklog_root(start).resolve(strict=True)
     path = root / session
@@ -242,11 +249,59 @@ def complete_attempt(start: Path, issue: int) -> dict:
         return {**record, "enabled": False, "reason": "completed"}
 
 
+def _validate_scope(scope: dict, issue: int, operation: str) -> None:
+    """Validate helper claims, not the truth of remote Git or GitHub state."""
+    if (not isinstance(scope, dict) or set(scope) != {
+        "schema_version", "issue", "attempt", "operation", "target_issue",
+        "target_kind", "target_id", "git", "resource_version",
+    } or type(scope["schema_version"]) is not int or scope["schema_version"] != 1
+            or type(scope["issue"]) is not int or scope["issue"] != issue
+            or scope["operation"] != operation):
+        raise AutopilotDenied("invalid_scope")
+    if type(scope["target_issue"]) is not int or scope["target_issue"] != issue:
+        raise AutopilotDenied("target_mismatch")
+    if not isinstance(scope["target_id"], str) or not scope["target_id"] or len(scope["target_id"]) > 256:
+        raise AutopilotDenied("invalid_scope")
+    if (not isinstance(scope["attempt"], str) or not ATTEMPT_RE.fullmatch(scope["attempt"])
+            or not isinstance(scope["target_kind"], str)
+            or scope["target_kind"] not in {"issue", "pull_request", "branch", "stack"}):
+        raise AutopilotDenied("invalid_scope")
+    if operation == "push_branch":
+        git = scope["git"]
+        if (scope["target_kind"] != "branch" or scope["resource_version"] != "not_applicable"
+                or not isinstance(git, dict) or set(git) != {
+                    "branch", "remote", "ref", "local_oid", "expected_remote_oid"
+                } or any(not isinstance(git[key], str) or not git[key]
+                         for key in git) or not OID_RE.fullmatch(git["local_oid"])
+                or git["expected_remote_oid"] != "absent"
+                or git["ref"] != f"refs/heads/{git['branch']}"
+                or scope["target_id"] != git["branch"]):
+            raise AutopilotDenied("invalid_scope")
+    elif (scope["git"] != "not_applicable" or not isinstance(scope["resource_version"], str)
+          or not scope["resource_version"]):
+        raise AutopilotDenied("invalid_scope")
+
+
+def phase_status(start: Path, issue: int, attempt: str) -> dict:
+    """Fresh coordinator gate; catalog resolver still selects the next recipe."""
+    try:
+        current = status(start, issue)
+    except AutopilotDenied as exc:
+        return {"schema_version": 1, "issue": issue, "attempt": attempt,
+                "ready": False, "reason": exc.reason}
+    reason = (current["reason"] if not current["enabled"] else
+              "attempt_mismatch" if current["attempt"] != attempt else "ready")
+    return {"schema_version": 1, "issue": issue, "attempt": attempt,
+            "ready": reason == "ready", "reason": reason}
+
+
 def require_operation(start: Path, issue: int, attempt: str, operation: str,
-                      target_issue: int) -> dict:
+                      target_issue: int, scope: dict | None = None) -> dict:
     """Fail closed; remote helpers call this just before their effect."""
-    if operation not in OPERATIONS:
+    if operation not in KNOWN_OPERATIONS:
         raise AutopilotDenied("operation_not_allowed")
+    if operation not in OPERATIONS:
+        raise AutopilotDenied("operation_not_enabled")
     record = status(start, issue)
     if not record["enabled"]:
         raise AutopilotDenied(record["reason"])
@@ -254,6 +309,10 @@ def require_operation(start: Path, issue: int, attempt: str, operation: str,
         raise AutopilotDenied("attempt_mismatch")
     if target_issue != issue:
         raise AutopilotDenied("target_mismatch")
+    if scope is not None:
+        _validate_scope(scope, issue, operation)
+        if scope["attempt"] != attempt:
+            raise AutopilotDenied("attempt_mismatch")
     if operation not in record["operations"]:
         raise AutopilotDenied("operation_not_allowed")
     return record

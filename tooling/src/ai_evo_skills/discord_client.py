@@ -198,6 +198,17 @@ class DiscordRestClient:
             "archived": archived, "locked": locked,
         }))
 
+    def delete_thread(self, thread_id: str) -> bool:
+        """Delete a thread, treating an already absent thread as converged."""
+        thread_id = _snowflake(thread_id, "thread id")
+        try:
+            self._request("DELETE", f"/channels/{thread_id}")
+        except DiscordClientError as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+        return True
+
     def send_message(self, thread_id: str, content: str) -> str:
         thread_id = _snowflake(thread_id, "thread id")
         if not isinstance(content, str) or not 1 <= len(content) <= 2000:

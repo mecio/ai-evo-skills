@@ -11,15 +11,31 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from .worklog_paths import locate_issue_worklog
 
 
 SESSION_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,255}')
 STEP_RE = re.compile(r'[a-z][a-z0-9_]*(?:\.(?:[a-z][a-z0-9_]*|[0-9]+))*')
 NOTE_ID_RE = re.compile(r'[a-z0-9][a-z0-9._-]{0,63}')
+PULL_REQUEST_PATH_RE = re.compile(r'/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*')
 
 
 class ActivityConflict(ValueError):
     """A session-scoped event id was reused with a different payload."""
+
+
+def validate_pull_request_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > 500:
+        raise ValueError('invalid GitHub pull request URL')
+    parsed = urlsplit(value)
+    if (parsed.scheme != 'https' or parsed.netloc != 'github.com'
+            or parsed.query or parsed.fragment or not PULL_REQUEST_PATH_RE.fullmatch(parsed.path)):
+        raise ValueError('invalid GitHub pull request URL')
+    return value
 
 
 def _issue_from_session(session: str) -> int | None:
@@ -126,12 +142,15 @@ def worklog_root(start: Path) -> Path:
 
 
 def activity_dir(start: Path, issue: int) -> Path:
-    if issue < 1:
+    if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:
         raise ValueError('issue must be positive')
     root = worklog_root(start).resolve(strict=True)
     if not root.is_dir():
         raise ValueError('worklog root must be a directory')
-    directory = root / f'issue-{issue}'
+    existing = locate_issue_worklog(root, issue)
+    if existing is not None and not existing.active:
+        raise ValueError(f'issue {issue} worklog is archived')
+    directory = existing.path if existing is not None else root / f'issue-{issue}'
     if directory.is_symlink():
         raise ValueError('issue directory must not be a symlink')
     directory.mkdir(exist_ok=True)
@@ -168,19 +187,22 @@ def coordinates_from_plan(plan: dict) -> tuple[int, str] | None:
 
 
 def append(start: Path, issue: int, session: str, recipe: str, command: str,
-           activity: str, status: str, event_id: str) -> dict:
+           activity: str, status: str, event_id: str, *,
+           pull_request_url: str | None = None) -> dict:
     """Append locally, sharing the work-root lock only with mute transitions."""
     root = worklog_root(start).resolve(strict=True)
     descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_SH)
-        return _append_locked(start, issue, session, recipe, command, activity, status, event_id)
+        return _append_locked(start, issue, session, recipe, command, activity, status, event_id,
+                              pull_request_url=pull_request_url)
     finally:
         os.close(descriptor)
 
 
 def _append_locked(start: Path, issue: int, session: str, recipe: str, command: str,
-                   activity: str, status: str, event_id: str) -> dict:
+                   activity: str, status: str, event_id: str, *,
+                   pull_request_url: str | None = None) -> dict:
     if not SESSION_RE.fullmatch(session):
         raise ValueError('invalid session')
     if status not in {'started', 'completed', 'failed', 'waiting', 'progress'}:
@@ -189,6 +211,7 @@ def _append_locked(start: Path, issue: int, session: str, recipe: str, command: 
         raise ValueError('activity must contain 1-500 characters')
     if not event_id or len(event_id) > 300:
         raise ValueError('invalid event id')
+    pull_request_url = validate_pull_request_url(pull_request_url)
     directory = activity_dir(start, issue)
     lock_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -200,7 +223,7 @@ def _append_locked(start: Path, issue: int, session: str, recipe: str, command: 
                 expected = {
                     'issue': issue, 'session': session, 'recipe': recipe,
                     'command': command or None, 'activity': activity, 'status': status,
-                    'event_id': event_id,
+                    'event_id': event_id, 'pull_request_url': pull_request_url,
                 }
                 if all(event.get(key) == value for key, value in expected.items()):
                     return event
@@ -214,6 +237,8 @@ def _append_locked(start: Path, issue: int, session: str, recipe: str, command: 
             'recipe_number': (int(match.group(1)) if (match := re.search(r'-recipe-([0-9]{2})-', recipe)) else None),
             'command': command or None, 'activity': activity, 'status': status,
         }
+        if pull_request_url is not None:
+            event['pull_request_url'] = pull_request_url
         with events_path.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + '\n')
             stream.flush()
