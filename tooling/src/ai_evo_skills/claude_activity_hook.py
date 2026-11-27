@@ -72,6 +72,10 @@ def _directory(cwd: Path) -> Path:
     return directory
 
 
+def _same_worklog(cwd: Path, bound_cwd: str) -> bool:
+    return worklog_root(cwd).resolve(strict=True) == worklog_root(Path(bound_cwd)).resolve(strict=True)
+
+
 def _write(path: Path, value: dict[str, Any]) -> None:
     descriptor, temporary = tempfile.mkstemp(prefix=".session-", dir=path.parent)
     try:
@@ -178,6 +182,19 @@ def _interactive_label(payload: dict[str, Any]) -> str | None:
     return "question"
 
 
+def _response_question(payload: dict[str, Any]) -> bool:
+    """Recognize a direct question at the end of Claude's final answer."""
+    if payload.get("hook_event_name") != "Stop":
+        return False
+    message = payload.get("last_assistant_message")
+    if not isinstance(message, str):
+        return False
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    if not lines:
+        return False
+    return bool(re.search(r"\?[\s*_'\"”’]*$", lines[-1]))
+
+
 def _note(cwd: Path, context: dict[str, Any], event_id: str, status: str, message: str) -> None:
     append(cwd, context["issue"], context["session"], context["recipe"] or "",
            context["command"], message, status, event_id)
@@ -189,6 +206,27 @@ def handle(payload: dict[str, Any]) -> None:
     if event not in EVENTS:
         return
     cwd = Path(payload["cwd"]).resolve(strict=True)
+    if event == "UserPromptSubmit":
+        directory = _directory(cwd)
+        path = _path(directory, payload["session_id"])
+        if path.exists():
+            with (directory / ".lock").open("a+b") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if path.is_symlink():
+                    raise ValueError("Claude session binding cannot be a symlink")
+                state = json.loads(path.read_text(encoding="utf-8"))
+                if _same_worklog(cwd, state["cwd"]) and state["pending"]:
+                    context = decode_context(state["context"])
+                    finished = list(state["pending"])
+                    state["pending"].clear()
+                    _write(path, state)
+                    for item in finished:
+                        _note(cwd, context, item["event_id"] + ":ended", "progress",
+                              f"Developer input wait ended for {item['name']}")
+        token = _context_from_recipe_prompt(payload)
+        if token is not None:
+            bind(cwd, payload["session_id"], token)
+        return
     token = _context_from_recipe_prompt(payload) or _context_from_plan_result(payload)
     if token is not None:
         bind(cwd, payload["session_id"], token)
@@ -201,7 +239,7 @@ def handle(payload: dict[str, Any]) -> None:
         if path.is_symlink():
             raise ValueError("Claude session binding cannot be a symlink")
         state = json.loads(path.read_text(encoding="utf-8"))
-        if not cwd.is_relative_to(Path(state["cwd"])):
+        if not _same_worklog(cwd, state["cwd"]):
             return
         context = decode_context(state["context"])
         pending = state["pending"]
@@ -240,9 +278,30 @@ def handle(payload: dict[str, Any]) -> None:
             _write(path, state)
             _note(cwd, context, event_id + ":waiting", "waiting", f"Developer approval requested for {name}")
             return
-        if event in {"PostToolBatch", "ElicitationResult", "SessionStart", "Stop", "SessionEnd"}:
+        if event == "SessionStart":
+            finished = [item for item in pending if not item["key"].startswith("response:")]
+            pending[:] = [item for item in pending if item["key"].startswith("response:")]
+        elif event in {"PostToolBatch", "ElicitationResult", "SessionEnd"}:
             finished = list(pending)
             pending.clear()
+        elif event == "Stop":
+            question_key = "response:" + hashlib.sha256(
+                payload["last_assistant_message"].encode("utf-8")
+            ).hexdigest() if _response_question(payload) else None
+            if question_key and any(item["key"] == question_key for item in pending):
+                return
+            finished = list(pending)
+            pending.clear()
+            if question_key:
+                state["counter"] += 1
+                event_id = f"claude-question:{payload['session_id']}:{state['counter']}"
+                pending.append({"key": question_key, "event_id": event_id, "name": "response"})
+                _write(path, state)
+                for item in finished:
+                    _note(cwd, context, item["event_id"] + ":ended", "progress",
+                          f"Developer input wait ended for {item['name']}")
+                _note(cwd, context, event_id + ":waiting", "waiting", "Developer response requested")
+                return
         else:
             key = f"id:{payload['tool_use_id']}" if payload.get("tool_use_id") else _identity(payload)
             finished = []

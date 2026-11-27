@@ -91,6 +91,19 @@ class ClaudeActivityHookTest(unittest.TestCase):
         self.hook("claude-one", "PermissionRequest")
         self.assertEqual("waiting", self.events(42)[0]["status"])
 
+    def test_bound_session_follows_worktrees_with_shared_worklog(self):
+        self.bind("claude-one", 42)
+        sibling = self.root / "other-worktree"
+        sibling.mkdir()
+        (sibling / ".ai-evo").symlink_to(self.root / ".ai-evo")
+        (sibling / ".ai-evo-work").symlink_to(self.root / ".ai-evo-work")
+        handle({"cwd": str(sibling), "session_id": "claude-one", "hook_event_name": "Stop",
+                "last_assistant_message": "Confermi questo push?"})
+        self.assertEqual("waiting", self.events(42)[0]["status"])
+        handle({"cwd": str(sibling), "session_id": "claude-one", "hook_event_name": "UserPromptSubmit",
+                "prompt": "Sì"})
+        self.assertEqual(["waiting", "progress"], [event["status"] for event in self.events(42)])
+
     def test_cli_install_bind_and_hook_from_claude_session(self):
         command = [sys.executable, "-m", "ai_evo_skills.cli", "work", "activity"]
         installed = subprocess.run([*command, "install-claude-hooks"], cwd=self.root,
@@ -177,3 +190,29 @@ class ClaudeActivityHookTest(unittest.TestCase):
         self.assertNotIn("Sensitive command text", self.events(42)[0]["activity"])
         self.hook("claude-one", "PostToolBatch")
         self.assertEqual(["waiting", "progress"], [event["status"] for event in self.events(42)])
+
+    def test_final_confirmation_question_waits_until_next_user_prompt(self):
+        self.bind("claude-one", 12543)
+        question = {"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "Stop",
+                    "last_assistant_message": "Push da confermare\n\nConfermi questo push?"}
+        handle(question)
+        handle(question)
+        self.assertEqual(["waiting"], [event["status"] for event in self.events(12543)])
+        self.assertNotIn("Confermi questo push?", json.dumps(self.events(12543)))
+        self.assertIn("response requested", self.events(12543)[0]["activity"])
+        handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "UserPromptSubmit",
+                "prompt": "confermo, esegui il push"})
+        self.assertEqual(["waiting", "progress"], [event["status"] for event in self.events(12543)])
+
+    def test_final_statement_does_not_wait_and_new_recipe_prompt_rebinds(self):
+        self.bind("claude-one", 42)
+        handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "Stop",
+                "last_assistant_message": "Push completato."})
+        self.assertEqual([], self.events(42))
+        handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "Stop",
+                "last_assistant_message": "Do you want me to push?"})
+        handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "UserPromptSubmit",
+                "prompt": "/enabu-recipe-04-implement-github-issue 12543"})
+        self.assertEqual(["waiting", "progress"], [event["status"] for event in self.events(42)])
+        self.hook("claude-one", "PermissionRequest")
+        self.assertEqual("waiting", self.events(12543)[0]["status"])

@@ -5,6 +5,11 @@ terminal or its IDE integration. `PreToolUse` records `AskUserQuestion` and `Exi
 `PermissionRequest` records tool approvals. `Notification` covers permission or elicitation dialogs that have
 waited several seconds. A completed tool, failed tool, resolved tool batch or ended session records that the
 wait ended. The Discord publisher sends those notes like other activity.
+When Claude ends its response with a direct question, the `Stop` hook also records a `waiting` note. This
+covers confirmations written in ordinary chat, such as “Confermi questo push?”, without a tool dialog. The
+next `UserPromptSubmit` records that the wait ended. This is a text heuristic: a final question can create
+a note even when Claude could continue without an answer, and a request without a final question mark can
+be missed.
 The hooks never approve or deny a request, and they do not copy shell commands, tool output or secrets into notes.
 
 ## Install in each worktree
@@ -39,13 +44,15 @@ to Bash tools, so the binding is specific to that Claude session, even if other 
 Rebind when moving to a different step or issue. A session without a binding produces no approval notes;
 an active approval must finish before rebinding. The project Claude entrypoint template explains the manual
 fallback. Existing `CLAUDE.md` files need that fallback instruction added manually if desired.
+The binding follows the same native Claude session across worktrees that share the same `.ai-evo-work`.
 An intervention before either an unambiguous recipe invocation or a plan context is available cannot be
 attributed to an issue and is intentionally not recorded.
 
 The hook processes events locally. It reports an approved wait as ended when the tool finishes, and a denied
-wait when the tool batch or session ends; it cannot timestamp the exact click on Yes or No. If the host does not deliver a
-Claude Code `PermissionRequest` event, no note is emitted. Hook failures are reported on stderr and do not
-change the permission decision.
+wait when the tool batch or session ends; it cannot timestamp the exact click on Yes or No. A plain-text question
+wait ends when the next user prompt is submitted. If the host does not deliver a `PermissionRequest` event,
+the permission dialog itself cannot be reported; the final-question rule applies only to a completed response.
+Hook failures are reported on stderr and do not change the permission decision.
 
 ## Codex feasibility
 
