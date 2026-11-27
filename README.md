@@ -182,6 +182,7 @@ they affect; there are no compatibility aliases for the former top-level command
 
 | Area | Commands | Responsibility |
 |---|---|---|
+| `core` | `install`, `update` | Install the core environment, or fast-forward the core checkout and then reconcile that environment. |
 | `catalog` | `validate`, `create`, `profile resolve` | Validate or author shared project knowledge under `.ai-evo-prj`, and resolve effort profiles. |
 | `workspace` | `init`, `publish`, `setup` | Initialize the checkout, publish native skill links and reconcile machine-local prerequisites. |
 | `runtime` | `command plan`, `command execute`, `recipe plan`, `recipe advance`, `recipe recover` | Resolve and execute command or recipe plans without authoring the catalog. |
@@ -190,8 +191,9 @@ they affect; there are no compatibility aliases for the former top-level command
 Common maintenance and authoring operations are:
 
 ```sh
-# Reconcile this machine's Python environment after updating the core checkout.
-uv sync --frozen --project .ai-evo
+# Install the core environment, or update the core checkout and then reconcile it.
+.ai-evo/bin/ai-evo-skills core install
+.ai-evo/bin/ai-evo-skills core update
 
 # Initialize a project checkout.
 .ai-evo/bin/ai-evo-skills workspace init --namespace acme --adapter codex
@@ -227,15 +229,17 @@ Use area-specific help to inspect all options and nested operations:
 
 ```sh
 .ai-evo/bin/ai-evo-skills --help
+.ai-evo/bin/ai-evo-skills core --help
 .ai-evo/bin/ai-evo-skills catalog --help
 .ai-evo/bin/ai-evo-skills workspace --help
 .ai-evo/bin/ai-evo-skills runtime --help
 .ai-evo/bin/ai-evo-skills work --help
 ```
 
-`workspace publish` publishes catalog entrypoints to enabled AI clients; it does not update the core checkout or
-the Python environment. After a core dependency change, run `uv sync --frozen --project .ai-evo` before invoking
-the CLI.
+`core install` runs `uv sync --frozen` without changing Git. `core update` first runs `git pull --ff-only` on the
+core checkout and then performs the same environment synchronization. Both are implemented by the shell launcher,
+so they remain available when the Python environment is absent or has stale dependencies. `workspace publish`
+only publishes catalog entrypoints to enabled AI clients; it does not update the core checkout or environment.
 
 ## Get started
 

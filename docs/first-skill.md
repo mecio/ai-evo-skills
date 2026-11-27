@@ -20,7 +20,7 @@ then link the engine from an existing application Git repository:
 git clone --branch '<release-tag>' https://github.com/mecio/ai-evo-skills /chosen/path/ai-evo-skills
 cd /path/to/project
 ln -s /chosen/path/ai-evo-skills .ai-evo
-uv sync --frozen --project .ai-evo
+./.ai-evo/bin/ai-evo-skills core install
 ./.ai-evo/bin/ai-evo-skills workspace init --namespace acme --adapter codex --adapter claude
 ./.ai-evo/bin/ai-evo-skills workspace setup
 ```

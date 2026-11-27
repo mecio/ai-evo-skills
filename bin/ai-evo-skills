@@ -1,6 +1,54 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+skills_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+core_usage() {
+    cat <<'EOF'
+usage: ai-evo-skills core {install,update}
+
+commands:
+  install  create or synchronize the core virtual environment from uv.lock
+  update   fast-forward the core Git checkout, then synchronize its environment
+EOF
+}
+
+if [[ "${1:-}" == core ]]; then
+    case "${2:-}" in
+        install|update)
+            if [[ "${3:-}" == "--help" || "${3:-}" == "-h" ]]; then
+                core_usage
+                exit 0
+            fi
+            if [[ $# -ne 2 ]]; then
+                echo "error: core ${2} accepts no arguments" >&2
+                exit 2
+            fi
+            if ! command -v uv >/dev/null 2>&1; then
+                echo "error: uv is required to install the AI Evo core environment" >&2
+                exit 1
+            fi
+            if [[ "${2}" == update ]]; then
+                if ! command -v git >/dev/null 2>&1; then
+                    echo "error: git is required to update the AI Evo core" >&2
+                    exit 1
+                fi
+                git -C "${skills_root}" pull --ff-only
+            fi
+            exec uv sync --frozen --project "${skills_root}"
+            ;;
+        ""|-h|--help)
+            core_usage
+            exit 0
+            ;;
+        *)
+            echo "error: unknown core command: ${2}" >&2
+            core_usage >&2
+            exit 2
+            ;;
+    esac
+fi
+
 if [[ "${AI_EVO_EXECUTION_HANDOFF:-}" == resolved ]]; then
     case "${1:-} ${2:-} ${3:-}" in
         "runtime command plan"|"runtime recipe plan"|"runtime command execute"|"runtime recipe advance")
@@ -10,7 +58,6 @@ if [[ "${AI_EVO_EXECUTION_HANDOFF:-}" == resolved ]]; then
     esac
 fi
 
-skills_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PYTHONDONTWRITEBYTECODE=1
 if [[ -x "${skills_root}/.venv/bin/ai-evo-skills" ]]; then
     exec "${skills_root}/.venv/bin/ai-evo-skills" "$@"

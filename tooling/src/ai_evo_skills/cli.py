@@ -1927,10 +1927,19 @@ def positive_timeout(value: str) -> float:
     return timeout
 
 
+def cmd_core_launcher_only(_: argparse.Namespace) -> None:
+    raise EvoError("core install and core update must be invoked through .ai-evo/bin/ai-evo-skills")
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="ai-evo-skills")
     root.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     areas = root.add_subparsers(dest="area", required=True)
+
+    core = areas.add_parser("core")
+    core_sub = core.add_subparsers(dest="core_command", required=True)
+    for action in ("install", "update"):
+        core_sub.add_parser(action).set_defaults(func=cmd_core_launcher_only)
 
     catalog = areas.add_parser("catalog")
     catalog_sub = catalog.add_subparsers(dest="catalog_command", required=True)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add launcher-level `core install` and `core update` commands. Installation synchronizes the frozen uv
+  environment, while update first fast-forwards the core Git checkout and then synchronizes it; both remain
+  usable when the Python environment is missing or stale.
 - Reorganize every CLI operation by the area it affects: `catalog` owns validation, creation and profiles;
   `workspace` owns initialization, local setup and native publication; `runtime` owns command and recipe
   planning/execution; `work` owns activity and Discord state. Remove all former top-level command names without

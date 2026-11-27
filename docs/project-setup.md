@@ -90,9 +90,12 @@ The namespace must contain 3-6 lowercase ASCII letters. The initial configuratio
 project rules belong in that entrypoint and its directives so every enabled AI receives the same guidance.
 
 After bootstrap, the launcher executes `.ai-evo/.venv/bin/ai-evo-skills` directly with bytecode writes
-disabled. It calls `uv run --frozen` only when that executable is absent. Bootstrap the environment in a
-writable context (`uv sync --frozen --project .ai-evo`) before invoking planners inside read-only sandboxes.
-Updating the engine's dependencies also requires an explicit `uv sync --frozen --project .ai-evo`.
+disabled. It calls `uv run --frozen` only when that executable is absent. Run
+`.ai-evo/bin/ai-evo-skills core install` in a writable context before invoking planners inside read-only
+sandboxes. `core install` synchronizes the environment from the current frozen lock without changing Git;
+`core update` first fast-forwards the core checkout with `git pull --ff-only` and then performs the same
+environment synchronization. These commands execute in the shell launcher before importing the Python CLI,
+so they can repair an absent or stale virtual environment.
 
 ## Project configuration
 

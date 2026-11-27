@@ -18,6 +18,38 @@ class LauncherTest(unittest.TestCase):
     add_command = fixtures.CliIntegrationTest.add_command
     run_cli = fixtures.CliIntegrationTest.run_cli
 
+    def test_core_install_and_update_run_before_the_python_environment(self):
+        with tempfile.TemporaryDirectory(prefix='ai-evo-core-launcher.') as temporary:
+            root = Path(temporary)
+            (root / 'bin').mkdir()
+            launcher = root / 'bin/ai-evo-skills'
+            launcher.write_bytes((fixtures.ENGINE / 'bin/ai-evo-skills').read_bytes())
+            launcher.chmod(0o755)
+            tools = root / 'tools'
+            tools.mkdir()
+            uv = tools / 'uv'
+            uv.write_text('#!/bin/sh\nprintf "uv:%s\\n" "$*"\n')
+            uv.chmod(0o755)
+            git = tools / 'git'
+            git.write_text('#!/bin/sh\nprintf "git:%s\\n" "$*"\n')
+            git.chmod(0o755)
+            env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH']}
+
+            installed = subprocess.run(
+                [str(launcher), 'core', 'install'], env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(0, installed.returncode, installed.stderr)
+            self.assertEqual(f'uv:sync --frozen --project {root}', installed.stdout.strip())
+
+            updated = subprocess.run(
+                [str(launcher), 'core', 'update'], env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(0, updated.returncode, updated.stderr)
+            self.assertEqual(
+                [f'git:-C {root} pull --ff-only', f'uv:sync --frozen --project {root}'],
+                updated.stdout.splitlines(),
+            )
+
     def test_launcher_uses_installed_environment_under_kernel_read_only_restrictions(self):
         if not sys.platform.startswith('linux'):
             self.skipTest('Landlock requires Linux')
