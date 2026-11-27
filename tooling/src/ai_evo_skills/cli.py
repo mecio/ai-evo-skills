@@ -19,6 +19,10 @@ from jsonschema.exceptions import SchemaError
 import yaml
 
 from . import __version__
+from .autopilot import (
+    AutopilotDenied, complete_attempt, promote_pending, require_operation,
+    set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
+)
 from .yaml_loading import load_strict_yaml
 from .process_tree import ProcessTreeError
 from .execution import ExecutionError, ExecutionTimeout, validate_plan, run_delegated
@@ -1792,6 +1796,33 @@ def cmd_discord_publisher_activity(args: argparse.Namespace) -> None:
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
+def cmd_autopilot(args: argparse.Namespace) -> None:
+    try:
+        if args.autopilot_command == "status":
+            report = autopilot_status(Path.cwd(), args.issue)
+        elif args.autopilot_command in {"enable", "disable"}:
+            report = set_autopilot_enabled(Path.cwd(), args.issue,
+                                           args.autopilot_command == "enable", args.source)
+        elif args.autopilot_command == "decide-pending":
+            report = set_pending_decision(Path.cwd(), args.session, args.answer)
+        elif args.autopilot_command == "promote-pending":
+            report = promote_pending(Path.cwd(), args.session, args.issue)
+        elif args.autopilot_command == "complete":
+            report = complete_attempt(Path.cwd(), args.issue)
+        else:
+            report = require_operation(Path.cwd(), args.issue, args.attempt,
+                                       args.operation, args.target_issue)
+    except AutopilotDenied as exc:
+        print(json.dumps({"schema_version": 1, "allowed": False, "reason": exc.reason}, indent=2))
+        raise SystemExit(1) from exc
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise EvoError(f"autopilot: {exc}") from exc
+    if args.autopilot_command == "check":
+        report = {"schema_version": 1, "allowed": True, "issue": args.issue,
+                  "attempt": report["attempt"], "operation": args.operation}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
 def cmd_discord_publisher_config(args: argparse.Namespace) -> None:
     root = resolve_worklog_root(Path.cwd())
     if args.password is not None:
@@ -2211,6 +2242,35 @@ def parser() -> argparse.ArgumentParser:
         description="Record work activity and operate developer-local integrations such as Discord.",
     )
     work_sub = work.add_subparsers(dest="work_command", required=True)
+    autopilot = work_sub.add_parser(
+        "autopilot", help="manage authorization for one issue workflow attempt",
+        description="Enable, revoke or inspect issue-scoped autopilot authorization.",
+    )
+    autopilot_sub = autopilot.add_subparsers(dest="autopilot_command", required=True)
+    for action in ("enable", "disable", "status"):
+        item = autopilot_sub.add_parser(action, help=f"{action} issue autopilot")
+        item.add_argument("--issue", type=int, required=True, help="positive GitHub issue number")
+        if action != "status":
+            item.add_argument("--source", choices=("cli", "recipe-01"), default="cli",
+                              help="origin of the explicit decision")
+        item.set_defaults(func=cmd_autopilot)
+    decide = autopilot_sub.add_parser("decide-pending", help="record a literal recipe-00 answer")
+    decide.add_argument("--session", required=True, help="issue-pending session name")
+    decide.add_argument("--answer", choices=("yes", "no"), required=True)
+    decide.set_defaults(func=cmd_autopilot)
+    promote = autopilot_sub.add_parser("promote-pending", help="bind a pending answer to a created issue")
+    promote.add_argument("--session", required=True, help="issue-pending session name")
+    promote.add_argument("--issue", type=int, required=True)
+    promote.set_defaults(func=cmd_autopilot)
+    complete = autopilot_sub.add_parser("complete", help="close the current issue delegation")
+    complete.add_argument("--issue", type=int, required=True)
+    complete.set_defaults(func=cmd_autopilot)
+    check = autopilot_sub.add_parser("check", help="check a bounded operation immediately before its effect")
+    check.add_argument("--issue", type=int, required=True)
+    check.add_argument("--attempt", required=True)
+    check.add_argument("--operation", required=True)
+    check.add_argument("--target-issue", type=int, required=True)
+    check.set_defaults(func=cmd_autopilot)
     activity_root = work_sub.add_parser(
         "activity", help="record structured issue-worklog activity",
         description="Append best-effort progress, waiting or failure notes to an issue worklog.",
@@ -2324,7 +2384,7 @@ def main() -> None:
         if os.environ.get("AI_EVO_EXECUTION_HANDOFF") == "resolved" and args.func in (cmd_command_plan, cmd_recipe_plan, cmd_command_execute, cmd_recipe_advance, cmd_recipe_recover):
             raise EvoError("handoff is already resolved: execute the supplied task without planning or delegating again")
         args.func(args)
-    except (EvoError, ExecutionError, ActivityConflict, ProcessTreeError, PublisherError, DiscordClientError, SetupSyncError,
+    except (EvoError, AutopilotDenied, ExecutionError, ActivityConflict, ProcessTreeError, PublisherError, DiscordClientError, SetupSyncError,
             OSError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(124 if isinstance(exc, ExecutionTimeout) else 1) from exc
