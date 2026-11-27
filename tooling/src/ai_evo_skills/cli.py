@@ -1990,87 +1990,288 @@ def cmd_core_launcher_only(_: argparse.Namespace) -> None:
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="ai-evo-skills")
-    root.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    root = argparse.ArgumentParser(
+        prog="ai-evo-skills",
+        description="Manage the AI Evo core, project catalog, workspace publication and developer work state.",
+    )
+    root.add_argument("--version", action="version", version=f"%(prog)s {__version__}",
+                      help="show the installed AI Evo Skills version and exit")
     areas = root.add_subparsers(dest="area", required=True)
 
-    core = areas.add_parser("core")
+    core = areas.add_parser(
+        "core", help="install or update the reusable .ai-evo core",
+        description="Install the core environment or update its Git checkout and environment.",
+    )
     core_sub = core.add_subparsers(dest="core_command", required=True)
-    for action in ("install", "update"):
-        core_sub.add_parser(action).set_defaults(func=cmd_core_launcher_only)
+    core_sub.add_parser(
+        "install", help="synchronize the core virtual environment from uv.lock",
+        description="Install or repair the AI Evo core Python environment from uv.lock. No arguments required.",
+    ).set_defaults(func=cmd_core_launcher_only)
+    core_sub.add_parser(
+        "update", help="fast-forward the core checkout and synchronize its environment",
+        description="Update the AI Evo core with git pull --ff-only, then synchronize its Python environment. No arguments required.",
+    ).set_defaults(func=cmd_core_launcher_only)
 
-    catalog = areas.add_parser("catalog")
+    catalog = areas.add_parser(
+        "catalog", help="validate or author shared project knowledge in .ai-evo-prj",
+        description="Validate and author commands, steps, recipes and effort profiles in .ai-evo-prj.",
+    )
     catalog_sub = catalog.add_subparsers(dest="catalog_command", required=True)
-    validate = catalog_sub.add_parser("validate"); validate.set_defaults(func=cmd_validate)
-    create = catalog_sub.add_parser("create"); create_sub = create.add_subparsers(dest="create_kind", required=True)
+    validate = catalog_sub.add_parser(
+        "validate", help="validate the project catalog and publication configuration",
+        description="Check the project catalog, adapters, profiles and publication targets for errors without writing files. No arguments required.",
+    )
+    validate.set_defaults(func=cmd_validate)
+    create = catalog_sub.add_parser(
+        "create", help="create a catalog artifact from the canonical template",
+        description="Create a new command, recipe-only step, recipe or effort profile from a core template.",
+    )
+    create_sub = create.add_subparsers(dest="create_kind", required=True)
+    kind_help = {
+        "command": "create a directly invocable shared command",
+        "step": "create an internal recipe-only step",
+        "effort-profile": "create a shared reasoning and resource profile",
+    }
     for kind in ("command", "step", "effort-profile"):
-        item = create_sub.add_parser(kind)
+        item = create_sub.add_parser(kind, help=kind_help[kind], description=kind_help[kind].capitalize() + ".")
         prefix = {
             "command": "<namespace>-cmd-",
             "step": "<namespace>-step-",
         }.get(kind, "<namespace>-")
-        item.add_argument("name", help=f"short name only; {prefix} is added automatically")
+        item.add_argument("name", help=f"required: short name for the new artifact; {prefix} is added automatically")
         item.set_defaults(func=cmd_create)
-    recipe = create_sub.add_parser("recipe")
-    recipe.add_argument("name", help="short name only; <namespace>-recipe- is added automatically")
-    recipe.add_argument("--catalog", action="store_true"); recipe.set_defaults(func=cmd_create)
-    profile = catalog_sub.add_parser("profile"); profile_sub = profile.add_subparsers(dest="profile_command", required=True)
-    resolve = profile_sub.add_parser("resolve"); resolve.add_argument("--adapter", required=True); resolve.add_argument("--ai-effort-profile", dest="profile"); resolve.set_defaults(func=cmd_profile_resolve)
+    recipe = create_sub.add_parser(
+        "recipe", help="create a personal or shared recipe",
+        description="Create a recipe; personal recipes are the default unless --catalog is supplied.",
+    )
+    recipe.add_argument("name", help="required: short recipe name; <namespace>-recipe- is added automatically")
+    recipe.add_argument("--catalog", action="store_true",
+                        help="optional: create a shared catalog recipe instead of a personal recipe")
+    recipe.set_defaults(func=cmd_create)
+    profile = catalog_sub.add_parser(
+        "profile", help="inspect resolved effort-profile settings",
+        description="Resolve effective effort-profile settings for an enabled adapter.",
+    )
+    profile_sub = profile.add_subparsers(dest="profile_command", required=True)
+    resolve = profile_sub.add_parser(
+        "resolve", help="print the effective profile as JSON",
+        description="Resolve the selected or default effort profile for an adapter and print JSON.",
+    )
+    resolve.add_argument("--adapter", required=True, help="required: enabled AI adapter ID, e.g. codex or claude")
+    resolve.add_argument("--ai-effort-profile", dest="profile",
+                         help="optional: profile name; uses the project default when omitted")
+    resolve.set_defaults(func=cmd_profile_resolve)
 
-    workspace = areas.add_parser("workspace")
+    workspace = areas.add_parser(
+        "workspace", help="initialize, configure or publish the current application checkout",
+        description=(
+            "Initialize, configure or publish the current application checkout, including its "
+            "project catalog and developer-local providers."
+        ),
+    )
     workspace_sub = workspace.add_subparsers(dest="workspace_command", required=True)
-    init = workspace_sub.add_parser("init"); init.add_argument("--namespace"); init.add_argument("--adapter", action="append", required=True); init.set_defaults(func=cmd_init)
-    publish = workspace_sub.add_parser("publish"); publish.add_argument("--dry-run", action="store_true"); publish.set_defaults(func=cmd_sync)
-    setup = workspace_sub.add_parser("setup")
-    setup.add_argument("--skip", action="append", default=[])
+    init = workspace_sub.add_parser(
+        "init", help="prepare this application checkout to use AI Evo Skills",
+        description=(
+            "Prepare the current application Git checkout to use AI Evo Skills: create its project catalog, "
+            "configuration and entrypoints for the selected AI adapters. Run this once after linking the "
+            ".ai-evo core. A namespace is required: pass --namespace or enter it at the terminal prompt. "
+            "An identical initialization succeeds without changes; conflicting or incomplete "
+            "existing state causes an error."
+        ),
+        epilog="Example: ai-evo-skills workspace init --namespace acme --adapter codex",
+    )
+    init.add_argument("--namespace",
+                      help="required namespace: pass it here or enter it at the terminal prompt; "
+                           "in scripts, this option is required. Use 3-6 lowercase ASCII letters, e.g. acme")
+    init.add_argument("--adapter", action="append", required=True,
+                      help="required: AI client adapter to enable (e.g. codex); repeat to enable multiple adapters")
+    init.set_defaults(func=cmd_init)
+    publish = workspace_sub.add_parser(
+        "publish", help="publish catalog entrypoints to enabled AI client directories",
+        description="Make catalog commands and recipes available in enabled AI clients by reconciling their managed skill links. No arguments required.",
+    )
+    publish.add_argument("--dry-run", action="store_true",
+                         help="optional: show planned link changes without modifying the workspace")
+    publish.set_defaults(func=cmd_sync)
+    setup = workspace_sub.add_parser(
+        "setup", help="reconcile developer-local providers required by this project",
+        description="Check and prepare the local provider files needed by this project, such as Discord settings. No arguments required.",
+    )
+    setup.add_argument("--skip", action="append", default=[], metavar="PROVIDER",
+                       help="optional: skip a non-required provider for this run; repeat for multiple providers")
     setup.set_defaults(func=cmd_setup_sync)
 
-    runtime = areas.add_parser("runtime")
+    runtime = areas.add_parser(
+        "runtime", help="plan and execute commands or recipes",
+        description="Resolve catalog entrypoints into execution plans and advance trusted runtime state.",
+    )
     runtime_sub = runtime.add_subparsers(dest="runtime_command", required=True)
-    command_root = runtime_sub.add_parser("command"); command_sub = command_root.add_subparsers(dest="command_command", required=True)
-    command_plan = command_sub.add_parser("plan"); command_plan.add_argument("name"); command_plan.add_argument("--adapter", required=True); command_plan.add_argument("--ai-effort-profile", dest="profile"); command_plan.add_argument("--input", action="append", default=[]); command_plan.add_argument("--activity-issue", type=int); command_plan.add_argument("--activity-session"); command_plan.set_defaults(func=cmd_command_plan)
-    execute = command_sub.add_parser("execute"); execute.add_argument("--resume-session"); execute.add_argument("--correction", action="store_true"); execute.add_argument("--timeout", type=positive_timeout, default=900.0); execute.add_argument("--artifacts-dir"); execute.set_defaults(func=cmd_command_execute)
-    recipe_root = runtime_sub.add_parser("recipe"); recipe_sub = recipe_root.add_subparsers(dest="recipe_command", required=True)
-    plan = recipe_sub.add_parser("plan"); plan.add_argument("name"); plan.add_argument("--adapter", required=True); plan.add_argument("--ai-effort-profile", dest="profile"); plan.add_argument("--input", action="append", default=[]); plan.set_defaults(func=cmd_recipe_plan)
-    advance = recipe_sub.add_parser("advance"); advance.add_argument("--activity-issue", type=int); advance.add_argument("--activity-session"); advance.set_defaults(func=cmd_recipe_advance)
-    work = areas.add_parser("work")
+    command_root = runtime_sub.add_parser(
+        "command", help="plan or execute one catalog command",
+        description="Resolve a command plan or execute a trusted delegated plan supplied on stdin.",
+    )
+    command_sub = command_root.add_subparsers(dest="command_command", required=True)
+    command_plan = command_sub.add_parser(
+        "plan", help="resolve a catalog command into an execution plan",
+        description="Prepare a catalog command for execution: resolve its inputs and AI adapter, then print a JSON execution plan.",
+    )
+    command_plan.add_argument("name", help="required: fully qualified catalog command name")
+    command_plan.add_argument("--adapter", required=True, help="required: AI adapter coordinating this command")
+    command_plan.add_argument("--ai-effort-profile", dest="profile",
+                              help="optional: effort profile name; uses the project default when omitted")
+    command_plan.add_argument("--input", action="append", default=[], metavar="KEY=VALUE",
+                              help="optional: command input; repeat for multiple values")
+    command_plan.add_argument("--activity-issue", type=int,
+                              help="optional: issue number for activity; requires --activity-session")
+    command_plan.add_argument("--activity-session",
+                              help="optional: worklog session for activity; requires --activity-issue")
+    command_plan.set_defaults(func=cmd_command_plan)
+    execute = command_sub.add_parser(
+        "execute", help="execute a trusted delegated command plan from stdin",
+        description=(
+            "Execute a previously resolved, trusted command plan read as JSON from standard input "
+            "and report the native executor result. JSON on stdin is required; CLI options are optional."
+        ),
+    )
+    execute.add_argument("--resume-session", help="optional: native executor session ID to resume when permitted")
+    execute.add_argument("--correction", action="store_true",
+                         help="optional: mark a resumed run as a correction; requires --resume-session")
+    execute.add_argument("--timeout", type=positive_timeout, default=900.0,
+                         help="optional: positive execution timeout in seconds (default: 900)")
+    execute.add_argument("--artifacts-dir", help="optional: preserve native stdout/stderr here; requires an output schema")
+    execute.set_defaults(func=cmd_command_execute)
+    recipe_root = runtime_sub.add_parser(
+        "recipe", help="plan, advance or recover a recipe runtime",
+        description="Resolve recipe plans and deterministically advance or recover their runtime state.",
+    )
+    recipe_sub = recipe_root.add_subparsers(dest="recipe_command", required=True)
+    plan = recipe_sub.add_parser(
+        "plan", help="expand a public or personal recipe into an execution plan",
+        description="Prepare a shared or personal recipe for execution: expand its steps and print a JSON execution plan.",
+    )
+    plan.add_argument("name", help="required: fully qualified recipe name")
+    plan.add_argument("--adapter", required=True, help="required: AI adapter coordinating this recipe")
+    plan.add_argument("--ai-effort-profile", dest="profile",
+                      help="optional: effort profile name; uses the project default when omitted")
+    plan.add_argument("--input", action="append", default=[], metavar="KEY=VALUE",
+                      help="optional: recipe input; repeat for multiple values")
+    plan.set_defaults(func=cmd_recipe_plan)
+    advance = recipe_sub.add_parser(
+        "advance", help="resolve the next deterministic recipe transition from stdin",
+        description="Determine the next recipe step from runtime state supplied as JSON on standard input. JSON on stdin is required; CLI options are optional.",
+    )
+    advance.add_argument("--activity-issue", type=int, help="optional: issue number for worklog activity")
+    advance.add_argument("--activity-session", help="optional: worklog session for activity")
+    advance.set_defaults(func=cmd_recipe_advance)
+    recover = recipe_sub.add_parser(
+        "recover", help="build a new runtime state from a verified reusable prefix",
+        description="Reuse verified completed recipe steps in a new runtime state. --source-state and --plan are always required; --evidence and --output-dir are also required unless --inspect is used.",
+    )
+    recover.add_argument("--source-state", required=True, help="required: previous recipe runtime state JSON file")
+    recover.add_argument("--plan", required=True, help="required: new compatible recipe plan JSON file")
+    recover.add_argument("--evidence", help="required except with --inspect: verified recovery evidence JSON file")
+    recover.add_argument("--output-dir", help="required except with --inspect: new directory for recovered state and report")
+    recover.add_argument("--inspect", action="store_true",
+                         help="optional: print an evidence template without creating recovery state")
+    recover.add_argument("--session-parameter", help="optional: replacement native session parameter for recovered state")
+    recover.set_defaults(func=cmd_recipe_recover)
+
+    work = areas.add_parser(
+        "work", help="manage developer-owned activity and integration state in .ai-evo-work",
+        description="Record work activity and operate developer-local integrations such as Discord.",
+    )
     work_sub = work.add_subparsers(dest="work_command", required=True)
-    activity_root = work_sub.add_parser("activity"); activity_sub = activity_root.add_subparsers(dest="activity_command", required=True)
-    note = activity_sub.add_parser("note"); note.add_argument("--context"); note.add_argument("--note-id"); note.add_argument("--issue", type=int); note.add_argument("--session"); note.add_argument("--recipe"); note.add_argument("--command"); note.add_argument("--status", choices=("progress", "waiting", "failed"), default="progress"); note.add_argument("--event-id"); note.add_argument("--message", required=True); note.set_defaults(func=cmd_activity_note)
-    discord = work_sub.add_parser("discord")
+    activity_root = work_sub.add_parser(
+        "activity", help="record structured issue-worklog activity",
+        description="Append best-effort progress, waiting or failure notes to an issue worklog.",
+    )
+    activity_sub = activity_root.add_subparsers(dest="activity_command", required=True)
+    note = activity_sub.add_parser(
+        "note", help="append one activity note",
+        description=(
+            "Add a progress, waiting or failure note to an issue worklog. --message is always required. "
+            "Use --context with exactly one of --note-id or --event-id, or supply --issue, --session, "
+            "--recipe and --event-id explicitly."
+        ),
+    )
+    note.add_argument("--context", help="required for context form: token emitted by a command or recipe plan")
+    note.add_argument("--note-id", help="optional with --context: logical ID; alternative to --event-id")
+    note.add_argument("--issue", type=int, help="required without --context: issue number")
+    note.add_argument("--session", help="required without --context: canonical worklog session name")
+    note.add_argument("--recipe", help="required without --context: recipe name")
+    note.add_argument("--command", help="optional without --context: command name")
+    note.add_argument("--status", choices=("progress", "waiting", "failed"), default="progress",
+                      help="optional: activity status (default: progress)")
+    note.add_argument("--event-id", help="required without --context; with --context, alternative to --note-id")
+    note.add_argument("--message", required=True, help="required: activity text, from 1 to 500 characters")
+    note.set_defaults(func=cmd_activity_note)
+    discord = work_sub.add_parser(
+        "discord", help="operate the developer-local Discord activity publisher",
+        description=(
+            "Run the developer-local Discord activity publisher, check its configuration and "
+            "manage encrypted settings."
+        ),
+    )
     discord_sub = discord.add_subparsers(dest="discord_publisher_command", required=True)
-    discord_once = discord_sub.add_parser("once")
-    discord_once.add_argument("--issue", type=int)
+    discord_once = discord_sub.add_parser(
+        "once", help="process one publisher cycle and exit",
+        description="Send pending issue worklog activity to Discord once and exit. No arguments required.",
+    )
+    discord_once.add_argument("--issue", type=int, help="optional: process only this issue number")
     discord_once.set_defaults(func=cmd_discord_publisher_once)
-    discord_run = discord_sub.add_parser("run")
-    discord_run.add_argument("--interval", type=positive_timeout, default=5.0)
-    discord_run.add_argument("--max-backoff", type=positive_timeout, default=60.0)
+    discord_run = discord_sub.add_parser(
+        "run", help="run the publisher continuously until interrupted",
+        description="Continuously publish pending issue worklog activity to Discord until interrupted. No arguments required.",
+    )
+    discord_run.add_argument("--interval", type=positive_timeout, default=5.0,
+                             help="optional: polling interval in seconds (default: 5)")
+    discord_run.add_argument("--max-backoff", type=positive_timeout, default=60.0,
+                             help="optional: maximum error backoff in seconds (default: 60)")
     discord_run.set_defaults(func=cmd_discord_publisher_run)
-    discord_check = discord_sub.add_parser("check"); discord_check.set_defaults(func=cmd_discord_publisher_check)
-    discord_activity = discord_sub.add_parser("activity")
+    discord_check = discord_sub.add_parser(
+        "check", help="validate local Discord configuration without network access",
+        description="Check whether local Discord settings and publisher state are ready, without contacting Discord. No arguments required.",
+    )
+    discord_check.set_defaults(func=cmd_discord_publisher_check)
+    discord_activity = discord_sub.add_parser(
+        "activity", help="mute, unmute or inspect global activity publication",
+        description="Control whether new activity events are published for this developer work area.",
+    )
     discord_activity_sub = discord_activity.add_subparsers(dest="activity_command", required=True)
-    for action in ("mute", "unmute", "status"):
-        discord_activity_sub.add_parser(action).set_defaults(func=cmd_discord_publisher_activity)
-    discord_config = discord_sub.add_parser("config")
+    activity_help = {
+        "mute": "stop publishing new activity and advance local cursors",
+        "unmute": "resume publishing activity created after the mute boundary",
+        "status": "show whether activity publication is currently muted",
+    }
+    for action, summary in activity_help.items():
+        discord_activity_sub.add_parser(action, help=summary, description=summary.capitalize() + ". No arguments required.").set_defaults(
+            func=cmd_discord_publisher_activity
+        )
+    discord_config = discord_sub.add_parser(
+        "config", help="encrypt or decrypt developer-local Discord JSON files",
+        description="Manage password-protected copies of Discord secrets and configuration.",
+    )
     discord_config_sub = discord_config.add_subparsers(dest="config_command", required=True)
     for action in ("encrypt", "decrypt"):
-        item = discord_config_sub.add_parser(action)
+        summary = f"{action} Discord secrets and configuration JSON"
+        item = discord_config_sub.add_parser(
+            action, help=summary,
+            description=summary.capitalize() + ". A password is required: pass --password, read it with --password-stdin or enter it at the terminal prompt.",
+        )
         password_input = item.add_mutually_exclusive_group()
-        password_input.add_argument("--password")
-        password_input.add_argument("--password-stdin", action="store_true")
-        item.add_argument("--force", action="store_true")
+        password_input.add_argument("--password", help="required password: pass it here, use --password-stdin or enter it at the terminal prompt")
+        password_input.add_argument("--password-stdin", action="store_true",
+                                    help="read the required password from standard input instead of passing it or entering it at a prompt")
+        item.add_argument("--force", action="store_true",
+                          help="optional: replace a conflicting destination after validation")
         item.set_defaults(func=cmd_discord_publisher_config)
-    discord_delete = discord_sub.add_parser("can-delete")
-    discord_delete.add_argument("--issue", type=int, required=True)
+    discord_delete = discord_sub.add_parser(
+        "can-delete", help="check whether archived issue state is safe to delete",
+        description="Check whether an archived issue's Discord thread is closed so its local state can be deleted safely.",
+    )
+    discord_delete.add_argument("--issue", type=int, required=True, help="required: archived issue number")
     discord_delete.set_defaults(func=cmd_discord_publisher_can_delete)
-    recover = recipe_sub.add_parser("recover")
-    recover.add_argument("--source-state", required=True)
-    recover.add_argument("--plan", required=True)
-    recover.add_argument("--evidence")
-    recover.add_argument("--output-dir")
-    recover.add_argument("--inspect", action="store_true")
-    recover.add_argument("--session-parameter")
-    recover.set_defaults(func=cmd_recipe_recover)
     return root
 
 

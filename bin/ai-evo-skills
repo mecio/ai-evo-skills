@@ -7,17 +7,43 @@ core_usage() {
     cat <<'EOF'
 usage: ai-evo-skills core {install,update}
 
+Manage the .ai-evo core checkout and its Python virtual environment.
+Choose one command; neither accepts additional arguments.
+
 commands:
-  install  create or synchronize the core virtual environment from uv.lock
+  install  create or repair the core virtual environment from uv.lock
   update   fast-forward the core Git checkout, then synchronize its environment
 EOF
+}
+
+core_command_usage() {
+    case "$1" in
+        install)
+            cat <<'EOF'
+usage: ai-evo-skills core install
+
+Install or repair the AI Evo core Python environment from its frozen uv.lock.
+Run after linking the core checkout or when dependencies need to be restored.
+No additional arguments are required or accepted.
+EOF
+            ;;
+        update)
+            cat <<'EOF'
+usage: ai-evo-skills core update
+
+Fast-forward the AI Evo core Git checkout, then synchronize its Python
+environment from uv.lock. Run to obtain new core changes and dependencies.
+No additional arguments are required or accepted.
+EOF
+            ;;
+    esac
 }
 
 if [[ "${1:-}" == core ]]; then
     case "${2:-}" in
         install|update)
             if [[ "${3:-}" == "--help" || "${3:-}" == "-h" ]]; then
-                core_usage
+                core_command_usage "${2}"
                 exit 0
             fi
             if [[ $# -ne 2 ]]; then

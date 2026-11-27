@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Show the activity and its status together on the first line of each Discord issue message.
+- Expand built-in CLI help at every command level with descriptions of command behavior, inputs, defaults,
+  repeatable options and safety guarantees.
 - Make `workspace init` idempotent for an equivalent namespace, adapter set and initialization configuration.
   Reject mismatches and incomplete initialized layouts with explicit diagnostics and without modifying files.
 - Add launcher-level `core install` and `core update` commands. Installation synchronizes the frozen uv

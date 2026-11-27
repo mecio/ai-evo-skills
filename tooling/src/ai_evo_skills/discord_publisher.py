@@ -370,8 +370,7 @@ def _inline(value: Any, limit: int) -> str:
 def format_event(event: dict[str, Any], marker: str) -> str:
     status = _inline(event["status"], 20)
     lines = [
-        f"**Issue #{event['issue']} · {status}**",
-        _inline(event["activity"], 500),
+        f"Issue #{event['issue']} · {_inline(event['activity'], 500)} `{status}`",
     ]
     if event["recipe"]:
         lines.append(f"Recipe: `{_inline(event['recipe'], 180)}`")

@@ -149,7 +149,8 @@ class DiscordPublisherTest(unittest.TestCase):
         messages = self.fake.messages[thread_id]
         self.assertIn(delivery_key(first), messages[0]["content"])
         self.assertIn(delivery_key(second), messages[1]["content"])
-        self.assertLess(messages[0]["content"].find("step 1") + 1, len(messages[0]["content"]))
+        self.assertEqual("Issue #42 · step 1 `completed`", messages[0]["content"].splitlines()[0])
+        self.assertEqual("Issue #42 · step 2 `completed`", messages[1]["content"].splitlines()[0])
         state = self.state(42)
         self.assertEqual((2, "event-2", messages[1]["id"]),
                          (state["delivery"]["last_sequence"], state["delivery"]["last_event_id"],

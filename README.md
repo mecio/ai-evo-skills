@@ -225,6 +225,18 @@ Runtime and developer-work entrypoints include:
 .ai-evo/bin/ai-evo-skills work discord check
 ```
 
+To publish worklog activity to Discord, keep the publisher running from an application worktree:
+
+```sh
+.ai-evo/bin/ai-evo-skills work discord run
+```
+
+When multiple development worktrees point to the same `.ai-evo-work` directory, one publisher started from any
+of them handles activity from all of them, even though the worktree paths differ. Do not start one per worktree:
+the shared work root allows only one publisher at a time, and a second instance exits with an error. If each
+worktree has a separate `.ai-evo-work`, run a publisher for each separate work root. The foreground process stops
+when its terminal closes; use a service manager if it must remain active.
+
 Use area-specific help to inspect all options and nested operations:
 
 ```sh

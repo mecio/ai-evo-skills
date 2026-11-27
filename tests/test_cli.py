@@ -125,6 +125,41 @@ class CliIntegrationTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("ai-evo-skills 0.1.0-beta.7", result.stdout.strip())
 
+    def test_help_explains_areas_commands_and_important_options(self):
+        cases = (
+            ((), ("Manage the AI Evo core", "install or update", "developer work state")),
+            (("workspace",), ("initialize, configure or publish", "publish", "setup")),
+            (("workspace", "init"), (
+                "A namespace is required",
+                "3-6 lowercase ASCII letters",
+                "repeat to enable multiple adapters",
+            )),
+            (("runtime", "command", "execute"), (
+                "trusted command plan read as JSON from standard input",
+                "execution timeout in seconds",
+                "preserve native stdout/stderr",
+            )),
+            (("runtime", "recipe", "recover"), (
+                "Reuse verified completed recipe steps",
+                "previous recipe runtime state JSON",
+                "without creating recovery state",
+            )),
+            (("work", "discord"), (
+                "developer-local Discord activity publisher",
+                "process one publisher cycle",
+                "safe to delete",
+            )),
+        )
+        for arguments, expected in cases:
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(
+                    COMMAND + [*arguments, "--help"], env=CLI_ENV, text=True, capture_output=True,
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                normalized_help = " ".join(result.stdout.split()).casefold()
+                for text in expected:
+                    self.assertIn(text.casefold(), normalized_help)
+
     def test_legacy_top_level_commands_are_not_accepted(self):
         for command in (
             "validate", "sync", "init", "create", "profile", "command", "recipe",
