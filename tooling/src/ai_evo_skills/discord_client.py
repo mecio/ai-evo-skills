@@ -2,14 +2,20 @@
 from __future__ import annotations
 
 import json
+import math
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Callable
 
 
 class DiscordClientError(RuntimeError):
     """A recoverable Discord transport or API failure."""
+
+    def __init__(self, message: str, *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _snowflake(value: str, label: str) -> str:
@@ -21,17 +27,41 @@ def _snowflake(value: str, label: str) -> str:
 class DiscordRestClient:
     """Discord v10 operations needed by the publisher, with no third-party dependency."""
 
-    def __init__(self, token: str, *, api_base: str = "https://discord.com/api/v10", timeout: float = 15.0):
+    def __init__(self, token: str, *, api_base: str = "https://discord.com/api/v10", timeout: float = 15.0,
+                 max_rate_limit_retries: int = 5,
+                 sleeper: Callable[[float], None] | None = None):
         if not isinstance(token, str) or not token or "\n" in token or "\r" in token:
             raise ValueError("invalid Discord bot token")
         if not api_base.startswith(("https://", "http://")):
             raise ValueError("invalid Discord API base URL")
+        if (isinstance(max_rate_limit_retries, bool) or not isinstance(max_rate_limit_retries, int)
+                or max_rate_limit_retries < 0):
+            raise ValueError("max rate limit retries must be a non-negative integer")
+        if sleeper is not None and not callable(sleeper):
+            raise ValueError("Discord rate limit sleeper must be callable")
         self._token = token
         self._api_base = api_base.rstrip("/")
         self._timeout = timeout
+        self._max_rate_limit_retries = max_rate_limit_retries
+        self._sleep = sleeper if sleeper is not None else time.sleep
 
     def _redact(self, value: object) -> str:
         return str(value).replace(self._token, "[redacted]")[:300]
+
+    @staticmethod
+    def _retry_after(error: urllib.error.HTTPError, value: Any) -> float | None:
+        candidates: list[float] = []
+        body_value = value.get("retry_after") if isinstance(value, dict) else None
+        for raw in (body_value, error.headers.get("Retry-After") if error.headers else None):
+            if isinstance(raw, bool) or raw is None:
+                continue
+            try:
+                seconds = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(seconds) and seconds >= 0:
+                candidates.append(seconds)
+        return max(candidates) if candidates else None
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None,
                  query: dict[str, str | int] | None = None) -> Any:
@@ -39,24 +69,38 @@ class DiscordRestClient:
         if query:
             url += "?" + urllib.parse.urlencode(query)
         body = None if payload is None else json.dumps(payload, ensure_ascii=True).encode("utf-8")
-        request = urllib.request.Request(url, data=body, method=method, headers={
-            "Authorization": f"Bot {self._token}",
-            "Content-Type": "application/json",
-            "User-Agent": "ai-evo-skills-discord-publisher/1",
-        })
-        try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
-                raw = response.read()
-        except urllib.error.HTTPError as exc:
+        rate_limit_retries = 0
+        while True:
+            request = urllib.request.Request(url, data=body, method=method, headers={
+                "Authorization": f"Bot {self._token}",
+                "Content-Type": "application/json",
+                "User-Agent": "ai-evo-skills-discord-publisher/1",
+            })
             try:
-                detail_value = json.loads(exc.read().decode("utf-8", errors="replace"))
-                detail = detail_value.get("message", "request rejected") if isinstance(detail_value, dict) else "request rejected"
-            except (ValueError, OSError):
-                detail = "request rejected"
-            raise DiscordClientError(f"Discord API returned HTTP {exc.code}: {self._redact(detail)}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            detail = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-            raise DiscordClientError(f"Discord API is unavailable: {self._redact(detail)}") from exc
+                with urllib.request.urlopen(request, timeout=self._timeout) as response:
+                    raw = response.read()
+                break
+            except urllib.error.HTTPError as exc:
+                try:
+                    detail_value = json.loads(exc.read().decode("utf-8", errors="replace"))
+                    detail = (detail_value.get("message", "request rejected")
+                              if isinstance(detail_value, dict) else "request rejected")
+                except (ValueError, OSError):
+                    detail_value, detail = None, "request rejected"
+                retry_after = self._retry_after(exc, detail_value) if exc.code == 429 else None
+                if retry_after is not None and rate_limit_retries < self._max_rate_limit_retries:
+                    rate_limit_retries += 1
+                    self._sleep(retry_after)
+                    continue
+                suffix = (f" after {rate_limit_retries} automatic retries"
+                          if exc.code == 429 and rate_limit_retries else "")
+                raise DiscordClientError(
+                    f"Discord API returned HTTP {exc.code}{suffix}: {self._redact(detail)}",
+                    status_code=exc.code,
+                ) from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                detail = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+                raise DiscordClientError(f"Discord API is unavailable: {self._redact(detail)}") from exc
         if not raw:
             return None
         try:

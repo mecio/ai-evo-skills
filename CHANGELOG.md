@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Respect Discord HTTP 429 responses in the REST client: parse `retry_after` and `Retry-After`, wait without
+  advancing local delivery state, and retry the same request with a bounded attempt count. Add deterministic tests
+  with an injected sleeper so the suite never performs real delays.
 - Reconcile archived worklogs that predate issue-local Discord state: discover a unique AI Evo thread in the
   configured Forum, persist its association, then archive and lock it. Refuse ambiguous matches and guard archived
   worklog deletion until remote thread discovery has completed.

@@ -250,6 +250,12 @@ For a controlled first pass, select one issue without changing the global channe
 
 This option processes only that issue for this invocation. Normal `once` and `run` still process all issues.
 
+For an HTTP 429 response, the REST client reads Discord's `retry_after` response field and `Retry-After` header,
+waits for the longest valid duration, then retries the same request automatically. A single request is retried at
+most five times so a malformed or persistently limited endpoint cannot loop forever. The issue delivery cursor and
+pending marker remain unchanged while waiting; if Discord accepted an uncertain send, normal marker reconciliation
+still prevents an immediate duplicate on the next publisher pass.
+
 Run a foreground polling service:
 
 ```sh
@@ -326,7 +332,9 @@ activity as a publication backlog.
 
 Use these rules rather than editing `state.json` casually:
 
-- Network/API failure: leave the issue in place and retry; local events and pending state are intact.
+- HTTP 429 rate limit: the client waits for Discord's advertised `retry_after` and retries automatically; if the
+  bounded retries are exhausted, leave the issue in place and retry later.
+- Other network/API failure: leave the issue in place and retry; local events and pending state are intact.
 - Permission failure: grant the required Discord permissions, then rerun `once` or leave `run` active.
 - Inaccessible recorded thread: restore access or perform an explicit, reviewed state migration. Automatic thread
   replacement is intentionally forbidden.

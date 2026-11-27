@@ -73,6 +73,53 @@ class DiscordRestClientTest(unittest.TestCase):
                          json.loads(request.data))
         self.assertEqual("Bot private-token", request.get_header("Authorization"))
 
+    def test_rate_limit_waits_for_retry_after_and_retries_same_request(self) -> None:
+        waits = []
+        limited = urllib.error.HTTPError(
+            "https://discord.test", 429, "limited", {"Retry-After": "0.20"},
+            io.BytesIO(json.dumps({
+                "message": "You are being rate limited.", "retry_after": 0.25, "global": False,
+            }).encode("utf-8")),
+        )
+        client = DiscordRestClient("private-token", sleeper=waits.append)
+
+        with patch("urllib.request.urlopen", side_effect=[limited, Response({"id": self.MESSAGE})]) as opened:
+            message_id = client.send_message(self.THREAD, "hello")
+
+        self.assertEqual(self.MESSAGE, message_id)
+        self.assertEqual([0.25], waits)
+        self.assertEqual(2, opened.call_count)
+        requests = [call.args[0] for call in opened.call_args_list]
+        self.assertEqual(["POST", "POST"], [request.method for request in requests])
+        self.assertEqual(requests[0].data, requests[1].data)
+
+    def test_rate_limit_uses_retry_after_header_when_body_omits_it(self) -> None:
+        waits = []
+        limited = urllib.error.HTTPError(
+            "https://discord.test", 429, "limited", {"Retry-After": "0.75"},
+            io.BytesIO(json.dumps({"message": "slow down", "global": True}).encode("utf-8")),
+        )
+        client = DiscordRestClient("private-token", sleeper=waits.append)
+
+        with patch("urllib.request.urlopen", side_effect=[limited, Response({"id": self.MESSAGE})]):
+            self.assertEqual(self.MESSAGE, client.send_message(self.THREAD, "hello"))
+
+        self.assertEqual([0.75], waits)
+
+    def test_rate_limit_retry_count_is_bounded(self) -> None:
+        def limited() -> urllib.error.HTTPError:
+            return urllib.error.HTTPError(
+                "https://discord.test", 429, "limited", {},
+                io.BytesIO(json.dumps({"message": "slow down", "retry_after": 0.1}).encode("utf-8")),
+            )
+
+        waits = []
+        client = DiscordRestClient("private-token", max_rate_limit_retries=1, sleeper=waits.append)
+        with patch("urllib.request.urlopen", side_effect=[limited(), limited()]):
+            with self.assertRaisesRegex(DiscordClientError, "after 1 automatic retries"):
+                client.send_message(self.THREAD, "hello")
+        self.assertEqual([0.1], waits)
+
     def test_forum_thread_gets_neutral_starter_message(self) -> None:
         requests = []
         thread = {"id": self.THREAD, "parent_id": self.CHANNEL, "name": "Issue #42 [abc12345]",
