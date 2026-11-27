@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add status-colored circles to command/step Discord activity messages and matching squares to recipe
+  transitions, making progress, completion, failures and approval waits distinguishable at a glance.
+- Add opt-in Claude hooks for IDE and terminal sessions: bind a native session to an explicit issue or
+  activity context, record developer questions and approval waits, and record when the wait ends.
 - Show the activity and its status together on the first line of each Discord issue message.
 - Expand built-in CLI help at every command level with descriptions of command behavior, inputs, defaults,
   repeatable options and safety guarantees.

@@ -21,6 +21,7 @@ from ai_evo_skills.discord_publisher import (
     activity_mute_status,
     can_delete_archived,
     delivery_key,
+    format_event,
     load_secrets,
     publisher_lock,
     set_activity_mute,
@@ -149,12 +150,38 @@ class DiscordPublisherTest(unittest.TestCase):
         messages = self.fake.messages[thread_id]
         self.assertIn(delivery_key(first), messages[0]["content"])
         self.assertIn(delivery_key(second), messages[1]["content"])
-        self.assertEqual("Issue #42 · step 1 `completed`", messages[0]["content"].splitlines()[0])
-        self.assertEqual("Issue #42 · step 2 `completed`", messages[1]["content"].splitlines()[0])
+        self.assertEqual("🟢 Issue #42 · **step 1** · completed", messages[0]["content"].splitlines()[0])
+        self.assertEqual("🟢 Issue #42 · **step 2** · completed", messages[1]["content"].splitlines()[0])
         state = self.state(42)
         self.assertEqual((2, "event-2", messages[1]["id"]),
                          (state["delivery"]["last_sequence"], state["delivery"]["last_event_id"],
                           state["delivery"]["last_message_id"]))
+
+    def test_status_colors_and_recipe_shape_are_visible_on_first_line(self) -> None:
+        symbols = {
+            "started": ("🔵", "🟦"), "progress": ("🟡", "🟨"),
+            "completed": ("🟢", "🟩"), "failed": ("🔴", "🟥"),
+            "waiting": ("🟣", "🟪"),
+        }
+        for status, (command_symbol, recipe_symbol) in symbols.items():
+            event = {"issue": 42, "session": "issue-42/attempt-01/step", "recipe": "acme-recipe-work",
+                     "command": "acme-cmd-work", "activity": "detect_use_case", "status": status,
+                     "recorded_at": "2026-11-27T10:00:00Z", "event_id": "step:progress"}
+            self.assertEqual(f"{command_symbol} Issue #42 · **detect_use_case** · {status}",
+                             format_event(event, "marker").splitlines()[0])
+            event.update(command=None, activity="acme-recipe-work", event_id="step:recipe:start")
+            self.assertEqual(f"{recipe_symbol} Issue #42 · **acme-recipe-work** · {status}",
+                             format_event(event, "marker").splitlines()[0])
+            event["event_id"] = "step:note"
+            self.assertEqual(f"{command_symbol} Issue #42 · **acme-recipe-work** · {status}",
+                             format_event(event, "marker").splitlines()[0])
+
+    def test_activity_markdown_cannot_break_bold_title(self) -> None:
+        event = {"issue": 42, "session": "issue-42/attempt-01/step", "recipe": "acme-recipe-work",
+                 "command": "acme-cmd-work", "activity": "check *value*", "status": "progress",
+                 "recorded_at": "2026-11-27T10:00:00Z", "event_id": "step:progress"}
+        self.assertEqual("🟡 Issue #42 · **check \\*value\\*** · progress",
+                         format_event(event, "marker").splitlines()[0])
 
     def test_one_global_channel_creates_separate_threads_for_all_active_issues(self) -> None:
         self.configure(41)

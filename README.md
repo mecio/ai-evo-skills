@@ -225,6 +225,9 @@ Runtime and developer-work entrypoints include:
 .ai-evo/bin/ai-evo-skills work discord check
 ```
 
+For Claude Code questions and approval waits in an IDE or terminal, install the local hooks. They associate
+unambiguous recipe invocations and planned steps with their issue. See [Claude human-input activity](docs/claude-permission-activity.md).
+
 To publish worklog activity to Discord, keep the publisher running from an application worktree:
 
 ```sh

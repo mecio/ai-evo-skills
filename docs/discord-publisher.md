@@ -216,6 +216,12 @@ and command when applicable. A direct command note has an empty `recipe` and a n
 shows the command without a recipe line. Raw command output and secrets are not part of the feed. REST sends
 disable all mention parsing.
 
+The first line uses a colored circle for a command or step and a colored square for a recipe start or end:
+🔵/🟦 `started`, 🟡/🟨 `progress`, 🟢/🟩 `completed`, 🔴/🟥 `failed`, 🟣/🟪 `waiting` (developer decision needed).
+The activity name is bold, while the issue number and status remain plain text.
+For example, `🟣 Issue #42 · **approve_change** · waiting` marks a step awaiting a decision. The shape distinguishes
+the recipe container from its steps; the color shows its state at a glance.
+
 ## Run and diagnose
 
 Check or repair developer-local prerequisites:

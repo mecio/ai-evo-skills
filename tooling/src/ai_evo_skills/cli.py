@@ -1683,6 +1683,35 @@ def cmd_activity_note(args: argparse.Namespace) -> None:
     print(json.dumps(event, ensure_ascii=False, indent=2))
 
 
+def cmd_activity_bind_claude(args: argparse.Namespace) -> None:
+    from .claude_activity_hook import bind
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session_id:
+        raise EvoError("Claude session ID unavailable: run this command from Claude's Bash tool")
+    try:
+        bind(Path.cwd(), session_id, args.context)
+    except (OSError, ValueError, KeyError) as exc:
+        raise EvoError(f"cannot bind Claude activity: {exc}") from exc
+    print("Claude activity bound to the selected issue context")
+
+
+def cmd_activity_install_claude_hooks(_: argparse.Namespace) -> None:
+    from .claude_activity_hook import install
+    try:
+        changed = install(Path.cwd())
+    except (OSError, ValueError) as exc:
+        raise EvoError(f"cannot install Claude activity hooks: {exc}") from exc
+    print("Claude activity hooks installed" if changed else "Claude activity hooks already installed")
+
+
+def cmd_activity_claude_hook(_: argparse.Namespace) -> None:
+    from .claude_activity_hook import handle
+    try:
+        handle(json.load(sys.stdin))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"Claude activity hook: {exc}", file=sys.stderr)
+
+
 def _discord_publisher(root: Path, project: Path) -> DiscordPublisher:
     secrets = load_secrets(root)
     return DiscordPublisher(root, DiscordRestClient(secrets["bot_token"]),
@@ -2206,6 +2235,20 @@ def parser() -> argparse.ArgumentParser:
     note.add_argument("--event-id", help="required without --context; with --context, alternative to --note-id")
     note.add_argument("--message", required=True, help="required: activity text, from 1 to 500 characters")
     note.set_defaults(func=cmd_activity_note)
+    bind_claude = activity_sub.add_parser(
+        "bind-claude", help="associate this Claude session with one issue activity context",
+        description="Bind the current Claude Code session to a planned step's issue context, including in an IDE. Run from Claude's Bash tool before approval prompts.",
+    )
+    bind_claude.add_argument("--context", required=True, help="required: note_context token from a planned command or recipe step")
+    bind_claude.set_defaults(func=cmd_activity_bind_claude)
+    activity_sub.add_parser(
+        "install-claude-hooks", help="install Claude human-input activity hooks in this worktree",
+        description="Add Claude question, approval and completion hooks to .claude/settings.local.json in this worktree, preserving existing settings. No arguments required.",
+    ).set_defaults(func=cmd_activity_install_claude_hooks)
+    activity_sub.add_parser(
+        "claude-hook", help="record Claude permission lifecycle events from hook JSON on stdin",
+        description="Receive Claude Code hook JSON on standard input and record waiting and ended activity for a bound session.",
+    ).set_defaults(func=cmd_activity_claude_hook)
     discord = work_sub.add_parser(
         "discord", help="operate the developer-local Discord activity publisher",
         description=(

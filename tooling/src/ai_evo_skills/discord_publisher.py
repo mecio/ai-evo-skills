@@ -23,6 +23,13 @@ from .discord_client import DiscordClientError
 ISSUE_DIRECTORY = re.compile(r"^issue-([1-9][0-9]*)$")
 SNOWFLAKE = re.compile(r"^[1-9][0-9]{16,19}$")
 EVENT_STATUSES = {"started", "completed", "failed", "waiting", "progress"}
+STATUS_SYMBOLS = {
+    "started": ("🔵", "🟦"),
+    "progress": ("🟡", "🟨"),
+    "completed": ("🟢", "🟩"),
+    "failed": ("🔴", "🟥"),
+    "waiting": ("🟣", "🟪"),
+}
 
 
 class PublisherError(RuntimeError):
@@ -369,8 +376,15 @@ def _inline(value: Any, limit: int) -> str:
 
 def format_event(event: dict[str, Any], marker: str) -> str:
     status = _inline(event["status"], 20)
+    is_recipe_transition = (
+        bool(event["recipe"]) and event.get("command") is None
+        and event["activity"] == event["recipe"]
+        and event["event_id"].endswith((":recipe:start", ":recipe:complete", ":recipe:failed"))
+    )
+    symbol = STATUS_SYMBOLS[event["status"]][int(is_recipe_transition)]
+    activity = _inline(event["activity"], 500).replace("\\", "\\\\").replace("*", "\\*")
     lines = [
-        f"Issue #{event['issue']} · {_inline(event['activity'], 500)} `{status}`",
+        f"{symbol} Issue #{event['issue']} · **{activity}** · {status}",
     ]
     if event["recipe"]:
         lines.append(f"Recipe: `{_inline(event['recipe'], 180)}`")
