@@ -79,6 +79,12 @@ collisions before writing. It also applies the same publication-target checks as
 including usable directory paths, worktree containment and target/source overlaps, before creating any files.
 Each selected adapter must pass schema validation and its `id` must match its filename without `.yaml`;
 an identity mismatch stops initialization before any project or ignore files are written.
+
+Repeating `workspace init` in an initialized checkout is a successful no-op when the requested namespace and
+adapter set match and the existing `.ai-evo-skills.yaml` is exactly equivalent to the generated initialization
+configuration. Adapter order is insignificant. A different namespace, adapter set or configuration fails with
+an explicit diagnostic. Missing initialization-managed paths are reported as incomplete and are not repaired;
+all idempotent and mismatch paths preserve existing files unchanged.
 If an operating-system error occurs during creation, it rolls back files and directories
 created by that invocation and restores both affected `.gitignore` files.
 

@@ -240,6 +240,8 @@ Use area-specific help to inspect all options and nested operations:
 core checkout and then performs the same environment synchronization. Both are implemented by the shell launcher,
 so they remain available when the Python environment is absent or has stale dependencies. `workspace publish`
 only publishes catalog entrypoints to enabled AI clients; it does not update the core checkout or environment.
+`workspace init` is also safe to repeat: matching namespace, adapters and initialization configuration produce a
+successful no-op; a mismatch or incomplete existing initialization fails without modifying files.
 
 ## Get started
 

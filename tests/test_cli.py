@@ -155,6 +155,78 @@ class CliIntegrationTest(unittest.TestCase):
             self.assertIn("!AGENTS.md", (root / ".gitignore").read_text())
             self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
 
+    def test_init_is_idempotent_for_matching_namespace_adapters_and_configuration(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "codex", "claude")
+
+            def snapshot() -> dict[str, tuple[str, int, bytes | str]]:
+                observed = {}
+                for path in root.rglob("*"):
+                    relative = path.relative_to(root)
+                    if relative.parts[0] == ".git":
+                        continue
+                    if path.is_symlink():
+                        observed[str(relative)] = ("link", path.lstat().st_mtime_ns, os.readlink(path))
+                    elif path.is_file():
+                        observed[str(relative)] = ("file", path.stat().st_mtime_ns, path.read_bytes())
+                return observed
+
+            before = snapshot()
+            result = self.run_cli(
+                root, "workspace", "init", "--namespace", "abc",
+                "--adapter", "claude", "--adapter", "codex",
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("Already initialized", result.stdout)
+            self.assertEqual(before, snapshot())
+
+    def test_init_rejects_mismatched_existing_initialization_without_modifying_it(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "codex")
+            config_path = root / ".ai-evo-skills.yaml"
+            original = config_path.read_bytes()
+
+            namespace = self.run_cli(
+                root, "workspace", "init", "--namespace", "xyz", "--adapter", "codex",
+            )
+            self.assertNotEqual(0, namespace.returncode)
+            self.assertIn("already initialized with namespace 'abc'; requested 'xyz'", namespace.stderr)
+            self.assertEqual(original, config_path.read_bytes())
+
+            adapters = self.run_cli(
+                root, "workspace", "init", "--namespace", "abc", "--adapter", "claude",
+            )
+            self.assertNotEqual(0, adapters.returncode)
+            self.assertIn("already initialized with adapters ['codex']; requested ['claude']", adapters.stderr)
+            self.assertEqual(original, config_path.read_bytes())
+            self.assertFalse((root / "CLAUDE.md").exists())
+
+            changed = yaml.safe_load(original)
+            changed["targets"][0]["enabled"] = False
+            config_path.write_text(yaml.safe_dump(changed, sort_keys=False))
+            changed_bytes = config_path.read_bytes()
+            configuration = self.run_cli(
+                root, "workspace", "init", "--namespace", "abc", "--adapter", "codex",
+            )
+            self.assertNotEqual(0, configuration.returncode)
+            self.assertIn("configuration differs from the requested configuration", configuration.stderr)
+            self.assertEqual(changed_bytes, config_path.read_bytes())
+
+    def test_init_rejects_an_incomplete_matching_initialization_without_repairing_it(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "codex")
+            entrypoint = root / ".ai-evo-prj/entrypoint.md"
+            entrypoint.unlink()
+            result = self.run_cli(
+                root, "workspace", "init", "--namespace", "abc", "--adapter", "codex",
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("existing initialization is incomplete; refusing to modify", result.stderr)
+            self.assertFalse(entrypoint.exists())
+
     def test_init_rejects_the_engine_checkout_as_current_project(self):
         with tempfile.TemporaryDirectory(prefix="ai-evo-test.") as directory:
             root = Path(directory)

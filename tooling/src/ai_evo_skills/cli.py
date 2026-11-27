@@ -1243,8 +1243,9 @@ def cmd_init(args: argparse.Namespace) -> None:
     project = repo / ".ai-evo-prj"
     skills = project / "skills"
     config_path = repo / ".ai-evo-skills.yaml"
-    if os.path.lexists(config_path):
-        raise EvoError(f"{config_path}: refusing to overwrite existing configuration")
+    already_initialized = os.path.lexists(config_path)
+    if already_initialized and not config_path.is_file():
+        raise EvoError(f"{config_path}: existing configuration is not a file")
     namespace = args.namespace
     if not namespace:
         if not sys.stdin.isatty():
@@ -1295,6 +1296,37 @@ def cmd_init(args: argparse.Namespace) -> None:
     target_errors = target_path_errors(repo, skills, targets, config_path)
     if target_errors:
         raise EvoError("invalid publication targets:\n" + "\n".join(target_errors))
+    config = {
+        "version": PROTOCOL_VERSION,
+        "namespace": namespace,
+        "ignore-file": "git-exclude",
+        "targets": targets,
+    }
+    existing_config: Any = None
+    if already_initialized:
+        existing_config = load_yaml(config_path)
+        if not isinstance(existing_config, dict):
+            raise EvoError(f"{config_path}: existing initialization configuration must be a mapping")
+        existing_namespace = existing_config.get("namespace")
+        if existing_namespace != namespace:
+            raise EvoError(
+                f"{config_path}: already initialized with namespace {existing_namespace!r}; "
+                f"requested {namespace!r}"
+            )
+        existing_targets = existing_config.get("targets")
+        existing_adapters = (
+            sorted(target.get("adapter") for target in existing_targets if isinstance(target, dict))
+            if isinstance(existing_targets, list)
+            and all(isinstance(target, dict) and isinstance(target.get("adapter"), str)
+                    for target in existing_targets)
+            else None
+        )
+        requested_adapters = sorted(args.adapter)
+        if existing_adapters != requested_adapters:
+            raise EvoError(
+                f"{config_path}: already initialized with adapters {existing_adapters!r}; "
+                f"requested {requested_adapters!r}"
+            )
     profile = skills / "config/effort-profiles" / f"{namespace}-default.yaml"
     generated = [
         (project / "entrypoint.md", engine / "templates/project/entrypoint.tpl.md"),
@@ -1370,16 +1402,42 @@ def cmd_init(args: argparse.Namespace) -> None:
         'description: "TODO: describe the resource and output policy."',
         "description: Default resource-conscious profile for this project.",
     )
-    config = {
-        "version": PROTOCOL_VERSION,
-        "namespace": namespace,
-        "ignore-file": "git-exclude",
-        "targets": targets,
-    }
     app_ignores = [".ai-evo"]
     if project.is_symlink():
         app_ignores.append(".ai-evo-prj")
     app_ignores.extend(f"!{path}" for path in entrypoint_paths)
+
+    if already_initialized:
+        def normalized_configuration(value: dict[str, Any]) -> dict[str, Any]:
+            normalized = dict(value)
+            if isinstance(normalized.get("targets"), list):
+                normalized["targets"] = sorted(
+                    normalized["targets"],
+                    key=lambda target: target.get("id", "") if isinstance(target, dict) else "",
+                )
+            return normalized
+
+        if normalized_configuration(existing_config) != normalized_configuration(config):
+            raise EvoError(
+                f"{config_path}: existing initialization configuration differs from the requested "
+                "configuration; refusing to modify it"
+            )
+        incomplete = [
+            str(path)
+            for path in required_directories
+            if not path.is_dir()
+        ]
+        incomplete.extend(str(destination) for destination, _ in generated if not destination.is_file())
+        incomplete.extend(str(entry) for entry, _ in entries_to_create)
+        if create_profile:
+            incomplete.append(str(profile))
+        if incomplete:
+            raise EvoError(
+                f"{config_path}: existing initialization is incomplete; refusing to modify: "
+                + ", ".join(dict.fromkeys(incomplete))
+            )
+        print(f"Already initialized: {config_path} matches the requested configuration.")
+        return
 
     created_files: list[Path] = []
     created_directories: list[Path] = []

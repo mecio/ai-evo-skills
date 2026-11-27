@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Make `workspace init` idempotent for an equivalent namespace, adapter set and initialization configuration.
+  Reject mismatches and incomplete initialized layouts with explicit diagnostics and without modifying files.
 - Add launcher-level `core install` and `core update` commands. Installation synchronizes the frozen uv
   environment, while update first fast-forwards the core Git checkout and then synchronizes it; both remain
   usable when the Python environment is missing or stale.
