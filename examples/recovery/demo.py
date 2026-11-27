@@ -31,29 +31,29 @@ def main():
                 raise RuntimeError(result.stderr or result.stdout)
             return result.stdout
 
-        cli('init', '--namespace', 'acme', '--adapter', 'codex')
+        cli('workspace', 'init', '--namespace', 'acme', '--adapter', 'codex')
         example = ENGINE / 'examples/recovery'
         shutil.copytree(example / 'catalog', root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
         shutil.copytree(example / 'scripts', root / '.ai-evo-prj/scripts')
-        cli('validate')
-        cli('sync', '--dry-run')
+        cli('catalog', 'validate')
+        cli('workspace', 'publish', '--dry-run')
 
-        plan = json.loads(cli('recipe', 'plan', RECIPE, '--adapter', 'codex'))
+        plan = json.loads(cli('runtime', 'recipe', 'plan', RECIPE, '--adapter', 'codex'))
         source = {'plan': plan, 'results': []}
         review = 'SIMULATED review: fixture text, no repository inspection or AI execution.\n'
         source['results'].append({'step': 'review', 'status': 'succeeded', 'output': review})
         source['results'].append({'step': 'check_review', 'status': 'succeeded', 'output': review})
         # Deliberate fixture failure, not the outcome of an actual report command.
         source['results'].append({'step': 'report', 'status': 'failed', 'exit_code': 1})
-        if json.loads(cli('recipe', 'advance', payload=source, expected_exit=1))['status'] != 'failed':
+        if json.loads(cli('runtime', 'recipe', 'advance', payload=source, expected_exit=1))['status'] != 'failed':
             raise RuntimeError('source fixture must stop on failure')
         source_file = root / 'previous/state.json'
         source_file.parent.mkdir()
         source_file.write_text(json.dumps(source), encoding='utf-8')
         original = source_file.read_bytes()
         target_file = root / 'new-plan.json'
-        target_file.write_text(cli('recipe', 'plan', RECIPE, '--adapter', 'codex'), encoding='utf-8')
-        common = ['recipe', 'recover', '--source-state', str(source_file), '--plan', str(target_file)]
+        target_file.write_text(cli('runtime', 'recipe', 'plan', RECIPE, '--adapter', 'codex'), encoding='utf-8')
+        common = ['runtime', 'recipe', 'recover', '--source-state', str(source_file), '--plan', str(target_file)]
         evidence = json.loads(cli(*common, '--inspect'))
         for check in evidence['checks']:
             # Only synthetic fixtures permit this shortcut. Real runs require historical/current evidence.
@@ -67,7 +67,7 @@ def main():
         cli(*common, '--evidence', str(evidence_file), '--output-dir', str(destination))
         state = json.loads((destination / 'state.json').read_text())
         report = json.loads((destination / 'recovery.json').read_text())
-        transition = json.loads(cli('recipe', 'advance', payload=state))
+        transition = json.loads(cli('runtime', 'recipe', 'advance', payload=state))
         if source_file.read_bytes() != original:
             raise RuntimeError('source state changed')
         expected = 'review' if args.invalidate_review else 'report'

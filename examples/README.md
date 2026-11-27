@@ -1,6 +1,6 @@
 # Examples
 
-Examples are opt-in; `init` does not install them. Start with Acme, then choose the additional workflow
+Examples are opt-in; `workspace init` does not install them. Start with Acme, then choose the additional workflow
 you need. Native AI execution requires authenticated clients; the recovery demo runs without them.
 
 | Example | What it demonstrates |

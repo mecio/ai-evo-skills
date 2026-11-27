@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reorganize every CLI operation by the area it affects: `catalog` owns validation, creation and profiles;
+  `workspace` owns initialization, local setup and native publication; `runtime` owns command and recipe
+  planning/execution; `work` owns activity and Discord state. Remove all former top-level command names without
+  compatibility aliases, rename skill synchronization to `workspace publish`, and update launch guards,
+  templates, examples, documentation and regression tests for the breaking interface.
 - Allow direct-command activity notes in the Discord publisher feed: require a command when the recipe is
   empty and render these messages without a recipe line. Cover command planning, local note emission and
   offline publication in one integration test.

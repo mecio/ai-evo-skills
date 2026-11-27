@@ -36,7 +36,7 @@ inputs:
 
 ## Procedure
 
-Quando il runtime ha già una transizione `ready` di `recipe advance`, preferire
+Quando il runtime ha già una transizione `ready` di `runtime recipe advance`, preferire
 `.ai-evo-prj/scripts/acme-operation-output-worklog record-from-transition` e passargli la transizione completa
 su standard input. L'helper accetta solo `step.uses: acme-cmd-save-worklog-output`, crea i file temporanei e
 restituisce l'output byte per byte. Altrimenti il logger accetta **percorsi di file**, non valori inline, per

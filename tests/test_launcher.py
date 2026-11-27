@@ -61,7 +61,7 @@ os.execv(sys.argv[1], sys.argv[1:])
 '''
             result = subprocess.run(
                 [sys.executable, '-c', sandbox, str(fixtures.ENGINE / 'bin/ai-evo-skills'),
-                 'command', 'plan', 'abc-inspect', '--adapter', 'codex'],
+                 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex'],
                 cwd=root, text=True, capture_output=True,
             )
             if result.returncode == 77:
@@ -81,9 +81,16 @@ os.execv(sys.argv[1], sys.argv[1:])
             uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
             uv.chmod(0o755)
             env = {**os.environ, 'PATH': str(root / 'bin') + os.pathsep + os.environ['PATH']}
-            result = subprocess.run([str(launcher), 'command', 'plan', 'a b'], env=env, text=True, capture_output=True)
+            result = subprocess.run(
+                [str(launcher), 'runtime', 'command', 'plan', 'a b'],
+                env=env, text=True, capture_output=True,
+            )
             self.assertEqual(0, result.returncode, result.stderr)
-            self.assertEqual(['run', '--frozen', '--project', str(root), 'ai-evo-skills', 'command', 'plan', 'a b'], result.stdout.splitlines())
+            self.assertEqual(
+                ['run', '--frozen', '--project', str(root), 'ai-evo-skills',
+                 'runtime', 'command', 'plan', 'a b'],
+                result.stdout.splitlines(),
+            )
             installed = root / '.venv/bin/ai-evo-skills'
             installed.parent.mkdir(parents=True)
             installed.write_text('#!/bin/sh\nexit 23\n')

@@ -37,18 +37,18 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
         temporary, root = case.repository()
         with temporary:
             initialized = case.run_cli(
-                root, "init", "--namespace", "acme", "--adapter", "codex", "--adapter", "claude"
+                root, "workspace", "init", "--namespace", "acme", "--adapter", "codex", "--adapter", "claude"
             )
             self.assertEqual(0, initialized.returncode, initialized.stderr)
             project = root / ".ai-evo-prj"
             shutil.copytree(CATALOG, project / "skills/catalog", dirs_exist_ok=True)
             shutil.copytree(SCRIPTS, project / "scripts", dirs_exist_ok=True)
             shutil.copytree(EXAMPLE / "config", project / "skills/config", dirs_exist_ok=True)
-            for arguments in (("validate",), ("sync", "--dry-run"), ("sync",)):
+            for arguments in (("catalog", "validate"), ("workspace", "publish", "--dry-run"), ("workspace", "publish",)):
                 result = case.run_cli(root, *arguments)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             delegated = case.run_cli(
-                root, "recipe", "plan", "acme-recipe-00-design-github-issue", "--adapter", "codex",
+                root, "runtime", "recipe", "plan", "acme-recipe-00-design-github-issue", "--adapter", "codex",
                 "--input", "command_executor=claude", "--input", "problem_description=Test delegation",
                 "--input", "worklog_session_name=issue-pending/attempt-01/00-design-attempt-01",
                 "--input", 'worklog_session_input={"problem_description":"Test delegation"}',

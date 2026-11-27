@@ -30,7 +30,7 @@ class ProjectCapabilitiesTest(unittest.TestCase):
             body = fixtures.VALID_COMMAND.replace('workspace: read-only', 'workspace: read-write').replace(
                 'network: disabled', 'network: disabled\n  capabilities: [abc.local]\n  deny-capabilities: [git.remote-write, github.remote-write]')
             skill.write_text(body)
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
             args = options(json.loads(result.stdout)['application']['cli_arguments'])
             self.assertIn('Bash(.ai-evo-prj/scripts/local-helper commit *)', args['--allowedTools'])
@@ -42,12 +42,12 @@ class ProjectCapabilitiesTest(unittest.TestCase):
                 ('claude', body.replace('[git.remote-write, github.remote-write]', '[abc.local]'), 'explicitly denied'),
             ]:
                 skill.write_text(content)
-                result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', adapter)
+                result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', adapter)
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn(expected, result.stderr)
             skill.write_text(body)
             script.unlink()
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertNotEqual(0, result.returncode)
             self.assertIn('executable project script', result.stderr)
 
@@ -72,7 +72,7 @@ class ProjectCapabilitiesTest(unittest.TestCase):
             skill.write_text(fixtures.VALID_COMMAND.replace(
                 'workspace: read-only', 'workspace: read-write').replace(
                 'network: disabled', 'network: enabled\n  capabilities: [github.remote-write]'))
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
             self.assertEqual(0, result.returncode, result.stderr)
             application = json.loads(result.stdout)['application']
             self.assertEqual('codex', application['executor'])

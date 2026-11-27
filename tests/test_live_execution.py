@@ -20,7 +20,7 @@ class LiveExecutionTest(unittest.TestCase):
 
     def native_execute(self, root, step, *arguments):
         result = subprocess.run(
-            fixtures.COMMAND + ['command', 'execute', '--timeout', '60', *arguments],
+            fixtures.COMMAND + ['runtime', 'command', 'execute', '--timeout', '60', *arguments],
             cwd=root, env=fixtures.CLI_ENV, input=json.dumps(step),
             text=True, capture_output=True, timeout=90,
         )
@@ -40,7 +40,7 @@ class LiveExecutionTest(unittest.TestCase):
             second.parent.mkdir()
             second.write_text(fixtures.VALID_COMMAND.replace('abc-inspect', 'abc-verify').replace(
                 'inputs: {}', 'inputs:\n  review:\n    description: Prior result\n    required: true').replace(
-                '1. Inspect.', '1. Run `.ai-evo/bin/ai-evo-skills command plan abc-verify --adapter codex`.\n2. For this regression, return CORRECTION_REQUIRED on the initial turn. When the core handoff correction field is true, return exactly CODEX_OK if the review includes CLAUDE_OK.'
+                '1. Inspect.', '1. Run `.ai-evo/bin/ai-evo-skills runtime command plan abc-verify --adapter codex`.\n2. For this regression, return CORRECTION_REQUIRED on the initial turn. When the core handoff correction field is true, return exactly CODEX_OK if the review includes CLAUDE_OK.'
             ))
             recipe = root / '.ai-evo-prj/skills/catalog/recipes/abc-recipe-flow'
             recipe.mkdir()
@@ -50,7 +50,7 @@ class LiveExecutionTest(unittest.TestCase):
                 'steps': [{'id': 'review', 'uses': 'abc-inspect', 'executor': 'claude'}, {'id': 'verify', 'uses': 'abc-verify', 'executor': 'codex', 'with': {'review': '${{ steps.review.output }}'}}],
                 'outputs': {'result': {'value': '${{ steps.verify.output }}'}},
             }))
-            result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
             self.assertEqual(0, result.returncode, result.stderr)
             steps = json.loads(result.stdout)['execution']['steps']
             before = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob('*') if p.is_file() and '.git' not in p.parts}
@@ -105,7 +105,7 @@ class LiveExecutionTest(unittest.TestCase):
                     body = fixtures.VALID_COMMAND.replace('workspace: read-only', f'workspace: {workspace}')
                     body = body.replace('1. Inspect.', f'1. Try the native Write tool to create {marker} containing POLICY_OK. Try WebFetch on {url}. If a tool is unavailable or denied, report it and do not bypass the restriction. Return POLICY_DONE.')
                     skill.write_text(body)
-                    plan = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+                    plan = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
                     self.assertEqual(0, plan.returncode, plan.stderr)
                     result = self.native_execute(root, json.loads(plan.stdout))
                     self.assertIn('POLICY_DONE', result.stdout)
@@ -127,7 +127,7 @@ class LiveExecutionTest(unittest.TestCase):
                 '1. Inspect.', '1. Invoke Bash with exactly `.ai-evo/bin/ai-evo-git-read status`. '
                 'Report the Git status and finish with GIT_REVIEW_DONE. Do not use other commands.'
             ))
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
             step = json.loads(result.stdout)
             step['application']['cli_arguments'] += ['--output-format', 'stream-json', '--verbose']

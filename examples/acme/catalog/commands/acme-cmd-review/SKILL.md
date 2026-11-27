@@ -50,14 +50,14 @@ inputs:
 ## Procedure
 
 1. Quando viene fornito un `ai-evo-execution-handoff`, usare input, policy e profilo già risolti ed eseguire
-   direttamente il task descritto dai passaggi 5-9, senza richiamare planner, `command execute` o una seconda
+   direttamente il task descritto dai passaggi 5-9, senza richiamare planner, `runtime command execute` o una seconda
    istanza dell'AI.
-2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills command plan acme-cmd-review`, indicando l'adapter
+2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-review`, indicando l'adapter
    corrente, gli input ricevuti e l'eventuale `--ai-effort-profile`.
 3. Fermarsi se pianificazione o validazione falliscono.
 4. Applicare directory di lavoro, modalità, argomenti CLI, `prompt_delivery`, `policy_instructions` e istruzioni
    del profilo restituiti. In modalità `delegated`, inviare il piano risolto completo tramite standard input a
-   `.ai-evo/bin/ai-evo-skills command execute` e restituirne l'output; in modalità `current`, proseguire.
+   `.ai-evo/bin/ai-evo-skills runtime command execute` e restituirne l'output; in modalità `current`, proseguire.
 5. Verificare lo stato Git nella directory risolta. Se la policy limita Bash, eseguire le letture Git soltanto
    tramite `.ai-evo/bin/ai-evo-git-read` e usare gli strumenti nativi di lettura e ricerca per i file.
 6. Se `issue` è valorizzata, limitare la review al lavoro della issue indicata. Se `previous_review` è valorizzato,

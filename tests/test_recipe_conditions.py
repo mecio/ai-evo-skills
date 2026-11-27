@@ -56,7 +56,7 @@ class RecipeConditionsTest(unittest.TestCase):
 
     def plan(self, root, path, data, adapter='codex', *inputs):
         path.write_text(yaml.safe_dump(data))
-        result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', adapter, *inputs)
+        result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', adapter, *inputs)
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout)
 
@@ -145,7 +145,7 @@ class RecipeConditionsTest(unittest.TestCase):
                 with self.subTest(normalize=normalize):
                     data['steps'][2]['when']['normalize'] = normalize
                     path.write_text(yaml.safe_dump(data))
-                    for args in (('validate',), ('recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
+                    for args in (('catalog', 'validate'), ('runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
                         result = self.run_cli(root, *args)
                         self.assertEqual(1, result.returncode)
                         self.assertIn('normalize', result.stderr)
@@ -161,7 +161,7 @@ class RecipeConditionsTest(unittest.TestCase):
                 with self.subTest(value=value):
                     data['steps'][2]['when']['value'] = value
                     path.write_text(yaml.safe_dump(data))
-                    for args in (('validate',), ('recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
+                    for args in (('catalog', 'validate'), ('runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
                         result = self.run_cli(root, *args)
                         self.assertEqual(1, result.returncode)
                         self.assertIn('when.value', result.stderr)
@@ -169,7 +169,7 @@ class RecipeConditionsTest(unittest.TestCase):
             # The unit guard depends on aggregate, whose input depends on unit.
             data['steps'][2]['when']['value'] = '${{ steps.aggregate.output }}'
             path.write_text(yaml.safe_dump(data))
-            result = self.run_cli(root, 'validate')
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertEqual(1, result.returncode)
 
     def test_unsupported_condition_syntax_is_rejected(self):
@@ -183,7 +183,7 @@ class RecipeConditionsTest(unittest.TestCase):
                 with self.subTest(guard=guard):
                     data['steps'][2]['when'] = guard
                     path.write_text(yaml.safe_dump(data))
-                    for args in (('validate',), ('recipe', 'plan', 'abc-recipe-flow', '--adapter', 'claude')):
+                    for args in (('catalog', 'validate'), ('runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'claude')):
                         result = self.run_cli(root, *args)
                         self.assertEqual(1, result.returncode)
                         self.assertIn('when', result.stderr)
@@ -236,12 +236,12 @@ class RecipeConditionsTest(unittest.TestCase):
             config['targets'][1]['enabled'] = False
             config_path.write_text(yaml.safe_dump(config))
             path.write_text(yaml.safe_dump(data))
-            result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
             self.assertEqual(1, result.returncode)
             self.assertIn('disabled adapter claude', result.stderr)
             data['steps'][2]['uses'] = 'abc-recipe-flow'
             path.write_text(yaml.safe_dump(data))
-            result = self.run_cli(root, 'validate')
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertEqual(1, result.returncode)
             self.assertIn('recipe cycle', result.stderr)
 
@@ -286,7 +286,7 @@ class RecipeConditionsTest(unittest.TestCase):
                         step['application']['command'] = [sys.executable, '-c', code]
                     records = []
                     for _ in range(6):
-                        response = subprocess.run(fixtures.COMMAND + ['recipe', 'advance'], cwd=root,
+                        response = subprocess.run(fixtures.COMMAND + ['runtime', 'recipe', 'advance'], cwd=root,
                                                   env=fixtures.CLI_ENV, input=json.dumps({'plan': plan, 'results': records}),
                                                   text=True, capture_output=True)
                         transition = json.loads(response.stdout)
@@ -304,7 +304,7 @@ class RecipeConditionsTest(unittest.TestCase):
                                                       env=fixtures.CLI_ENV, input=json.dumps({'plan': step}),
                                                       text=True, capture_output=True)
                         else:
-                            executed = subprocess.run(fixtures.COMMAND + ['command', 'execute'], cwd=root,
+                            executed = subprocess.run(fixtures.COMMAND + ['runtime', 'command', 'execute'], cwd=root,
                                                       env=fixtures.CLI_ENV, input=json.dumps(step),
                                                       text=True, capture_output=True)
                         records.append({'step': step['id'], 'status': 'failed', 'exit_code': executed.returncode}
@@ -321,7 +321,7 @@ class RecipeConditionsTest(unittest.TestCase):
             plan = self.plan(root, path, data)
             step = plan['execution']['steps'][2]
             step['application']['command'] = [sys.executable, '-c', 'raise SystemExit(99)']
-            result = subprocess.run(fixtures.COMMAND + ['command', 'execute'], cwd=root, env=fixtures.CLI_ENV,
+            result = subprocess.run(fixtures.COMMAND + ['runtime', 'command', 'execute'], cwd=root, env=fixtures.CLI_ENV,
                                     input=json.dumps(step), text=True, capture_output=True)
             self.assertEqual(1, result.returncode)
             self.assertIn('when', result.stderr)
@@ -355,14 +355,14 @@ class RecipeConditionsTest(unittest.TestCase):
     def test_runtime_example_validates_and_runs_both_branches_for_both_coordinators(self):
         temporary, root = self.repository()
         with temporary:
-            initialized = self.run_cli(root, 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
+            initialized = self.run_cli(root, 'workspace', 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
             self.assertEqual(0, initialized.returncode, initialized.stderr)
             shutil.copytree(fixtures.ENGINE / 'examples/runtime-tests/catalog',
                             root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
-            checked = self.run_cli(root, 'validate')
+            checked = self.run_cli(root, 'catalog', 'validate')
             self.assertEqual(0, checked.returncode, checked.stderr)
             for adapter in ('codex', 'claude'):
-                planned = self.run_cli(root, 'recipe', 'plan', 'acme-recipe-test-legacy-and-unit', '--adapter', adapter)
+                planned = self.run_cli(root, 'runtime', 'recipe', 'plan', 'acme-recipe-test-legacy-and-unit', '--adapter', adapter)
                 self.assertEqual(0, planned.returncode, planned.stderr)
                 plan = json.loads(planned.stdout)
                 for context in ('php72', 'php83'):

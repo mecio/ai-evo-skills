@@ -1,7 +1,7 @@
 # Recipe conditions, iteration and runtime protocol
 
 Recipe orchestration remains the coordinator's responsibility. The core supplies deterministic planning,
-condition evaluation and transitions; `recipe advance` never starts an AI process. Use the same flow with
+condition evaluation and transitions; `runtime recipe advance` never starts an AI process. Use the same flow with
 Codex or Claude as coordinator. Execution snapshots and journals are trusted local data, not a security boundary.
 
 The runtime supports nested and iterative plans, but they are advanced features. The recommended default is a
@@ -22,7 +22,7 @@ Neither internal collection is published to native client skill directories.
 ## Input resolvers
 
 A directly invocable recipe can declare an `input-resolver` for deterministic, project-owned recovery of
-inputs before `recipe plan` applies required-input checks or defaults. The resolver names a command that
+inputs before `runtime recipe plan` applies required-input checks or defaults. The resolver names a command that
 declares exactly one project-script capability; the engine runs that capability's script and operation from
 the repository root, passing each mapped recipe input as `--kebab-case-option value`. A `with` value can also
 be a non-empty literal, which is passed unchanged; use it for recipe-owned constants such as the name of the
@@ -53,9 +53,9 @@ Claude → Codex → Claude recipe.
 
 The exchange follows the same protocol for each step:
 
-1. The coordinator supplies the plan and recorded results to `recipe advance`. The core resolves references
+1. The coordinator supplies the plan and recorded results to `runtime recipe advance`. The core resolves references
    such as `${{ steps.review.output }}` into the next step's named `with` inputs.
-2. For a delegated step, the coordinator sends the resolved step to `command execute`. The executor receives
+2. For a delegated step, the coordinator sends the resolved step to `runtime command execute`. The executor receives
    a handoff containing the command's skill snapshot, resolved inputs, working directory, execution policy
    and effort profile. It performs that task and returns its output. For current mode, the coordinator
    performs the resolved task directly.
@@ -112,7 +112,7 @@ remain structured and never become strings for comparison.
 The Acme example opts into `trim`: both `changed` and the native CLI output `changed\n` enable the security review.
 The detector must still return only `changed` or `clean`, without explanations or Markdown fences.
 
-Both `validate` and `recipe plan` check references used by `when`. Strictly earlier output references exclude
+Both `catalog validate` and `runtime recipe plan` check references used by `when`. Strictly earlier output references exclude
 self-dependencies, forward dependencies and all step dependency cycles, including cycles mixing `with` and
 `when`. Recipe composition cycles remain errors even under a false condition. Every possible child, profile
 and configured adapter is validated before producing the plan; false conditions never hide invalid branches.
@@ -135,7 +135,7 @@ Input references are resolved during planning. Output references remain typed ob
 
 The actual step also contains `skill_path`, `with`, `application` and `handoff`, as before. Conditional
 plans declare `execution.conditions: "exact-equals-v1"`. No step is pruned at planning time, including
-conditions already known from inputs. Consumers must support this capability and use `recipe advance`.
+conditions already known from inputs. Consumers must support this capability and use `runtime recipe advance`.
 
 Conditions on nested recipe invocations apply to all expanded command descendants. Their `when.all` lists
 contain outer conditions followed by inner ones, in evaluation order. All must match. Evaluation short-circuits
@@ -146,7 +146,7 @@ declared final descendant; a skip marker identifies that actual descendant, not 
 ## Sequential `for_each`
 
 An iterative plan declares `execution.iterations: "json-array-sequential-v1"`. The plan keeps one loop node
-with an unresolved `for_each.items` value and a child recipe template. `recipe advance` resolves the value
+with an unresolved `for_each.items` value and a child recipe template. `runtime recipe advance` resolves the value
 only after all earlier results are present, parses it as a JSON array and materializes one iteration at a time.
 
 Runtime step ids insert the zero-based array index between the loop id and child id, for example
@@ -168,15 +168,15 @@ Version 1 supports a single iteration level. A child recipe expanded by `for_eac
 
 ### Issue activity feed
 
-For an issue workflow, `recipe advance` finds the issue and canonical session from a planned
+For an issue workflow, `runtime recipe advance` finds the issue and canonical session from a planned
 `worklog_session_name` or `session_name` command input. When deriving coordinates from the plan, all such
 inputs must identify the same coordinates; conflicting values are an error. When the plan has no coordinates, pass
-`--activity-issue <number> --activity-session <worklog_session_name>` explicitly to every `recipe advance`
+`--activity-issue <number> --activity-session <worklog_session_name>` explicitly to every `runtime recipe advance`
 call. Explicit coordinates are also useful when the session is owned by the outer workflow. The session must
 contain the same final `issue-<number>` component as `--activity-issue`.
 
 When coordinates are available, every `ready` step contains the same structured `activity` object in
-`current` and `delegated` mode. `command execute` preserves it in the delegated handoff. A materialized
+`current` and `delegated` mode. `runtime command execute` preserves it in the delegated handoff. A materialized
 `for_each` step carries its indexed runtime id, such as `implement.1.cover`:
 
 ```json
@@ -193,7 +193,7 @@ When coordinates are available, every `ready` step contains the same structured 
 ```
 
 The fields contain coordinates and names only: they never contain command output, credentials or secrets.
-If neither the plan nor `recipe advance` supplies coordinates, the `activity` object is absent; the core does
+If neither the plan nor `runtime recipe advance` supplies coordinates, the `activity` object is absent; the core does
 not infer an issue from the branch, current directory or AI response. A directly planned command follows the
 same rule. Use `command plan ... --activity-issue <number> --activity-session <session>` to opt in explicitly;
 its context has `recipe` and `step` set to `null`. Omitting those options produces no activity context.
@@ -204,7 +204,7 @@ During a long step, the recommended executor interface is to pass the received t
 coordinate fields:
 
 ```sh
-./.ai-evo/bin/ai-evo-skills activity note \
+./.ai-evo/bin/ai-evo-skills work activity note \
   --context "$NOTE_CONTEXT" \
   --note-id controller-scan \
   --status progress \
@@ -238,15 +238,15 @@ The core records automatic recipe and command start/completion/failure events un
 Repeating the same transition does not duplicate its events. An automatic logger failure is reported on
 stderr and does not change the recipe transition.
 
-`recipe advance` and `activity note` write local worklog state only; neither calls Discord or any other
+`runtime recipe advance` and `work activity note` write local worklog state only; neither calls Discord or any other
 external service.
 
 The optional [Discord issue activity publisher](discord-publisher.md) consumes this feed in a separate process.
-It has its own retry and recovery state under the issue worklog and is never called by `recipe advance`; recipe
+It has its own retry and recovery state under the issue worklog and is never called by `runtime recipe advance`; recipe
 execution therefore does not depend on Discord availability.
 
 Keep the unmodified recipe plan and an ordered `results` array, initially empty. Immediately before each
-execution, pass this JSON on stdin to `.ai-evo/bin/ai-evo-skills recipe advance`:
+execution, pass this JSON on stdin to `.ai-evo/bin/ai-evo-skills runtime recipe advance`:
 
 ```json
 {"plan": "<the complete plan object, not a string>", "results": []}
@@ -265,10 +265,10 @@ The illustrative `plan` string above must be replaced by the actual JSON object.
 `ready`, `skipped` and `complete` exit 0. Invalid plans or journals exit 1 with a diagnostic on stderr and
 no transition. A false condition is checked before resolving command inputs. For a ready step, the core
 resolves every `with` reference and removes the consumed `when`; the authoritative original plan retains it.
-Unresolved conditional steps are rejected by `command execute` with an instruction to use `recipe advance`.
+Unresolved conditional steps are rejected by `runtime command execute` with an instruction to use `runtime recipe advance`.
 
-For `application.mode: delegated`, send the entire returned step to `command execute` on stdin. For `current`,
-perform its resolved handoff directly. Do not replan either kind. Delegated children may not call `recipe advance`.
+For `application.mode: delegated`, send the entire returned step to `runtime command execute` on stdin. For `current`,
+perform its resolved handoff directly. Do not replan either kind. Delegated children may not call `runtime recipe advance`.
 
 Successful and failed records have these exact shapes:
 
@@ -281,7 +281,7 @@ Successful and failed records have these exact shapes:
 ```
 
 Use a nonzero exit code in 1–255; a current-mode failure without a native code can use 1. Stop immediately on
-failure. Calling `recipe advance` with that final failed record returns `failed`; adding any later record is
+failure. Calling `runtime recipe advance` with that final failed record returns `failed`; adding any later record is
 invalid. If correction is attempted under the existing session policy, resolve the failure before advancing
 and keep one final outcome per step; the journal is not a retry history.
 
@@ -340,5 +340,5 @@ adopting this capability, available in engine `0.1.0-beta.3`.
 their strict schemas rather than silently ignoring it; they must be updated to use conditions with `trim`.
 `for_each` is also additive within protocol `1.0`; iterative plans advertise
 `json-array-sequential-v1`. Coordinators must reject that capability unless they drive every transition through
-`recipe advance`. Earlier engines reject iterative authoring or runtime plans through their strict schemas.
+`runtime recipe advance`. Earlier engines reject iterative authoring or runtime plans through their strict schemas.
 The release keeps on-disk protocol `1.0`; regenerate execution snapshots when upgrading the engine.

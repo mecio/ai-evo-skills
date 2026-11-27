@@ -25,7 +25,7 @@ class PublicationPathsTest(unittest.TestCase):
             exclude.write_text('.agents/skills/\n.claude/skills/\n')
             before = gitignore.read_bytes()
 
-            result = self.run_cli(root, 'sync')
+            result = self.run_cli(root, 'workspace', 'publish')
 
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual(before, gitignore.read_bytes())
@@ -44,11 +44,11 @@ class PublicationPathsTest(unittest.TestCase):
             config['ignore-file'] = 'gitignore'
             config_path.write_text(yaml.safe_dump(config, sort_keys=False))
 
-            result = self.run_cli(root, 'sync')
+            result = self.run_cli(root, 'workspace', 'publish')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn('/.agents/skills/abc-inspect', gitignore.read_text())
             first = gitignore.read_bytes()
-            result = self.run_cli(root, 'sync')
+            result = self.run_cli(root, 'workspace', 'publish')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual(first, gitignore.read_bytes())
 
@@ -97,7 +97,7 @@ class PublicationPathsTest(unittest.TestCase):
                             return result
 
                         before = snapshot(root)
-                        result = self.run_cli(root, 'init', '--namespace', 'abc', '--adapter', 'codex', '--adapter', 'claude')
+                        result = self.run_cli(root, 'workspace', 'init', '--namespace', 'abc', '--adapter', 'codex', '--adapter', 'claude')
                         self.assertEqual(1, result.returncode, result.stdout)
                         expected = {
                             'file': 'expected a directory',
@@ -124,18 +124,18 @@ class PublicationPathsTest(unittest.TestCase):
             config_path.write_text(yaml.safe_dump(config))
             directory = root / config['targets'][0]['path']
             # Missing directories are valid and must not be created by validation.
-            result = self.run_cli(root, 'validate')
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertFalse(directory.exists())
             before = (root / '.gitignore').read_bytes()
-            result = self.run_cli(root, 'sync', '--dry-run')
+            result = self.run_cli(root, 'workspace', 'publish', '--dry-run')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertFalse(directory.exists())
             self.assertEqual(before, (root / '.gitignore').read_bytes())
             directory.mkdir(parents=True)
             (directory / 'notes.txt').write_text('User content')
             for _ in range(2):
-                result = self.run_cli(root, 'sync')
+                result = self.run_cli(root, 'workspace', 'publish')
                 self.assertEqual(0, result.returncode, result.stderr)
                 published = directory / 'abc-inspect'
                 self.assertTrue(published.is_symlink())
@@ -145,7 +145,7 @@ class PublicationPathsTest(unittest.TestCase):
                     check = subprocess.run(['git', 'check-ignore', str(visible)], cwd=root, capture_output=True)
                     self.assertEqual(1, check.returncode, check.stdout)
             before = (root / '.gitignore').read_bytes()
-            result = self.run_cli(root, 'sync')
+            result = self.run_cli(root, 'workspace', 'publish')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual(before, (root / '.gitignore').read_bytes())
 
@@ -181,9 +181,9 @@ class PublicationPathsTest(unittest.TestCase):
                                                     if case in ('file-prefix', 'cyclic-prefix') else 'destination')
                     config_path.write_text(yaml.safe_dump(config))
                     before = (root / '.gitignore').read_bytes()
-                    for arguments in (('validate',), ('command', 'plan', 'abc-inspect', '--adapter', 'codex'),
-                                      ('recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex'),
-                                      ('sync', '--dry-run'), ('sync',)):
+                    for arguments in (('catalog', 'validate'), ('runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex'),
+                                      ('runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex'),
+                                      ('workspace', 'publish', '--dry-run'), ('workspace', 'publish',)):
                         result = self.run_cli(root, *arguments)
                         self.assertEqual(1, result.returncode, result.stdout)
                         expected = 'outside the Git worktree' if case in ('external-alias', 'root-alias') else 'expected a directory'
@@ -214,20 +214,20 @@ class PublicationPathsTest(unittest.TestCase):
                     (root / '.agents').symlink_to('nested/agents', target_is_directory=True)
                     link = root / '.agents/skills/abc-inspect'
                     source = root / '.ai-evo-prj/skills/catalog/commands/abc-inspect'
-                    result = self.run_cli(root, 'sync')
+                    result = self.run_cli(root, 'workspace', 'publish')
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertTrue(link.is_symlink())
                     self.assertFalse(Path(os.readlink(link)).is_absolute())
                     self.assertEqual(source.resolve(), link.resolve())
                     self.assertEqual(fixtures.VALID_COMMAND, (link / 'SKILL.md').read_text())
-                    result = self.run_cli(root, 'sync')
+                    result = self.run_cli(root, 'workspace', 'publish')
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertIn('Already synchronized', result.stdout)
                     config_path = root / '.ai-evo-skills.yaml'
                     config = yaml.safe_load(config_path.read_text())
                     config['targets'][0]['enabled'] = False
                     config_path.write_text(yaml.safe_dump(config))
-                    result = self.run_cli(root, 'sync')
+                    result = self.run_cli(root, 'workspace', 'publish')
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertFalse(os.path.lexists(link))
                     self.assertEqual(fixtures.VALID_COMMAND, (source / 'SKILL.md').read_text())
@@ -251,7 +251,7 @@ class PublicationPathsTest(unittest.TestCase):
                         return {str(p.relative_to(skills)): p.read_bytes() if p.is_file() else None
                                 for p in skills.rglob('*')}
                     before = snapshot()
-                    for args in (('validate',), ('sync', '--dry-run'), ('sync',)):
+                    for args in (('catalog', 'validate'), ('workspace', 'publish', '--dry-run'), ('workspace', 'publish',)):
                         result = self.run_cli(root, *args)
                         self.assertEqual(1, result.returncode, result.stdout)
                         self.assertIn('target path must not overlap skill sources', result.stderr)
@@ -276,11 +276,11 @@ class PublicationPathsTest(unittest.TestCase):
                     user_file.write_text('User content')
                     ignore = root / '.gitignore'
                     original = ignore.read_bytes()
-                    dry = self.run_cli(root, 'sync', '--dry-run')
+                    dry = self.run_cli(root, 'workspace', 'publish', '--dry-run')
                     self.assertEqual(0, dry.returncode, dry.stderr)
                     self.assertEqual(original, ignore.read_bytes())
                     for _ in range(2):
-                        result = self.run_cli(root, 'sync')
+                        result = self.run_cli(root, 'workspace', 'publish')
                         self.assertEqual(0, result.returncode, result.stderr)
                         published = physical / 'skills/abc-inspect'
                         check = subprocess.run(['git', 'check-ignore', str(published)], cwd=root, capture_output=True)
@@ -289,5 +289,5 @@ class PublicationPathsTest(unittest.TestCase):
                             check = subprocess.run(['git', 'check-ignore', str(visible)], cwd=root, capture_output=True)
                             self.assertEqual(1, check.returncode, check.stdout)
                     content = ignore.read_bytes()
-                    self.run_cli(root, 'sync')
+                    self.run_cli(root, 'workspace', 'publish')
                     self.assertEqual(content, ignore.read_bytes(), 'ignore updates must be idempotent')

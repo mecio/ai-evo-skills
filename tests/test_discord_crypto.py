@@ -116,7 +116,7 @@ class DiscordCryptoTest(unittest.TestCase):
         self.assertFalse((self.directory / "secrets.json").exists())
 
     def test_cli_accepts_password_argument_and_stdin_without_echoing_them(self) -> None:
-        command = [sys.executable, "-m", "ai_evo_skills.cli", "discord-publisher", "config"]
+        command = [sys.executable, "-m", "ai_evo_skills.cli", "work", "discord", "config"]
         encrypted = subprocess.run(command + ["encrypt", "--password", self.PASSWORD],
                                    cwd=self.workspace, text=True, capture_output=True)
         self.assertEqual(0, encrypted.returncode, encrypted.stderr)

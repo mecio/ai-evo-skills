@@ -34,7 +34,7 @@ Keep helpers outside command directories and use paths resolved from the applica
 specifications, the script may live outside the application checkout; use the caller's Git root to identify
 the worktree, not the resolved location of the script itself.
 
-`init` and `sync` do not install project tools or grant permission to execute them. `validate` checks the
+`workspace init` and `workspace publish` do not install project tools or grant permission to execute them. `catalog validate` checks the
 skill contract and declared output schemas, not the behavior of referenced scripts or their dependencies. Version and test helpers
 alongside the specifications or application that owns them.
 
@@ -155,5 +155,5 @@ For a recipe, check successful routing, skip propagation and stopping on failure
 
 An AI reporting a tool failure can still exit its native CLI successfully. The coordinator must record task
 failure when the command contract fails; native process status alone is not proof of successful tests.
-Once a failure is recorded, `recipe advance` stops the workflow. A later report or diagnosis step does not
+Once a failure is recorded, `runtime recipe advance` stops the workflow. A later report or diagnosis step does not
 run as an automatic error handler. See the [runtime protocol](recipe-runtime.md#coordinator-loop).

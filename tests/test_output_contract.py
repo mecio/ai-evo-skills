@@ -35,7 +35,7 @@ class OutputContractTest(unittest.TestCase):
         refs.mkdir(exist_ok=True)
         (refs / "output.json").write_text(json.dumps(SCHEMA))
         skill.write_text(fixtures.VALID_COMMAND.replace("inputs: {}", "output-schema: references/output.json\ninputs: {}"))
-        result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
+        result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "claude")
         self.assertEqual(0, result.returncode, result.stderr)
         plan = json.loads(result.stdout)
         plan["application"]["mode"] = "delegated"
@@ -47,7 +47,7 @@ class OutputContractTest(unittest.TestCase):
         code += "time.sleep(5)" if timeout else f"sys.exit({status})"
         plan["application"]["command"] = [sys.executable, "-c", code]
         arguments = ["--artifacts-dir", str(directory)] + (["--timeout", str(timeout)] if timeout else [])
-        return subprocess.run(fixtures.COMMAND + ["command", "execute", *arguments], cwd=root,
+        return subprocess.run(fixtures.COMMAND + ["runtime", "command", "execute", *arguments], cwd=root,
                               env=fixtures.CLI_ENV, input=json.dumps(plan).encode(), capture_output=True)
 
     def test_schema_snapshot_and_plain_or_fenced_json(self):
@@ -59,7 +59,7 @@ class OutputContractTest(unittest.TestCase):
             self.assertEqual(SCHEMA, app["output_contract"]["schema"])
             self.assertNotIn("--json-schema", app["cli_arguments"])
             self.assertNotIn("--output-format", app["cli_arguments"])
-            supported = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "codex")
+            supported = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "codex")
             self.assertEqual(0, supported.returncode, supported.stderr)
             broken = copy.deepcopy(plan)
             broken["application"]["output_contract"]["schema"] = {"type": "invalid"}
@@ -177,7 +177,7 @@ class OutputContractTest(unittest.TestCase):
             for schema in ({"type": "invalid"}, {"type": "object", "$ref": "https://example.org/schema"},
                            {"type": "object", "$ref": "#/$defs/missing"}):
                 (skill.parent / "references/output.json").write_text(json.dumps(schema))
-                result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
+                result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "claude")
                 self.assertNotEqual(0, result.returncode)
                 self.assertEqual("", result.stdout)
                 self.assertNotIn("Traceback", result.stderr)
@@ -188,7 +188,7 @@ class OutputContractTest(unittest.TestCase):
             skill, _ = self.prepare(root)
             schema = {'type': 'array', 'items': SCHEMA}
             (skill.parent / 'references/output.json').write_text(json.dumps(schema))
-            planned = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+            planned = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertEqual(0, planned.returncode, planned.stderr)
             plan = json.loads(planned.stdout)
             plan['application']['mode'] = 'delegated'

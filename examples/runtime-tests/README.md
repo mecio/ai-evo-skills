@@ -7,7 +7,7 @@ with the [Acme review catalog](../acme/README.md).
 
 The helper is runnable with Python 3.11+ and Git. **To execute the test steps, supply your project's actual
 test wrappers and worktree mapping first.** This example does not include a PHP application, test suites,
-VM setup or test dependencies. `init` does not install it automatically.
+VM setup or test dependencies. `workspace init` does not install it automatically.
 
 ## What runs where
 
@@ -79,10 +79,10 @@ returns its result during a recipe; the coordinator checks the token before reco
 ## Validate and invoke
 
 ```bash
-./.ai-evo/bin/ai-evo-skills validate
-./.ai-evo/bin/ai-evo-skills recipe plan acme-recipe-test-legacy-and-unit --adapter codex
-./.ai-evo/bin/ai-evo-skills sync --dry-run
-./.ai-evo/bin/ai-evo-skills sync
+./.ai-evo/bin/ai-evo-skills catalog validate
+./.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-test-legacy-and-unit --adapter codex
+./.ai-evo/bin/ai-evo-skills workspace publish --dry-run
+./.ai-evo/bin/ai-evo-skills workspace publish
 ```
 
 Validation checks the catalog, inputs and references. It does not execute the script, validate its

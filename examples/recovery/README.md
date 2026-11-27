@@ -15,7 +15,7 @@ From an engine checkout with its Python environment installed:
 ```
 
 The demo creates and removes a temporary Git repository. It uses real catalog validation, planning,
-the local check script, recovery and `recipe advance`. Review/report results and dependency evidence are
+the local check script, recovery and `runtime recipe advance`. Review/report results and dependency evidence are
 **synthetic fixtures**. No AI CLI, model request, real review, test suite or application session runs.
 
 | Case | Recovered steps | Next step |
@@ -35,9 +35,9 @@ Run from the same application root, with the same adapter, profile and functiona
 
 ```sh
 # These files are new; choose unused names and preserve all previous run artifacts.
-.ai-evo/bin/ai-evo-skills recipe plan acme-recipe-reviewed-change \
+.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-reviewed-change \
   --adapter codex --input target=HEAD --input focus=correctness > new-plan.json
-.ai-evo/bin/ai-evo-skills recipe recover \
+.ai-evo/bin/ai-evo-skills runtime recipe recover \
   --source-state previous/state.json --plan new-plan.json --inspect > evidence.json
 ```
 
@@ -48,10 +48,10 @@ dependency fingerprint maps only when supported by evidence. The core binds chec
 but does not inspect Git or determine semantic freshness on your behalf.
 
 ```sh
-.ai-evo/bin/ai-evo-skills recipe recover \
+.ai-evo/bin/ai-evo-skills runtime recipe recover \
   --source-state previous/state.json --plan new-plan.json \
   --evidence evidence.json --output-dir new-runtime
-.ai-evo/bin/ai-evo-skills recipe advance < new-runtime/state.json
+.ai-evo/bin/ai-evo-skills runtime recipe advance < new-runtime/state.json
 ```
 
 `new-runtime` must not exist and must be outside the source runtime directory. Read `recovery.json` for

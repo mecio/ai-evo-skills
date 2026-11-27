@@ -36,7 +36,7 @@ class StepExecutorTest(unittest.TestCase):
         }))
 
     def plan(self, root, adapter='codex', name='abc-recipe-flow'):
-        result = self.run_cli(root, 'recipe', 'plan', name, '--adapter', adapter)
+        result = self.run_cli(root, 'runtime', 'recipe', 'plan', name, '--adapter', adapter)
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout)
 
@@ -47,12 +47,12 @@ class StepExecutorTest(unittest.TestCase):
                 {'id': 'inspect', 'uses': 'abc-inspect'},
                 {'id': 'explicit_current', 'uses': 'abc-inspect', 'executor': 'current'},
             ])
-            result = self.run_cli(root, 'sync')
+            result = self.run_cli(root, 'workspace', 'publish')
             self.assertEqual(0, result.returncode, result.stderr)
             for adapter, directory in (('codex', '.agents'), ('claude', '.claude')):
                 for name in ('abc-inspect', 'abc-recipe-flow'):
                     self.assertTrue((root / directory / 'skills' / name).is_symlink())
-                direct = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', adapter)
+                direct = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', adapter)
                 self.assertEqual(0, direct.returncode, direct.stderr)
                 plan = self.plan(root, adapter)
                 self.assertEqual(adapter, plan['profile']['adapter'])
@@ -91,7 +91,7 @@ class StepExecutorTest(unittest.TestCase):
                         self.assertTrue(app['policy_instructions'])
                     results.append({'step': step['id'], 'status': 'succeeded', 'output': step['id'] + '\n'})
                 self.assertEqual('local\n', advance_recipe({'plan': plan, 'results': results})['output'])
-                direct = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', adapter)
+                direct = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', adapter)
                 self.assertEqual(adapter, json.loads(direct.stdout)['application']['executor'])
             self.assertNotIn('executor:', command.read_text())
 
@@ -104,11 +104,11 @@ class StepExecutorTest(unittest.TestCase):
                 'description': 'AI used for recipe commands.', 'default': 'current',
             }})
             self.assertEqual('codex', self.plan(root, 'codex')['execution']['steps'][0]['application']['executor'])
-            result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex',
+            result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex',
                                   '--input', 'command_executor=claude')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual('claude', json.loads(result.stdout)['execution']['steps'][0]['application']['executor'])
-            invalid = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex',
+            invalid = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex',
                                    '--input', 'command_executor=missing')
             self.assertNotEqual(0, invalid.returncode)
             self.assertIn('unknown executor adapter missing', invalid.stderr)
@@ -134,7 +134,7 @@ class StepExecutorTest(unittest.TestCase):
                 {'id': 'worklog_record', 'uses': 'abc-inspect', 'executor': 'current'},
             ])
             for adapter in ('codex', 'claude'):
-                direct = json.loads(self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', adapter).stdout)
+                direct = json.loads(self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', adapter).stdout)
                 step = self.plan(root, adapter)['execution']['steps'][0]
                 for application in (direct['application'], step['application']):
                     self.assertEqual('current', application['mode'])
@@ -149,9 +149,9 @@ class StepExecutorTest(unittest.TestCase):
                 with self.subTest(executor=executor):
                     command.write_text(fixtures.VALID_COMMAND.replace(
                         'execution-policy:', f'executor: {executor}\nexecution-policy:'))
-                    for args in (('validate',), ('sync',),
-                                 ('command', 'plan', 'abc-inspect', '--adapter', 'codex'),
-                                 ('recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
+                    for args in (('catalog', 'validate'), ('workspace', 'publish',),
+                                 ('runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex'),
+                                 ('runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
                         result = self.run_cli(root, *args)
                         self.assertEqual(1, result.returncode)
                         self.assertIn('commands always use the current AI', result.stderr)
@@ -186,8 +186,8 @@ class StepExecutorTest(unittest.TestCase):
             for executor in ('current', 'codex', 'claude', None):
                 with self.subTest(executor=executor):
                     self.recipe(root, 'abc-recipe-flow', [{'id': 'run', 'uses': 'abc-inspect'}], executor=executor)
-                    for args in (('validate',), ('sync',),
-                                 ('recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
+                    for args in (('catalog', 'validate'), ('workspace', 'publish',),
+                                 ('runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
                         result = self.run_cli(root, *args)
                         self.assertEqual(1, result.returncode)
                         self.assertIn('recipes always use the current AI', result.stderr)
@@ -204,8 +204,8 @@ class StepExecutorTest(unittest.TestCase):
                             'id': 'run', 'uses': used, 'executor': executor,
                             'when': {'value': '${{ inputs.guard }}', 'equals': 'yes'},
                         }], inputs={'guard': {'description': 'Guard', 'default': 'no'}})
-                        for args in (('validate',), ('sync',),
-                                     ('recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
+                        for args in (('catalog', 'validate'), ('workspace', 'publish',),
+                                     ('runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
                             result = self.run_cli(root, *args)
                             self.assertNotEqual(0, result.returncode)
                             self.assertNotIn('Traceback', result.stderr)
@@ -222,7 +222,7 @@ class StepExecutorTest(unittest.TestCase):
                                 'unexpected: true\nexecution-policy:',
                                 'executor: []\nexecution-policy:'):
                 command.write_text(valid.replace('execution-policy:', replacement))
-                result = self.run_cli(root, 'validate')
+                result = self.run_cli(root, 'catalog', 'validate')
                 self.assertNotEqual(0, result.returncode)
                 self.assertNotIn('Traceback', result.stderr)
 

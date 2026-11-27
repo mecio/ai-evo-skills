@@ -14,9 +14,9 @@ Claude policy composition is also exercised with Claude Code `2.1.268`. The adap
 
 ## Execution policies and prompt delivery
 
-Only commands and recipe entrypoints published by `sync` are intended for direct native invocation. The
+Only commands and recipe entrypoints published by `workspace publish` are intended for direct native invocation. The
 planner also reads `skills/catalog/recipes/_steps` and `skills/catalog/recipes/_iterations` while expanding a
-recipe, but those collections have no native links. `command plan` rejects steps, and `recipe plan` rejects an
+recipe, but those collections have no native links. `runtime command plan` rejects steps, and `runtime recipe plan` rejects an
 iteration recipe used as the root. Resolved atomic calls still carry their internal skill snapshots and normal
 execution policies, so adapter enforcement is identical regardless of the source collection.
 
@@ -24,12 +24,12 @@ execution policies, so adapter enforcement is identical regardless of the source
 
 For a runnable demonstration and a real-run walkthrough, see the [recovery example](../examples/recovery/README.md).
 
-`recipe recover` prepares a new runtime state without executing steps or changing the source journal:
+`runtime recipe recover` prepares a new runtime state without executing steps or changing the source journal:
 
 ```sh
-ai-evo-skills recipe recover --source-state old/state.json --plan new-plan.json --inspect > evidence.json
+ai-evo-skills runtime recipe recover --source-state old/state.json --plan new-plan.json --inspect > evidence.json
 # Verify dependencies/effects and fill the evidence checks before applying recovery.
-ai-evo-skills recipe recover --source-state old/state.json --plan new-plan.json \
+ai-evo-skills runtime recipe recover --source-state old/state.json --plan new-plan.json \
   --evidence evidence.json --output-dir new-runtime
 ```
 
@@ -85,7 +85,7 @@ to `--sandbox workspace-write`, preserving the network restriction independently
 `application.mode` is determined only by the resolved step executor. A command or step with `executor: current`
 stays in `current` mode even when its policy is read-only, its network is disabled, or it has an output schema.
 Those controls are still present in the resolved application and apply to the interactive AI. A literal adapter
-executor creates `delegated` mode and is the only case in which `command execute` launches a non-interactive
+executor creates `delegated` mode and is the only case in which `runtime command execute` launches a non-interactive
 native CLI such as `claude -p`. This keeps deterministic current-AI helpers, including worklog recording,
 out of a separate LLM session.
 
@@ -180,7 +180,7 @@ built-in tool requires reviewing the mapping against the supported CLI. See the 
 
 Built-in adapters declare `prompt-delivery: stdin`. The execution plan exposes this as
 `application.prompt_delivery`. For delegated execution, the coordinating AI passes the complete resolved plan
-to `command execute` on stdin. The core starts the native CLI and sends the handoff prompt through its stdin;
+to `runtime command execute` on stdin. The core starts the native CLI and sends the handoff prompt through its stdin;
 the coordinator must not launch the delegated CLI separately or append a positional prompt. This avoids
 variadic options such as Claude Code's `--disallowedTools <tools...>` consuming the prompt. Custom adapters may
 instead declare `argument-before-options` or `argument-after-options` when their CLI requires a positional prompt.
@@ -190,28 +190,28 @@ instead declare `argument-before-options` or `argument-after-options` when their
 These planning commands are designed primarily for AI consumption and return JSON:
 
 ```bash
-./.ai-evo/bin/ai-evo-skills profile resolve --adapter codex
-./.ai-evo/bin/ai-evo-skills command plan acme-cmd-review --adapter codex --input target=HEAD
-./.ai-evo/bin/ai-evo-skills recipe plan acme-recipe-reviewed-change --adapter codex --input target=HEAD
+./.ai-evo/bin/ai-evo-skills catalog profile resolve --adapter codex
+./.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-review --adapter codex --input target=HEAD
+./.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-reviewed-change --adapter codex --input target=HEAD
 # With the complete plan and result journal supplied as JSON on stdin:
-./.ai-evo/bin/ai-evo-skills recipe advance
+./.ai-evo/bin/ai-evo-skills runtime recipe advance
 ```
 
 Every command plan and expanded recipe step includes a `handoff` with type `ai-evo-resolved-command`,
 resolved planning status, `allow_planning: false` and a snapshot of the skill. Its `with` and `application`
 fields are the authoritative inputs, directory, execution policy, profile and native CLI arguments.
-Use `recipe advance` to resolve runtime output references in `with` before each recipe step, as described in
+Use `runtime recipe advance` to resolve runtime output references in `with` before each recipe step, as described in
 the [runtime protocol](recipe-runtime.md). The coordinator sends the complete resolved delegated step JSON
-to `.ai-evo/bin/ai-evo-skills command execute` on stdin. This command consumes a trusted local plan; it does
+to `.ai-evo/bin/ai-evo-skills runtime command execute` on stdin. This command consumes a trusted local plan; it does
 not load or revalidate the catalog and must not be used with untrusted execution JSON. It validates the full
 snapshot against the packaged `execution-plan.schema.json`, including policy, profile and session metadata,
 and checks cross-field consistency before spawning a process. Regenerate older plans after upgrading;
 runtime snapshots are release-specific even though the on-disk project protocol remains `1.0`.
-Conditional steps must first pass through `recipe advance`; `command execute` rejects an unresolved `when`.
+Conditional steps must first pass through `runtime recipe advance`; `runtime command execute` rejects an unresolved `when`.
 
-`command execute` constructs the structured `ai-evo-execution-handoff` prompt and sets
-`AI_EVO_EXECUTION_HANDOFF=resolved` for the child. Core CLI calls to `command plan`, `recipe plan`, `recipe advance` or nested
-`command execute` are rejected while that marker is present. Delegates perform the task directly, skipping
+`runtime command execute` constructs the structured `ai-evo-execution-handoff` prompt and sets
+`AI_EVO_EXECUTION_HANDOFF=resolved` for the child. Core CLI calls to `runtime command plan`, `runtime recipe plan`, `runtime recipe advance` or nested
+`runtime command execute` are rejected while that marker is present. Delegates perform the task directly, skipping
 planning instructions in existing skill text. This prevents accidental replanning through the supported
 handoff; it is not an OS security boundary against an executor deliberately removing the marker.
 Child stdout/stderr and exit status are preserved, so the coordinator stops the recipe on failure.
@@ -249,7 +249,7 @@ original step and for deciding that a correction is justified. The native CLI ne
 outside the read-only worktree when persistence is enabled. Adapters declare optional `session-translation`
 and `invocation.resume-arguments`; the bundled Codex adapter defines both. Session metadata distinguishes
 `resume_permitted` (profile), `resume_supported` (adapter) and `resume_allowed` (both). The bundled Claude
-adapter currently does not implement resume through `command execute` and reports it as unavailable.
+adapter currently does not implement resume through `runtime command execute` and reports it as unavailable.
 
 A restrictive command is delegated even when its executor matches the coordinating AI, because a fresh native
 CLI invocation is required to enforce its sandbox and network policy.

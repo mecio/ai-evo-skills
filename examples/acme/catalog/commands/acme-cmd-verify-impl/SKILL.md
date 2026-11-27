@@ -42,13 +42,13 @@ inputs:
 ## Procedure
 
 1. Quando viene fornito un `ai-evo-execution-handoff`, usare input, policy e profilo già risolti ed eseguire
-   direttamente il task descritto dai passaggi 5-9, senza richiamare planner o `command execute`.
-2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills command plan acme-cmd-verify-impl`, indicando
+   direttamente il task descritto dai passaggi 5-9, senza richiamare planner o `runtime command execute`.
+2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-verify-impl`, indicando
    l'adapter corrente, tutti gli input ricevuti e l'eventuale `--ai-effort-profile`.
 3. Fermarsi se pianificazione o validazione falliscono.
 4. Applicare directory di lavoro, modalità, argomenti CLI, `prompt_delivery`, `policy_instructions` e istruzioni
    del profilo restituiti. In modalità `delegated`, inviare il piano risolto completo tramite standard input a
-   `.ai-evo/bin/ai-evo-skills command execute` e restituirne l'output; in modalità `current`, proseguire.
+   `.ai-evo/bin/ai-evo-skills runtime command execute` e restituirne l'output; in modalità `current`, proseguire.
 5. Leggere `entrypoint.md`, le direttive pertinenti e lo stato Git. Esaminare in modo mirato i file e il diff
    citati da `implementation_report`, preservando e distinguendo le modifiche preesistenti quando identificabili.
 6. Confrontare ogni elemento di `work_specification` e ogni criterio verificabile staticamente con codice,

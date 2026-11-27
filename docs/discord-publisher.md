@@ -58,7 +58,7 @@ setups:
 A global Discord configuration also activates this setup automatically. Run the generic synchronizer:
 
 ```sh
-.ai-evo/bin/ai-evo-skills setup-sync
+.ai-evo/bin/ai-evo-skills workspace setup
 ```
 
 Unless Discord is skipped for this run, it creates `.ai-evo-work/discord` with mode `0700` and a
@@ -72,14 +72,14 @@ Unless Discord is skipped for this run, it creates `.ai-evo-work/discord` with m
 ```
 
 Obtain the token through the authorized Discord administration process, replace `null` with the JSON string value
-using a private editor, and rerun `setup-sync`. Do not put the token in a command-line argument, repository, log or
+using a private editor, and rerun `workspace setup`. Do not put the token in a command-line argument, repository, log or
 message. The synchronizer validates the result and repairs both permission modes without printing or overwriting the
 secret.
 
 To continue the current analysis without Discord:
 
 ```sh
-.ai-evo/bin/ai-evo-skills setup-sync --skip discord-publisher
+.ai-evo/bin/ai-evo-skills workspace setup --skip discord-publisher
 ```
 
 The skip applies only to that invocation, writes nothing and is checked again next time. See the generic
@@ -122,7 +122,7 @@ Keep the plaintext `secrets.json` and `config.json` ignored by Git. To create co
 files, run from the project root:
 
 ```sh
-.ai-evo/bin/ai-evo-skills discord-publisher config encrypt
+.ai-evo/bin/ai-evo-skills work discord config encrypt
 ```
 
 The command prompts for a password of at least 6 characters. It writes `discord/secrets.json.enc` and
@@ -135,16 +135,16 @@ mute before committing updated ciphertext.
 To restore both local JSON files from the encrypted copies:
 
 ```sh
-.ai-evo/bin/ai-evo-skills discord-publisher config decrypt
+.ai-evo/bin/ai-evo-skills work discord config decrypt
 ```
 
 Decryption verifies both files before writing either plaintext file. Existing different plaintext is preserved;
 pass `--force` to replace it. Decrypt requires the publisher to be stopped. Encrypt accepts `--force` to replace
 encrypted copies when intentionally changing passwords. Neither command prints JSON values or passwords.
-On a checkout containing only the `.enc` files, decrypt first and then run `setup-sync` to validate the restored
-configuration. Decrypt sets the private directory to `0700` and plaintext files to `0600`. If `setup-sync` already
+On a checkout containing only the `.enc` files, decrypt first and then run `workspace setup` to validate the restored
+configuration. Decrypt sets the private directory to `0700` and plaintext files to `0600`. If `workspace setup` already
 created a token skeleton before encrypted copies were added, use `decrypt --force` to replace it. With encrypted
-copies already present, `setup-sync` points to this section and leaves the plaintext files absent.
+copies already present, `workspace setup` points to this section and leaves the plaintext files absent.
 The requested non-interactive form is `config encrypt --password 'YOUR-LONG-PASSPHRASE'` (and likewise for
 `decrypt`). A password in an argument can appear in shell history and process listings. Use the interactive prompt
 or `--password-stdin` when that exposure matters.
@@ -221,25 +221,25 @@ disable all mention parsing.
 Check or repair developer-local prerequisites:
 
 ```sh
-.ai-evo/bin/ai-evo-skills setup-sync
+.ai-evo/bin/ai-evo-skills workspace setup
 ```
 
 Validate local files without contacting Discord:
 
 ```sh
-.ai-evo/bin/ai-evo-skills discord-publisher check
+.ai-evo/bin/ai-evo-skills work discord check
 ```
 
 Perform one convergence pass and exit nonzero if any issue fails:
 
 ```sh
-.ai-evo/bin/ai-evo-skills discord-publisher once
+.ai-evo/bin/ai-evo-skills work discord once
 ```
 
 For a controlled first pass, select one issue without changing the global channel configuration:
 
 ```sh
-.ai-evo/bin/ai-evo-skills discord-publisher once --issue 42
+.ai-evo/bin/ai-evo-skills work discord once --issue 42
 ```
 
 This option processes only that issue for this invocation. Normal `once` and `run` still process all issues.
@@ -247,7 +247,7 @@ This option processes only that issue for this invocation. Normal `once` and `ru
 Run a foreground polling service:
 
 ```sh
-.ai-evo/bin/ai-evo-skills discord-publisher run --interval 5 --max-backoff 60
+.ai-evo/bin/ai-evo-skills work discord run --interval 5 --max-backoff 60
 ```
 
 `run` handles `SIGINT` and `SIGTERM`, holds an exclusive lock on the private Discord configuration directory,
@@ -260,9 +260,9 @@ reader caches unchanged files, and issues with no new event or lifecycle transit
 From the project root, use:
 
 ```sh
-.ai-evo/bin/ai-evo-skills discord-publisher activity mute
-.ai-evo/bin/ai-evo-skills discord-publisher activity status
-.ai-evo/bin/ai-evo-skills discord-publisher activity unmute
+.ai-evo/bin/ai-evo-skills work discord activity mute
+.ai-evo/bin/ai-evo-skills work discord activity status
+.ai-evo/bin/ai-evo-skills work discord activity unmute
 ```
 
 Mute affects all issues. Activity notes and automatic recipe events continue to append to the local feed. While
@@ -295,7 +295,7 @@ the configured parent.
 Before any supported workflow permanently deletes an archived worklog, require:
 
 ```sh
-.ai-evo/bin/ai-evo-skills discord-publisher can-delete --issue 42
+.ai-evo/bin/ai-evo-skills work discord can-delete --issue 42
 ```
 
 The command exits successfully only when no thread was created or `state.json` confirms both archived and locked.

@@ -285,7 +285,7 @@ class DiscordPublisherTest(unittest.TestCase):
         self.event(42)
         def invoke(action: str) -> dict[str, Any]:
             completed = subprocess.run(
-                [sys.executable, "-m", "ai_evo_skills.cli", "discord-publisher", "activity", action],
+                [sys.executable, "-m", "ai_evo_skills.cli", "work", "discord", "activity", action],
                 cwd=self.root, text=True, capture_output=True, check=False,
             )
             self.assertEqual(0, completed.returncode, completed.stderr)
@@ -572,14 +572,14 @@ class DiscordPublisherTest(unittest.TestCase):
         secrets.write_text(json.dumps({"schema_version": 1, "bot_token": "private"}), encoding="utf-8")
         secrets.chmod(0o600)
         checked = subprocess.run(
-            [sys.executable, "-m", "ai_evo_skills.cli", "discord-publisher", "check"],
+            [sys.executable, "-m", "ai_evo_skills.cli", "work", "discord", "check"],
             cwd=self.root, text=True, capture_output=True, check=False,
         )
         self.assertEqual(0, checked.returncode, checked.stderr)
         self.assertEqual([], json.loads(checked.stdout)["errors"])
         (self.work / "archive/issue-43").mkdir(parents=True)
         deletion = subprocess.run(
-            [sys.executable, "-m", "ai_evo_skills.cli", "discord-publisher", "can-delete", "--issue", "43"],
+            [sys.executable, "-m", "ai_evo_skills.cli", "work", "discord", "can-delete", "--issue", "43"],
             cwd=self.root, text=True, capture_output=True, check=False,
         )
         self.assertEqual(0, deletion.returncode, deletion.stderr)

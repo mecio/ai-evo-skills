@@ -36,7 +36,7 @@ class RecipeNamingTest(unittest.TestCase):
             self.initialize(root, 'codex')
             for name, args, collection in (('my-review', [], 'custom'), ('team-review', ['--catalog'], 'catalog'),
                                            ('demo-my-review', [], 'custom')):
-                result = self.run_cli(root, 'create', 'recipe', name, *args)
+                result = self.run_cli(root, 'catalog', 'create', 'recipe', name, *args)
                 self.assertEqual(0, result.returncode, result.stderr)
                 full = f'abc-recipe-{name}'
                 directory = root / f'.ai-evo-prj/skills/{collection}/recipes' / full
@@ -46,7 +46,7 @@ class RecipeNamingTest(unittest.TestCase):
                 self.assertIn('recipe plan ' + full, text)
                 self.assertIn('/' + full, text)
                 self.assertFalse(directory.with_name('abc-' + name).exists())
-            result = self.run_cli(root, 'create', 'command', 'my-review')
+            result = self.run_cli(root, 'catalog', 'create', 'command', 'my-review')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertTrue((root / '.ai-evo-prj/skills/catalog/commands/abc-cmd-my-review/SKILL.md').is_file())
 
@@ -66,13 +66,13 @@ class RecipeNamingTest(unittest.TestCase):
             ):
                 for options in ([], ['--catalog']):
                     with self.subTest(name=name, options=options):
-                        result = self.run_cli(root, 'create', 'recipe', name, *options)
+                        result = self.run_cli(root, 'catalog', 'create', 'recipe', name, *options)
                         self.assertEqual(1, result.returncode, result.stdout)
                         self.assertIn(diagnostic, result.stderr)
                         if 'my-review' in name:
                             self.assertIn("'my-review'", result.stderr)
                         self.assertEqual(before, sorted(str(p) for p in skills.rglob('*')))
-            result = self.run_cli(root, 'create', 'recipe', 'a' * 53)
+            result = self.run_cli(root, 'catalog', 'create', 'recipe', 'a' * 53)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertTrue((skills / 'custom/recipes' / ('abc-recipe-' + 'a' * 53)).is_dir())
 
@@ -85,10 +85,11 @@ class RecipeNamingTest(unittest.TestCase):
                     self.add_command(root)
                     legacy = self.add_recipe(root, 'abc-flow', collection)
                     before = {p.name: p.read_bytes() for p in legacy.iterdir()}
-                    for args in (('validate',), ('sync',), ('sync', '--dry-run'),
-                                 ('recipe', 'plan', 'abc-flow', '--adapter', 'codex'),
-                                 ('command', 'plan', 'abc-inspect', '--adapter', 'codex'),
-                                 ('profile', 'resolve', '--adapter', 'codex'), ('create', 'command', 'new')):
+                    for args in (('catalog', 'validate'), ('workspace', 'publish',), ('workspace', 'publish', '--dry-run'),
+                                 ('runtime', 'recipe', 'plan', 'abc-flow', '--adapter', 'codex'),
+                                 ('runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex'),
+                                 ('catalog', 'profile', 'resolve', '--adapter', 'codex'),
+                                 ('catalog', 'create', 'command', 'new')):
                         result = self.run_cli(root, *args)
                         self.assertEqual(1, result.returncode, result.stdout)
                         self.assertIn("expected 'abc-recipe-flow'", result.stderr)
@@ -107,7 +108,7 @@ class RecipeNamingTest(unittest.TestCase):
                 elif field in ('frontmatter', 'yaml'):
                     path = directory / ('SKILL.md' if field == 'frontmatter' else 'recipe.yaml')
                     path.write_text(path.read_text().replace('abc-recipe-flow', 'abc-flow'))
-                result = self.run_cli(root, 'validate')
+                result = self.run_cli(root, 'catalog', 'validate')
                 self.assertEqual(1, result.returncode, result.stdout)
                 self.assertIn("expected 'abc-recipe-flow'", result.stderr)
 
@@ -118,13 +119,13 @@ class RecipeNamingTest(unittest.TestCase):
             self.add_command(root)
             self.add_recipe(root)
             outer = self.add_recipe(root, 'abc-recipe-outer', uses='abc-flow')
-            result = self.run_cli(root, 'validate')
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertEqual(1, result.returncode, result.stdout)
             self.assertIn("expected 'abc-recipe-flow'", result.stderr)
             path = outer / 'recipe.yaml'
             path.write_text(path.read_text().replace('uses: abc-flow', 'uses: abc-recipe-flow'))
             for adapter in ('codex', 'claude'):
-                result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-outer', '--adapter', adapter)
+                result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-outer', '--adapter', adapter)
                 self.assertEqual(0, result.returncode, result.stderr)
                 plan = json.loads(result.stdout)
                 self.assertEqual('abc-recipe-outer', plan['recipe'])
@@ -135,7 +136,7 @@ class RecipeNamingTest(unittest.TestCase):
                 legacy['recipe'] = 'abc-outer'
                 with self.assertRaisesRegex(ExecutionError, "expected 'abc-recipe-outer'"):
                     advance_recipe({'plan': legacy, 'results': []})
-            result = self.run_cli(root, 'recipe', 'plan', 'abc-flow', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-flow', '--adapter', 'codex')
             self.assertEqual(1, result.returncode, result.stdout)
             self.assertIn("expected 'abc-recipe-flow'", result.stderr)
 
@@ -152,11 +153,11 @@ class RecipeNamingTest(unittest.TestCase):
                 source = directory.with_name('abc-flow') if client == '.agents' else directory
                 (target / 'abc-flow').symlink_to(os.path.relpath(source, target), target_is_directory=True)
                 (target / 'notes.txt').write_text('User content')
-            result = self.run_cli(root, 'sync', '--dry-run')
+            result = self.run_cli(root, 'workspace', 'publish', '--dry-run')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn('would remove:', result.stdout)
             self.assertTrue((root / '.agents/skills/abc-flow').is_symlink())
-            result = self.run_cli(root, 'sync')
+            result = self.run_cli(root, 'workspace', 'publish')
             self.assertEqual(0, result.returncode, result.stderr)
             for client in ('.agents', '.claude'):
                 target = root / client / 'skills'
@@ -180,7 +181,7 @@ class RecipeNamingTest(unittest.TestCase):
     def test_acme_delivery_example_plans_and_publishes_for_both_clients(self):
         temporary, root = self.repository()
         with temporary:
-            result = self.run_cli(root, 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
+            result = self.run_cli(root, 'workspace', 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
             shutil.copytree(fixtures.ENGINE / 'examples/acme/catalog',
                             root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
@@ -188,11 +189,11 @@ class RecipeNamingTest(unittest.TestCase):
                             root / '.ai-evo-prj/scripts', dirs_exist_ok=True)
             shutil.copytree(fixtures.ENGINE / 'examples/acme/config',
                             root / '.ai-evo-prj/skills/config', dirs_exist_ok=True)
-            result = self.run_cli(root, 'validate')
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertEqual(0, result.returncode, result.stderr)
             for adapter in ('codex', 'claude'):
                 result = self.run_cli(
-                    root, 'recipe', 'plan', 'acme-recipe-00-design-github-issue', '--adapter', adapter,
+                    root, 'runtime', 'recipe', 'plan', 'acme-recipe-00-design-github-issue', '--adapter', adapter,
                     '--input', 'problem_description=Test delivery workflow',
                     '--input', 'worklog_session_name=issue-pending/attempt-01/00-design-attempt-01',
                     '--input', 'worklog_session_input={"problem_description":"Test delivery workflow"}',
@@ -204,7 +205,7 @@ class RecipeNamingTest(unittest.TestCase):
                                  [step['uses'] for step in plan['execution']['steps']])
                 self.assertEqual([adapter, adapter, 'claude', 'claude'],
                                  [step['application']['executor'] for step in plan['execution']['steps']])
-            result = self.run_cli(root, 'sync')
+            result = self.run_cli(root, 'workspace', 'publish')
             self.assertEqual(0, result.returncode, result.stderr)
             for client in ('.agents', '.claude'):
                 for name in ('acme-cmd-design-github-issue', 'acme-cmd-create-github-issue',

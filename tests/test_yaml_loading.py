@@ -22,7 +22,7 @@ class YamlLoadingTest(unittest.TestCase):
             for fields in ('123: extra', 'true: extra', 'null: extra', '123: extra\nunknown: extra'):
                 with self.subTest(fields=fields):
                     path.write_text(original.replace('name: abc-inspect', 'name: abc-inspect\n' + fields))
-                    for command in (('validate',), ('sync',), ('command', 'plan', 'abc-inspect', '--adapter', 'codex')):
+                    for command in (('catalog', 'validate'), ('workspace', 'publish',), ('runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')):
                         result = self.run_cli(root, *command)
                         self.assertEqual(1, result.returncode)
                         self.assertIn(str(path), result.stderr)
@@ -37,7 +37,7 @@ class YamlLoadingTest(unittest.TestCase):
             self.add_command(root)
             path = root / '.ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md'
             path.write_text(path.read_text().replace('workspace: read-only', 'workspace: read-only\n  workspace: read-write'))
-            for arguments in (('validate',), ('sync',), ('command', 'plan', 'abc-inspect', '--adapter', 'codex')):
+            for arguments in (('catalog', 'validate'), ('workspace', 'publish',), ('runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')):
                 result = self.run_cli(root, *arguments)
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn("duplicate key 'workspace'", result.stderr)
@@ -52,13 +52,13 @@ class YamlLoadingTest(unittest.TestCase):
             config = root / '.ai-evo-skills.yaml'
             original = config.read_text()
             config.write_text(original + '\nnamespace: xyz\n')
-            result = self.run_cli(root, 'validate')
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertNotEqual(0, result.returncode)
             self.assertIn("duplicate key 'namespace'", result.stderr)
             config.write_text(original)
             skill = root / '.ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md'
             skill.write_text(skill.read_text().replace('name: abc-inspect', 'name: abc-other\nname: abc-inspect'))
-            result = self.run_cli(root, 'validate')
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertNotEqual(0, result.returncode)
             self.assertIn("duplicate key 'name'", result.stderr)
 

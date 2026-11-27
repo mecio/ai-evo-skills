@@ -47,13 +47,13 @@ inputs:
 ## Procedure
 
 1. Quando viene fornito un `ai-evo-execution-handoff`, usare input, policy e profilo già risolti ed eseguire
-   direttamente il task descritto dai passaggi 5-10, senza richiamare planner o `command execute`.
-2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills command plan acme-cmd-verify-review`, indicando
+   direttamente il task descritto dai passaggi 5-10, senza richiamare planner o `runtime command execute`.
+2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-verify-review`, indicando
    l'adapter dell'AI corrente, gli input ricevuti e l'eventuale `--ai-effort-profile`.
 3. Fermarsi se pianificazione o validazione falliscono.
 4. Applicare directory di lavoro, modalità, argomenti CLI, `prompt_delivery`, `policy_instructions` e istruzioni
    del profilo restituiti. In modalità `delegated`, inviare il piano risolto completo tramite standard input a
-   `.ai-evo/bin/ai-evo-skills command execute` e restituirne l'output; in modalità `current`, proseguire.
+   `.ai-evo/bin/ai-evo-skills runtime command execute` e restituirne l'output; in modalità `current`, proseguire.
 5. Se `work_specification` è valorizzata, richiedere stato ready e usare il parent dichiarato come base. Verificare il perimetro come unione di specifica e `implementation_instructions`: gli interventi esplicitamente richiesti sono riportati nella sezione "Interventi richiesti dallo sviluppatore" e non sono finding di perimetro, ma restano soggetti a verifica di correttezza e isolamento. Applicare le direttive secondo il focus: con `general`, selezionarle tramite l'entrypoint e la matrice; con
    `full-directives`, leggerle tutte e applicare quelle compatibili con la worktree; con `security`, includere
    sempre `acme-database-e-sicurezza.md` e approfondire i rischi di sicurezza oltre alle direttive normalmente

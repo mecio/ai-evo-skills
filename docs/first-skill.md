@@ -21,16 +21,16 @@ git clone --branch '<release-tag>' https://github.com/mecio/ai-evo-skills /chose
 cd /path/to/project
 ln -s /chosen/path/ai-evo-skills .ai-evo
 uv sync --frozen --project .ai-evo
-./.ai-evo/bin/ai-evo-skills init --namespace acme --adapter codex --adapter claude
-./.ai-evo/bin/ai-evo-skills setup-sync
+./.ai-evo/bin/ai-evo-skills workspace init --namespace acme --adapter codex --adapter claude
+./.ai-evo/bin/ai-evo-skills workspace setup
 ```
 
 Enable only the adapters you use. The namespace must contain 3–6 lowercase ASCII letters; all examples below
-use `acme`. `init` creates `.ai-evo-prj`, project configuration and missing client entrypoints. An existing
+use `acme`. `workspace init` creates `.ai-evo-prj`, project configuration and missing client entrypoints. An existing
 `AGENTS.md` must already reference `.ai-evo-prj/entrypoint.md`; initialization checks it. Existing
 `CLAUDE.md` files are accepted without that reference, and both files preserve their contents.
 
-`setup-sync` checks developer-local prerequisites declared by the project. The initial manifest is empty, so a new
+`workspace setup` checks developer-local prerequisites declared by the project. The initial manifest is empty, so a new
 project reports ready without creating `.ai-evo-work`. Optional integrations can be skipped for the current run;
 missing non-skipped values stop with an exact guide link. See [developer-local setup](setup-sync.md).
 
@@ -40,7 +40,7 @@ The generated catalog separates public entrypoints from recipe internals. Comman
 Only commands and recipe entrypoints are published to the client skill directories.
 
 Put shared project guidance in `.ai-evo-prj/entrypoint.md` and its directives. For an external specification
-repository, create the `.ai-evo-prj` symlink before `init`. See [project setup](project-setup.md) for the
+repository, create the `.ai-evo-prj` symlink before `workspace init`. See [project setup](project-setup.md) for the
 full layout, shared worktrees and publication settings.
 
 ## Create your first skill
@@ -49,7 +49,7 @@ Suppose your team repeatedly asks for a review of a Git diff, with findings supp
 references. Store that prompt once as a command:
 
 ```bash
-./.ai-evo/bin/ai-evo-skills create command review
+./.ai-evo/bin/ai-evo-skills catalog create command review
 ```
 
 Open `.ai-evo-prj/skills/catalog/commands/acme-cmd-review/SKILL.md` and replace its generated draft with this complete
@@ -91,10 +91,10 @@ inputs:
 
 1. If an `ai-evo-execution-handoff` is supplied, use its resolved inputs, working directory, policy and
    profile instructions; continue at step 4 without planning again.
-2. Otherwise run `.ai-evo/bin/ai-evo-skills command plan acme-cmd-review` with `--adapter` set to the current
+2. Otherwise run `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-review` with `--adapter` set to the current
    adapter, each received input passed as `--input key=value`, and any requested `--ai-effort-profile`.
    Stop if planning or validation fails.
-3. Pass the complete resolved plan JSON to `.ai-evo/bin/ai-evo-skills command execute` on stdin.
+3. Pass the complete resolved plan JSON to `.ai-evo/bin/ai-evo-skills runtime command execute` on stdin.
    Return its output and stop; the delegated AI performs the review below.
 4. Read `.ai-evo-prj/entrypoint.md` and the project directives relevant to the changed files and focus.
 5. Use `.ai-evo/bin/ai-evo-git-read rev-parse "<target>"` to resolve the supplied target to a commit;
@@ -131,9 +131,9 @@ $acme-cmd-review target=HEAD focus=security
 Validate the completed skill, preview publication, then synchronize it:
 
 ```bash
-./.ai-evo/bin/ai-evo-skills validate
-./.ai-evo/bin/ai-evo-skills sync --dry-run
-./.ai-evo/bin/ai-evo-skills sync
+./.ai-evo/bin/ai-evo-skills catalog validate
+./.ai-evo/bin/ai-evo-skills workspace publish --dry-run
+./.ai-evo/bin/ai-evo-skills workspace publish
 ```
 
 In a client session opened in the application repository, invoke it with:
@@ -181,7 +181,7 @@ Update that source when the team's prompt improves, then validate and synchroniz
 >     value: "${{ steps.review.output }}"
 > ```
 >
-> After `validate` and `sync`, invoke `$acme-recipe-review-security-head` in Codex or
+> After `catalog validate` and `workspace publish`, invoke `$acme-recipe-review-security-head` in Codex or
 > `/acme-recipe-review-security-head` in Claude Code. Both choices are already stored in the recipe;
 > callers supply no parameters and the review prompt stays in the shared command.
 
@@ -197,7 +197,7 @@ service only makes sense inside recipe coordination; the generated source is sto
 internal unit is itself a composition, such as one complete work-item cycle repeated with `for_each`.
 
 ```bash
-./.ai-evo/bin/ai-evo-skills create recipe reviewed-change --catalog
+./.ai-evo/bin/ai-evo-skills catalog create recipe reviewed-change --catalog
 ```
 
 This creates `acme-recipe-reviewed-change` with a `SKILL.md` and `recipe.yaml`. Complete the generated
@@ -244,7 +244,7 @@ outputs:
     value: "${{ steps.revise.output }}"
 ```
 
-After completing all three commands and the recipe, run `validate` and `sync`, then invoke
+After completing all three commands and the recipe, run `catalog validate` and `workspace publish`, then invoke
 `$acme-recipe-reviewed-change target=HEAD` in Codex or `/acme-recipe-reviewed-change target=HEAD` in Claude.
 The invoking AI remains the coordinator regardless of the executors selected for individual steps.
 
@@ -266,5 +266,5 @@ controller extraction workflows from the Enabu catalog.
 
 Without `--catalog`, recipes are created under `skills/custom/recipes` and ignored by Git. Commands always
 belong to the shared catalog. Recipe names use `<namespace>-recipe-<name>`; command names use
-`<namespace>-cmd-<name>`. Pass only the short name to `create`. See [authoring](authoring.md) for contracts,
+`<namespace>-cmd-<name>`. Pass only the short name to `catalog create`. See [authoring](authoring.md) for contracts,
 effort profiles and draft completion, and [recipe naming migration](recipe-naming-migration.md) for older catalogs.

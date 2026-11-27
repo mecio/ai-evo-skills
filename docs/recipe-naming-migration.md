@@ -15,12 +15,12 @@ For example, migrate `acme-reviewed-change` to `acme-recipe-reviewed-change`:
 3. Update every `uses` reference to that recipe, including references in other shared and personal recipes.
    Keep references to atomic commands unchanged. Update planner commands, native invocations, scripts and
    documentation that mention the old name, including the procedure and examples inside `SKILL.md`.
-4. Run `.ai-evo/bin/ai-evo-skills validate`. An invalid old name reports the expected new name. If adding the
+4. Run `.ai-evo/bin/ai-evo-skills catalog validate`. An invalid old name reports the expected new name. If adding the
    marker would exceed 64 characters, choose a shorter suffix and update all references consistently.
-5. Run `sync --dry-run` and review the removals and new links, then run `sync` in each application worktree.
+5. Run `workspace publish --dry-run` and review the removals and new links, then run `workspace publish` in each application worktree.
    Old managed links are removed even if their former source directory is now missing. Unmanaged files and
    links are preserved; resolve reported collisions explicitly. Do not leave aliases for the old recipe name.
-6. Regenerate recipe execution plans and start a fresh result journal. `recipe advance` rejects snapshots
+6. Regenerate recipe execution plans and start a fresh result journal. `runtime recipe advance` rejects snapshots
    whose root recipe name still uses the old convention. Do not rename records in a running execution.
 
 If several worktrees share the specification repository, rename shared recipe sources once and synchronize
@@ -29,7 +29,7 @@ include them even though they are ignored by Git. Recipes under `_iterations` ar
 and every parent `uses` reference must still be migrated together.
 
 `create recipe reviewed-change` now generates `acme-recipe-reviewed-change` directly. With `--catalog` it uses
-the shared catalog; otherwise it uses personal recipes. Supply neither `recipe-` nor a namespace to `create`.
+the shared catalog; otherwise it uses personal recipes. Supply neither `recipe-` nor a namespace to `catalog create`.
 Already prefixed names are errors with a suggested short name. An explicitly foreign full recipe name such
 as `other-recipe-reviewed-change` is rejected rather than imported or renamed automatically.
 

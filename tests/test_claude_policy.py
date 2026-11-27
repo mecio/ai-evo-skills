@@ -149,7 +149,7 @@ class ClaudeRecipePolicyTest(unittest.TestCase):
             body = fixtures.VALID_COMMAND.replace('workspace: read-only', 'workspace: read-write').replace(
                 'network: disabled', 'network: auto')
             path.write_text(body)
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
             plan = json.loads(result.stdout)
             self.assertEqual('current', plan['application']['mode'])
@@ -161,7 +161,7 @@ class ClaudeRecipePolicyTest(unittest.TestCase):
             self.assertNotIn('--dangerously-skip-permissions', actual)
             # An unknown required capability must still fail planning.
             path.write_text(body.replace('network: auto', 'network: auto\n  capabilities: [github.unknown]'))
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertNotEqual(0, result.returncode)
             self.assertIn('cannot enforce capability', result.stderr)
 
@@ -183,7 +183,7 @@ class ClaudeRecipePolicyTest(unittest.TestCase):
             adapter['session-translation'] = {
                 reuse: ['--disallowedTools', 'Read'] for reuse in ('never', 'correction-only', 'always')}
             path.write_text(yaml.safe_dump(adapter))
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
             plan = json.loads(result.stdout)
             self.assertEqual("current", plan["application"]["mode"])
@@ -197,7 +197,7 @@ class ClaudeRecipePolicyTest(unittest.TestCase):
 
             adapter['profile-translation']['delegated-cli']['resource-tools']['subagents'] = ['MultiEdit']
             path.write_text(yaml.safe_dump(adapter))
-            for command in (('profile', 'resolve'), ('command', 'plan', 'abc-inspect')):
+            for command in (('catalog', 'profile', 'resolve'), ('runtime', 'command', 'plan', 'abc-inspect')):
                 result = self.run_cli(root, *command, '--adapter', 'claude')
                 self.assertEqual(1, result.returncode)
                 self.assertEqual('', result.stdout)
@@ -214,7 +214,7 @@ class ClaudeRecipePolicyTest(unittest.TestCase):
                 with self.subTest(network=network, subagents=subagents):
                     profile['resources'].update(network=network, subagents=subagents)
                     path.write_text(yaml.safe_dump(profile))
-                    result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
+                    result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'claude')
                     self.assertEqual(0, result.returncode, result.stderr)
                     actual = options(json.loads(result.stdout)['application']['cli_arguments'])
                     self.assertEqual('Bash,Glob,Grep,Read', actual['--tools'])
@@ -245,7 +245,7 @@ class ClaudeRecipePolicyTest(unittest.TestCase):
                     'target': 'current', 'base': 'master', 'focus': 'general', 'constraints': ''}}],
                 'outputs': {'result': {'value': '${{ steps.review.output }}'}},
             }))
-            result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
             self.assertEqual(0, result.returncode, result.stderr)
             step = json.loads(result.stdout)['execution']['steps'][0]
             validate_plan(step)
@@ -261,7 +261,7 @@ class ClaudeRecipePolicyTest(unittest.TestCase):
 
             # Network-only restrictions must continue to permit native edits.
             command.write_text(body.replace('workspace: read-only', 'workspace: read-write'))
-            result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
             self.assertEqual(0, result.returncode, result.stderr)
             step = json.loads(result.stdout)['execution']['steps'][0]
             validate_plan(step)

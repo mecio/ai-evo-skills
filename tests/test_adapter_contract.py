@@ -40,7 +40,7 @@ class AdapterContractTest(unittest.TestCase):
                             return {str(p.relative_to(root)): p.read_bytes() if p.is_file() else None
                                     for p in root.rglob('*') if '.git' not in p.relative_to(root).parts}
                         before = snapshot()
-                        result = self.run_cli(root, 'init', '--namespace', 'abc', *arguments)
+                        result = self.run_cli(root, 'workspace', 'init', '--namespace', 'abc', *arguments)
                         self.assertEqual(1, result.returncode, result.stdout)
                         self.assertIn('id must equal filename', result.stderr)
                         self.assertIn(f'{adapter_id}.yaml', result.stderr)
@@ -48,12 +48,12 @@ class AdapterContractTest(unittest.TestCase):
                         self.assertEqual(before, snapshot())
                         # Correcting the adapter must allow init to be retried without cleanup.
                         adapter_path.write_text(original)
-                        result = self.run_cli(root, 'init', '--namespace', 'abc', *arguments)
+                        result = self.run_cli(root, 'workspace', 'init', '--namespace', 'abc', *arguments)
                         self.assertEqual(0, result.returncode, result.stderr)
-                        self.assertEqual(0, self.run_cli(root, 'validate').returncode)
+                        self.assertEqual(0, self.run_cli(root, 'catalog', 'validate').returncode)
                         self.add_command(root)
                         adapter_path.write_text(yaml.safe_dump(data))
-                        for args in (('validate',), ('command', 'plan', 'abc-inspect', '--adapter', adapter_id)):
+                        for args in (('catalog', 'validate'), ('runtime', 'command', 'plan', 'abc-inspect', '--adapter', adapter_id)):
                             result = self.run_cli(root, *args)
                             self.assertEqual(1, result.returncode, result.stdout)
                             self.assertIn('id must equal filename', result.stderr)
@@ -80,8 +80,8 @@ class AdapterContractTest(unittest.TestCase):
                         skill = root / '.ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md'
                         skill.write_text(fixtures.VALID_COMMAND.replace('workspace: read-only',
                                          'workspace: read-write' if policy == 'workspace-read-write' else 'workspace: read-only'))
-                        checked = self.run_cli(root, 'validate')
-                        planned = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+                        checked = self.run_cli(root, 'catalog', 'validate')
+                        planned = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
                         if valid:
                             self.assertEqual(0, checked.returncode, checked.stderr)
                             self.assertEqual(0, planned.returncode, planned.stderr)
@@ -110,8 +110,8 @@ class AdapterContractTest(unittest.TestCase):
                 with self.subTest(arguments=arguments):
                     adapter['invocation']['resume-arguments'] = arguments
                     adapter_path.write_text(yaml.safe_dump(adapter))
-                    checked = self.run_cli(root, 'validate')
-                    planned = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+                    checked = self.run_cli(root, 'catalog', 'validate')
+                    planned = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
                     if valid:
                         self.assertEqual(0, checked.returncode, checked.stderr)
                         self.assertEqual(0, planned.returncode, planned.stderr)

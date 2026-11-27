@@ -13,20 +13,20 @@ class DraftTest(unittest.TestCase):
         with temporary:
             self.initialize(root, 'codex')
             for args in [('command', 'one'), ('recipe', 'two'), ('recipe', 'three', '--catalog'), ('effort-profile', 'careful')]:
-                result = self.run_cli(root, 'create', *args)
+                result = self.run_cli(root, 'catalog', 'create', *args)
                 self.assertEqual(0, result.returncode, result.stderr)
             for path in (root / '.ai-evo-prj/skills').rglob('SKILL.md'):
                 yaml.safe_load(path.read_text().split('---\n')[1])
             for path in (root / '.ai-evo-prj/skills').rglob('*.yaml'):
                 yaml.safe_load(path.read_text())
-            for args in [('validate',), ('sync',), ('command', 'plan', 'abc-cmd-one', '--adapter', 'codex')]:
+            for args in [('catalog', 'validate'), ('workspace', 'publish',), ('runtime', 'command', 'plan', 'abc-cmd-one', '--adapter', 'codex')]:
                 result = self.run_cli(root, *args)
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn('TODO', result.stderr)
-            result = self.run_cli(root, 'create', 'recipe', 'one')
+            result = self.run_cli(root, 'catalog', 'create', 'recipe', 'one')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertTrue((root / '.ai-evo-prj/skills/custom/recipes/abc-recipe-one').exists())
-            result = self.run_cli(root, 'create', 'recipe', 'one')
+            result = self.run_cli(root, 'catalog', 'create', 'recipe', 'one')
             self.assertNotEqual(0, result.returncode)
             self.assertIn('already used', result.stderr)
             self.assertFalse((root / '.agents/skills').exists())
@@ -35,7 +35,7 @@ class DraftTest(unittest.TestCase):
         temporary, root = self.repository()
         with temporary:
             self.initialize(root, 'codex')
-            self.assertEqual(0, self.run_cli(root, 'create', 'effort-profile', 'draft').returncode)
-            result = self.run_cli(root, 'validate')
+            self.assertEqual(0, self.run_cli(root, 'catalog', 'create', 'effort-profile', 'draft').returncode)
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertNotEqual(0, result.returncode)
             self.assertIn('unresolved TODO', result.stderr)

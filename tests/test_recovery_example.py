@@ -44,20 +44,20 @@ class AcmeStepExampleTest(unittest.TestCase):
     def test_internal_step_is_not_published_or_directly_plannable(self):
         temporary, root = self.repository()
         with temporary:
-            result = self.run_cli(root, 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
+            result = self.run_cli(root, 'workspace', 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
             shutil.copytree(fixtures.ENGINE / 'examples/recovery/catalog', root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
-            for action in ('validate', 'sync'):
-                result = self.run_cli(root, action)
+            for action in (('catalog', 'validate'), ('workspace', 'publish')):
+                result = self.run_cli(root, *action)
                 self.assertEqual(0, result.returncode, result.stderr)
             name = 'acme-step-check-review-output'
             for client in ('.agents', '.claude'):
                 self.assertFalse((root / client / 'skills' / name).exists())
                 self.assertTrue((root / client / 'skills/acme-cmd-review').is_symlink())
-            result = self.run_cli(root, 'command', 'plan', name, '--adapter', 'codex', '--input', 'review=example')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', name, '--adapter', 'codex', '--input', 'review=example')
             self.assertNotEqual(0, result.returncode)
             for adapter in ('codex', 'claude'):
-                result = self.run_cli(root, 'recipe', 'plan', 'acme-recipe-reviewed-change', '--adapter', adapter)
+                result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'acme-recipe-reviewed-change', '--adapter', adapter)
                 self.assertEqual(0, result.returncode, result.stderr)
                 step = json.loads(result.stdout)['execution']['steps'][1]
                 self.assertEqual(name, step['uses'])

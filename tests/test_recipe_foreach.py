@@ -66,7 +66,7 @@ class RecipeForEachTest(unittest.TestCase):
 
     def plan(self, root, path, data):
         path.write_text(yaml.safe_dump(data, sort_keys=False))
-        result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
+        result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout)
 
@@ -111,13 +111,13 @@ class RecipeForEachTest(unittest.TestCase):
         with self.project() as (root, path, data):
             path.write_text(yaml.safe_dump(data, sort_keys=False))
             direct = self.run_cli(
-                root, 'recipe', 'plan', 'abc-recipe-item', '--adapter', 'codex',
+                root, 'runtime', 'recipe', 'plan', 'abc-recipe-item', '--adapter', 'codex',
                 '--input', 'item=value'
             )
             self.assertEqual(1, direct.returncode)
             self.assertIn('unknown recipe abc-recipe-item', direct.stderr)
 
-            synced = self.run_cli(root, 'sync')
+            synced = self.run_cli(root, 'workspace', 'publish')
             self.assertEqual(0, synced.returncode, synced.stderr)
             self.assertFalse((root / '.agents/skills/abc-recipe-item').exists())
             self.assertTrue((root / '.agents/skills/abc-recipe-flow').is_symlink())
@@ -171,7 +171,7 @@ class RecipeForEachTest(unittest.TestCase):
             for recipe, message in invalid:
                 with self.subTest(message=message):
                     path.write_text(yaml.safe_dump(recipe, sort_keys=False))
-                    result = self.run_cli(root, 'validate')
+                    result = self.run_cli(root, 'catalog', 'validate')
                     self.assertEqual(1, result.returncode)
                     self.assertIn(message, result.stderr)
 
@@ -199,10 +199,10 @@ class RecipeForEachTest(unittest.TestCase):
                 'outputs': {'result': {'value': '${{ steps.apply.output }}'}},
             }, sort_keys=False))
             child_path.write_text(yaml.safe_dump(child, sort_keys=False))
-            validation = self.run_cli(root, 'validate')
+            validation = self.run_cli(root, 'catalog', 'validate')
             self.assertEqual(1, validation.returncode)
             self.assertIn('nested for_each is not supported', validation.stderr)
-            result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
             self.assertEqual(1, result.returncode)
             self.assertIn('nested for_each is not supported', result.stderr)
 

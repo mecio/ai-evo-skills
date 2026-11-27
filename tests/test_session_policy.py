@@ -25,7 +25,7 @@ class SessionPolicyTest(unittest.TestCase):
                     with self.subTest(workspace=workspace, reuse=reuse):
                         profile['execution']['reuse-session'] = reuse
                         profile_path.write_text(yaml.safe_dump(profile))
-                        result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+                        result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
                         self.assertEqual(0, result.returncode, result.stderr)
                         app = json.loads(result.stdout)['application']
                         sandbox_index = app['cli_arguments'].index('--sandbox')
@@ -46,7 +46,7 @@ class SessionPolicyTest(unittest.TestCase):
                 profile_path.write_text(yaml.safe_dump(profile))
                 for adapter in ('codex', 'claude'):
                     with self.subTest(reuse=reuse, adapter=adapter):
-                        result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', adapter)
+                        result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', adapter)
                         self.assertEqual(0, result.returncode, result.stderr)
                         session = json.loads(result.stdout)['application']['session']
                         self.assertEqual(reuse != 'never', session['resume_permitted'])

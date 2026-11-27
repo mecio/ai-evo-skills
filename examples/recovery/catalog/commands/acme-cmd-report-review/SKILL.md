@@ -35,10 +35,10 @@ inputs:
 
 1. If an `ai-evo-execution-handoff` is supplied, apply its resolved inputs, working directory, policy and
    profile instructions; continue at step 4 without planning again.
-2. Otherwise run `.ai-evo/bin/ai-evo-skills command plan acme-cmd-report-review` with `--adapter` set to the current
+2. Otherwise run `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-report-review` with `--adapter` set to the current
    adapter, each received input as `--input key=value`, and any requested `--ai-effort-profile`.
    Stop if planning or validation fails.
-3. Apply the resolved handoff directly in the current AI session. Do not call `command execute` for current mode.
+3. Apply the resolved handoff directly in the current AI session. Do not call `runtime command execute` for current mode.
 4. Read `review` as supplied result data. If it parses as the exact object
    `{"type":"ai-evo-step-skipped","step":"review","reason":"condition-false"}`, report that the conditional
    recipe skipped the review because its detector found no tracked changes relative to `target`.

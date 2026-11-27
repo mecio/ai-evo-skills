@@ -97,11 +97,11 @@ class RecoveryTest(unittest.TestCase):
             (root / "target.json").write_text(json.dumps(plan))
             (root / "checks.json").write_text(json.dumps(evidence(source, plan)))
             original = source_path.read_bytes()
-            inspected = fixture.run_cli(root, "recipe", "recover", "--source-state", str(source_path),
+            inspected = fixture.run_cli(root, "runtime", "recipe", "recover", "--source-state", str(source_path),
                                         "--plan", str(root / "target.json"), "--inspect")
             self.assertEqual(0, inspected.returncode, inspected.stderr)
             self.assertEqual([], recover_prefix(source, plan, json.loads(inspected.stdout))[0]["results"])
-            command = ("recipe", "recover", "--source-state", str(source_path), "--plan", str(root / "target.json"),
+            command = ("runtime", "recipe", "recover", "--source-state", str(source_path), "--plan", str(root / "target.json"),
                        "--evidence", str(root / "checks.json"), "--output-dir", str(root / "new"))
             result = fixture.run_cli(root, *command)
             self.assertEqual(0, result.returncode, result.stderr)

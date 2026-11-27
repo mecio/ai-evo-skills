@@ -31,8 +31,8 @@ Tutte le recipe ricevono questi attributi:
 | `worklog_session_input` | Oggetto JSON immutabile con gli input della fase; rende riproducibile il recupero. |
 | `command_executor` | Facoltativo; `current` usa l'AI che pianifica gli step AI e GitHub. Gli step che chiamano script locali con capability di progetto restano su Claude. |
 
-Ogni invocazione usa `.ai-evo/bin/ai-evo-skills recipe plan <nome-recipe> --adapter <adapter-corrente>`; l'adapter
-è obbligatorio anche quando la recipe è avviata dal raccordo di ripresa. Per le recipe dalla 01 alla 06, `recipe plan`
+Ogni invocazione usa `.ai-evo/bin/ai-evo-skills runtime recipe plan <nome-recipe> --adapter <adapter-corrente>`; l'adapter
+è obbligatorio anche quando la recipe è avviata dal raccordo di ripresa. Per le recipe dalla 01 alla 06, `runtime recipe plan`
 esegue il resolver del workflow prima di validare gli input. La
 recipe 04 pubblica obbligatoriamente il branch appena commitato e ne salva l'evidenza nel worklog, salvo la sessione
 di correzione esplicitamente aperta da un checkpoint di implementazione non pubblicato. Dopo una review 05 o una
@@ -125,7 +125,7 @@ Le recipe che producono effetti persistenti registrano prima un checkpoint non c
 
 Eccezione esplicita per la fase 04: se la sessione `04-implement` è `active`, l'ultimo checkpoint riuscito è `implement_issue` e non esiste `publish_branch`, lo sviluppatore può invocare la recipe di correzione con `correction_instructions` non vuote. Il resolver apre una sessione sorella `04-correction-attempt-<nn>`, conserva `implementation_session`, branch, parent e output 04 nel suo input immutabile. La 04 originale resta `active` come evidenza del commit non pubblicato; il resolver considera la correzione conclusa l'ultima fase valida. Una correzione ancora `active` dopo `correct_implementation` può generare un'altra sessione di correzione. Il percorso non è disponibile dopo la pubblicazione o la review.
 
-Il runtime AI Evo può inoltre recuperare un prefisso di step già verificato soltanto se conserva il piano e il journal runtime originali. Usare `recipe recover` con nuove evidenze di dipendenze immutate; il recupero non ricrea automaticamente issue, branch, commit o file di worklog. Per un errore di un comando Codex, l’eventuale sessione nativa può essere ripresa solo se il piano dichiara il riuso della sessione; Claude non supporta al momento questa ripresa tramite `command execute`.
+Il runtime AI Evo può inoltre recuperare un prefisso di step già verificato soltanto se conserva il piano e il journal runtime originali. Usare `runtime recipe recover` con nuove evidenze di dipendenze immutate; il recupero non ricrea automaticamente issue, branch, commit o file di worklog. Per un errore di un comando Codex, l’eventuale sessione nativa può essere ripresa solo se il piano dichiara il riuso della sessione; Claude non supporta al momento questa ripresa tramite `runtime command execute`.
 
 ### Preview squash locale facoltativa
 

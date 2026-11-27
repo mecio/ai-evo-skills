@@ -115,7 +115,7 @@ class RuntimeTestsCatalogTest(unittest.TestCase):
     def test_catalog_coexists_publishes_and_routes_for_both_coordinators(self):
         temporary, root = self.repository()
         with temporary:
-            result = self.run_cli(root, 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
+            result = self.run_cli(root, 'workspace', 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
             self.assertEqual(0, result.returncode, result.stderr)
             specs = root / '.ai-evo-prj'
             for catalog in (fixtures.ENGINE / 'examples/acme/catalog', EXAMPLE / 'catalog'):
@@ -124,15 +124,15 @@ class RuntimeTestsCatalogTest(unittest.TestCase):
             shutil.copytree(EXAMPLE / 'scripts', specs / 'scripts', dirs_exist_ok=True)
             shutil.copytree(fixtures.ENGINE / 'examples/acme/config', specs / 'skills/config', dirs_exist_ok=True)
             config = specs / 'skills/config/acme-worktrees.json'
-            for action in ('validate', 'sync'):
-                result = self.run_cli(root, action)
+            for action in (('catalog', 'validate'), ('workspace', 'publish')):
+                result = self.run_cli(root, *action)
                 self.assertEqual(0, result.returncode, result.stderr)
             names = [p.name for kind in ('commands', 'recipes') for p in (EXAMPLE / 'catalog' / kind).iterdir()]
             for client in ('.agents', '.claude'):
                 for name in names:
                     self.assertTrue((root / client / 'skills' / name).is_symlink())
             for adapter in ('codex', 'claude'):
-                result = self.run_cli(root, 'recipe', 'plan', 'acme-recipe-test-legacy-and-unit', '--adapter', adapter)
+                result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'acme-recipe-test-legacy-and-unit', '--adapter', adapter)
                 self.assertEqual(0, result.returncode, result.stderr)
                 plan = json.loads(result.stdout)
                 for context in ('php72', 'php83'):

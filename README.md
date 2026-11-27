@@ -69,7 +69,8 @@ configuration from becoming part of either the reusable engine or the shared pro
 
 > [!NOTE]
 > **Setup follow-up:** extend the installation and setup flow so it prepares or validates all three dedicated
-> areas, including their symbolic links, initial directory structure and ignore rules. `init` and `setup-sync`
+> areas, including their symbolic links, initial directory structure and ignore rules. `workspace init` and
+> `workspace setup`
 > currently cover only parts of this lifecycle; the follow-up must preserve existing directories, never invent a
 > secret and report any missing developer action with an exact remediation guide.
 
@@ -83,8 +84,8 @@ skills/catalog/
 ```
 
 The underscore collections are implementation details of recipes. The engine resolves their contents while
-planning a public or personal recipe, but `sync` never publishes them as native skills. A recipe in
-`_iterations` also cannot be used as the root of `recipe plan`.
+planning a public or personal recipe, but `workspace publish` never publishes them as native skills. A recipe in
+`_iterations` also cannot be used as the root of `runtime recipe plan`.
 
 Commands can also call project scripts for deterministic decisions and checks. For example, a script can
 identify a worktree's runtime, a recipe can select the applicable test suites, and an AI can interpret
@@ -174,6 +175,68 @@ See the [execution reference](docs/execution.md#verified-adapter-versions) for v
 This README describes the current checkout; [CHANGELOG.md](CHANGELOG.md) distinguishes unreleased changes
 from published releases.
 
+## CLI commands by area
+
+Run the project-local CLI through `.ai-evo/bin/ai-evo-skills`. Its commands are grouped by the area or lifecycle
+they affect; there are no compatibility aliases for the former top-level command names.
+
+| Area | Commands | Responsibility |
+|---|---|---|
+| `catalog` | `validate`, `create`, `profile resolve` | Validate or author shared project knowledge under `.ai-evo-prj`, and resolve effort profiles. |
+| `workspace` | `init`, `publish`, `setup` | Initialize the checkout, publish native skill links and reconcile machine-local prerequisites. |
+| `runtime` | `command plan`, `command execute`, `recipe plan`, `recipe advance`, `recipe recover` | Resolve and execute command or recipe plans without authoring the catalog. |
+| `work` | `activity note`, `discord ...` | Manage developer-owned activity and Discord integration state under `.ai-evo-work`. |
+
+Common maintenance and authoring operations are:
+
+```sh
+# Reconcile this machine's Python environment after updating the core checkout.
+uv sync --frozen --project .ai-evo
+
+# Initialize a project checkout.
+.ai-evo/bin/ai-evo-skills workspace init --namespace acme --adapter codex
+
+# Validate the catalog, preview publication and publish native links.
+.ai-evo/bin/ai-evo-skills catalog validate
+.ai-evo/bin/ai-evo-skills workspace publish --dry-run
+.ai-evo/bin/ai-evo-skills workspace publish
+
+# Reconcile optional or required local providers declared by the project.
+.ai-evo/bin/ai-evo-skills workspace setup
+
+# Create catalog artifacts; supply short, unprefixed names.
+.ai-evo/bin/ai-evo-skills catalog create command review
+.ai-evo/bin/ai-evo-skills catalog create step approval
+.ai-evo/bin/ai-evo-skills catalog create recipe reviewed-change --catalog
+.ai-evo/bin/ai-evo-skills catalog create effort-profile careful
+```
+
+Runtime and developer-work entrypoints include:
+
+```sh
+.ai-evo/bin/ai-evo-skills catalog profile resolve --adapter codex
+.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-review --adapter codex --input target=HEAD
+.ai-evo/bin/ai-evo-skills runtime command execute < resolved-command.json
+.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-reviewed-change --adapter codex
+.ai-evo/bin/ai-evo-skills runtime recipe advance < runtime-state.json
+.ai-evo/bin/ai-evo-skills work activity note --context <context> --note-id progress --message "Reviewing"
+.ai-evo/bin/ai-evo-skills work discord check
+```
+
+Use area-specific help to inspect all options and nested operations:
+
+```sh
+.ai-evo/bin/ai-evo-skills --help
+.ai-evo/bin/ai-evo-skills catalog --help
+.ai-evo/bin/ai-evo-skills workspace --help
+.ai-evo/bin/ai-evo-skills runtime --help
+.ai-evo/bin/ai-evo-skills work --help
+```
+
+`workspace publish` publishes catalog entrypoints to enabled AI clients; it does not update the core checkout or
+the Python environment. After a core dependency change, run `uv sync --frozen --project .ai-evo` before invoking
+the CLI.
+
 ## Get started
 
 Follow the [first skill walkthrough](docs/first-skill.md) to install the engine, save your prompt as a command,
@@ -198,7 +261,7 @@ only the inputs change between invocations.
 
 ```mermaid
 flowchart LR
-    A[Shared prompt catalog] --> B[validate and sync]
+    A[Shared prompt catalog] --> B[catalog validate and workspace publish]
     B --> C[Native skill invocation]
     C --> D[Apply inputs and execution policies]
     D --> E[Run task or sequential recipe]

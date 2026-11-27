@@ -80,7 +80,7 @@ class GitHubReadPolicyTest(unittest.TestCase):
             base = fixtures.VALID_COMMAND.replace("network: disabled", "network: enabled")
             for declarations in ("", "\n  capabilities: [github.issue-view]"):
                 skill.write_text(base.replace("network: enabled", "network: enabled" + declarations))
-                result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
+                result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "claude")
                 self.assertEqual(0, result.returncode, result.stderr)
                 actual = options(json.loads(result.stdout)["application"]["cli_arguments"])
                 self.assertEqual("current", json.loads(result.stdout)["application"]["mode"])
@@ -103,7 +103,7 @@ class GitHubReadPolicyTest(unittest.TestCase):
             ):
                 with self.subTest(adapter=adapter, diagnostic=diagnostic):
                     skill.write_text(body)
-                    result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", adapter)
+                    result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", adapter)
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn(diagnostic, result.stderr)
                     self.assertEqual("", result.stdout)
@@ -111,7 +111,7 @@ class GitHubReadPolicyTest(unittest.TestCase):
             data = yaml.safe_load(profile.read_text())
             data["resources"]["network"] = "disabled"
             profile.write_text(yaml.safe_dump(data))
-            result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
+            result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "claude")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("network=disabled", result.stderr)
 
@@ -131,7 +131,7 @@ class GitHubReadPolicyTest(unittest.TestCase):
             )
             skill.write_text(body)
 
-            result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
+            result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "claude")
 
             self.assertEqual(0, result.returncode, result.stderr)
             actual = options(json.loads(result.stdout)["application"]["cli_arguments"])
@@ -176,7 +176,7 @@ class GitHubReadPolicyTest(unittest.TestCase):
                         adapter["session-translation"] = {reuse: native if layer == "session" else []
                             for reuse in ("never", "correction-only", "always")}
                         path.write_text(yaml.safe_dump(adapter))
-                        result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
+                        result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "claude")
                         self.assertEqual(success, result.returncode == 0, result.stderr)
                         if success:
                             actual = options(json.loads(result.stdout)["application"]["cli_arguments"])
@@ -192,7 +192,7 @@ class GitHubReadPolicyTest(unittest.TestCase):
             for bypass in (False, True):
                 adapter["invocation"]["command"] = ["claude", "-p"] + (["--dangerously-skip-permissions"] if bypass else [])
                 path.write_text(yaml.safe_dump(adapter))
-                result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
+                result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "claude")
                 self.assertEqual(not bypass, result.returncode == 0, result.stderr)
                 if bypass:
                     self.assertIn("capability github.issue-view", result.stderr)

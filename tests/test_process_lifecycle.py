@@ -122,7 +122,7 @@ class ProcessLifecycleTest(unittest.TestCase):
                 with temporary:
                     self.initialize(root, 'codex')
                     self.add_command(root)
-                    plan = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+                    plan = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
                     self.assertEqual(0, plan.returncode, plan.stderr)
                     step = json.loads(plan.stdout)
                     step["application"]["mode"] = "delegated"
@@ -130,7 +130,7 @@ class ProcessLifecycleTest(unittest.TestCase):
                     leader = "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',sys.argv[1]]); time.sleep(60)"
                     step['application']['command'] = [sys.executable, '-c', leader, grandchild]
                     proc = subprocess.Popen(
-                        fixtures.COMMAND + ['command', 'execute', '--timeout', '20' if interrupt else '1'],
+                        fixtures.COMMAND + ['runtime', 'command', 'execute', '--timeout', '20' if interrupt else '1'],
                         cwd=root, env=fixtures.CLI_ENV, stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                     )
@@ -165,7 +165,7 @@ class ProcessLifecycleTest(unittest.TestCase):
                 with temporary:
                     self.initialize(root, 'codex')
                     self.add_command(root)
-                    planned = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+                    planned = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
                     self.assertEqual(0, planned.returncode, planned.stderr)
                     step = json.loads(planned.stdout)
                     step["application"]["mode"] = "delegated"
@@ -174,7 +174,7 @@ class ProcessLifecycleTest(unittest.TestCase):
                     leader = "import subprocess,sys,time; from pathlib import Path; subprocess.run([sys.executable,'-c',sys.argv[1],sys.argv[2]],start_new_session=True); exec(\"while not Path('detached.pid').exists(): time.sleep(0.01)\"); time.sleep(0 if sys.argv[3]=='normal' else 60)"
                     step['application']['command'] = [sys.executable, '-c', leader, middle, leaf, ending]
                     proc = subprocess.Popen(
-                        fixtures.COMMAND + ['command', 'execute', '--timeout', '1' if ending == 'timeout' else '20'],
+                        fixtures.COMMAND + ['runtime', 'command', 'execute', '--timeout', '1' if ending == 'timeout' else '20'],
                         cwd=root, env=fixtures.CLI_ENV, stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                     )
@@ -226,7 +226,7 @@ class ProcessLifecycleTest(unittest.TestCase):
 
     def test_timeout_rejects_invalid_values(self):
         for value in ('0', '-1', 'nan', 'inf', 'bad'):
-            result = subprocess.run(fixtures.COMMAND + ['command', 'execute', '--timeout', value], env=fixtures.CLI_ENV, text=True, capture_output=True)
+            result = subprocess.run(fixtures.COMMAND + ['runtime', 'command', 'execute', '--timeout', value], env=fixtures.CLI_ENV, text=True, capture_output=True)
             self.assertEqual(2, result.returncode)
             self.assertIn('positive finite', result.stderr)
 

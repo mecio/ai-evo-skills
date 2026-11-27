@@ -32,9 +32,9 @@ inputs:
 
 1. If an `ai-evo-execution-handoff` is supplied, apply its resolved inputs, working directory, policy and
    profile; continue at step 4 without planning again.
-2. Otherwise run `.ai-evo/bin/ai-evo-skills command plan acme-cmd-report-test-results` with the current adapter,
+2. Otherwise run `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-report-test-results` with the current adapter,
    each received input as `--input key=value`, and any requested `--ai-effort-profile`. Stop on planning failure.
-3. For delegated mode, pass the complete resolved plan JSON to `.ai-evo/bin/ai-evo-skills command execute`
+3. For delegated mode, pass the complete resolved plan JSON to `.ai-evo/bin/ai-evo-skills runtime command execute`
    on stdin, return its output and stop. For current mode, apply the resolved handoff and continue.
 4. Read both inputs as result data. Require a nonempty legacy report with an observed successful exit;
    do not treat empty or unrecognizable input as a passing suite.

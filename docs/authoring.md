@@ -8,11 +8,11 @@ when extending the catalog. Keep the generated planning and handoff instructions
 ## Create artifacts
 
 ```bash
-./.ai-evo/bin/ai-evo-skills create command review
-./.ai-evo/bin/ai-evo-skills create step approval
-./.ai-evo/bin/ai-evo-skills create recipe reviewed-change
-./.ai-evo/bin/ai-evo-skills create recipe team-review --catalog
-./.ai-evo/bin/ai-evo-skills create effort-profile careful
+./.ai-evo/bin/ai-evo-skills catalog create command review
+./.ai-evo/bin/ai-evo-skills catalog create step approval
+./.ai-evo/bin/ai-evo-skills catalog create recipe reviewed-change
+./.ai-evo/bin/ai-evo-skills catalog create recipe team-review --catalog
+./.ai-evo/bin/ai-evo-skills catalog create effort-profile careful
 ```
 
 Commands and steps are always created in the shared catalog. `create command` writes to
@@ -23,19 +23,19 @@ directly invocable shared recipe under `skills/catalog/recipes`. Templates live 
 organized by artifact type. Generated `TODO` markers must be completed before validation and synchronization can succeed.
 Creation validates project integration, storage and reserved names, but allows incomplete draft content.
 You can create several commands, recipes and profiles before completing them. All generated YAML is parsable;
-`validate`, `sync` and planners still reject unresolved TODOs and invalid contracts.
-Examples under `.ai-evo/examples/` are documentation and are never installed by `init`.
+`catalog validate`, `workspace publish` and planners still reject unresolved TODOs and invalid contracts.
+Examples under `.ai-evo/examples/` are documentation and are never installed by `workspace init`.
 
 Recipe names must be `<namespace>-recipe-<name>` in public, iteration and personal collections; directory
 names, `SKILL.md` frontmatter, `recipe.yaml` and references to nested recipes must agree. New commands use
 `<namespace>-cmd-<name>` and new steps use `<namespace>-step-<name>` consistently in their directory and
 frontmatter. The complete skill name must fit within 64 characters, including its marker.
 
-Pass short names to `create`; it adds the namespace and the `cmd-`, `step-` or `recipe-` marker.
+Pass short names to `catalog create`; it adds the namespace and the `cmd-`, `step-` or `recipe-` marker.
 For commands, `create command review` produces `<namespace>-cmd-review`. Already prefixed names such as
 `cmd-review` or `<namespace>-cmd-review` are rejected; pass `review`. Existing commands with legacy names
 remain valid. To rename one, update its directory, frontmatter, planning instructions, invocations and recipe
-`uses` references, then run `validate` and `sync`. See the
+`uses` references, then run `catalog validate` and `workspace publish`. See the
 [naming rules and migration guide](recipe-naming-migration.md) for rejected forms and existing recipes.
 
 ## Command contract
@@ -76,8 +76,8 @@ A step has the same formal interface and execution policy as a command, but live
 `skills/catalog/recipes/_steps`, declares `ai-evo-kind: step` and `ai-evo-recipe-only: true`, and uses an
 `<namespace>-step-<name>` name. A command must instead declare `ai-evo-recipe-only: false`.
 
-Steps can appear in a recipe's `uses` field and are planned with that recipe. `command plan` rejects them and
-`sync` does not publish them as directly invocable native skills. Use a step for approval preparation, worklog
+Steps can appear in a recipe's `uses` field and are planned with that recipe. `runtime command plan` rejects them and
+`workspace publish` does not publish them as directly invocable native skills. Use a step for approval preparation, worklog
 management and gates whose meaning depends on outputs from other recipe calls.
 
 > [!TIP]
@@ -140,7 +140,7 @@ contract as other recipes.
 There is no separate `create iteration` command. Create the recipe with `create recipe <name> --catalog`, then
 move its complete directory from `skills/catalog/recipes/<recipe-name>` into
 `skills/catalog/recipes/_iterations/<recipe-name>` before other recipes reference it. Keep the recipe name
-unchanged. Run `validate` after the move; `sync --dry-run` should omit both `_iterations` recipes and `_steps`.
+unchanged. Run `catalog validate` after the move; `workspace publish --dry-run` should omit both `_iterations` recipes and `_steps`.
 
 The two underscore directories are reserved collections:
 
@@ -197,14 +197,14 @@ must be enabled, even in skipped branches. Command and recipe publication is ind
 Remove `executor` from command interfaces and the top level of `recipe.yaml`. Place any required delegation
 on the calling recipe steps. A command invoked directly always uses the invoking AI; recipes likewise have
 no fixed coordinator. The validator rejects old declarations without rewriting them. After updating the
-catalog, regenerate plans and run `validate` and `sync`. This is an incompatible beta change within protocol `1.0`.
+catalog, regenerate plans and run `catalog validate` and `workspace publish`. This is an incompatible beta change within protocol `1.0`.
 
 ### Conditions
 
 Steps may declare `when` to compare an input or earlier result with a literal string. Equality is exact by
 default; optional `normalize: trim` tolerates outer whitespace without changing the recorded output.
 All branches are validated before execution, including branches that will be skipped. Keep the generated
-`recipe advance` coordinator loop to resolve outputs and evaluate conditions. The [runtime protocol](recipe-runtime.md)
+`runtime recipe advance` coordinator loop to resolve outputs and evaluate conditions. The [runtime protocol](recipe-runtime.md)
 defines the condition syntax, typed placeholders, nested recipes and skipped results.
 
 ### Sequential iteration

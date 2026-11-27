@@ -46,14 +46,14 @@ The optional [Discord activity publisher](discord-publisher.md) keeps bot secret
 configuration under the global private `discord/` directory. Thread association and delivery state live inside
 each issue directory and move with its archive lifecycle.
 
-`init` creates `.ai-evo-prj/setup.yaml` with an empty provider list. Projects may declare optional or required local
+`workspace init` creates `.ai-evo-prj/setup.yaml` with an empty provider list. Projects may declare optional or required local
 providers there without storing their private values. Run [setup-sync](setup-sync.md) after initialization to
 reconcile safe local files, receive exact remediation links or skip an optional provider for that invocation only.
 
 Directories immediately below `skills/catalog/recipes` are public recipe entrypoints except for the two
 reserved underscore collections. `_steps` contains `ai-evo-kind: step` services, while `_iterations` contains
 `ai-evo-kind: recipe` compositions used only through another recipe. Both participate in validation and nested
-planning, but neither is published. `recipe plan` accepts public and personal recipe entrypoints as roots and
+planning, but neither is published. `runtime recipe plan` accepts public and personal recipe entrypoints as roots and
 rejects `_iterations` recipes; steps can only appear in a recipe's `uses` field.
 
 Each skill collection contains only skill directories. Do not put `README.md` files or other loose documents
@@ -62,20 +62,20 @@ directly in `skills/catalog/commands`, `skills/catalog/recipes`, `skills/custom/
 collections, for example under `skills/` or at the project root, and keep per-skill material in that skill's
 `references/` directory.
 
-Project scripts are optional, authored separately from `init`, and called by command procedures when allowed
+Project scripts are optional, authored separately from `workspace init`, and called by command procedures when allowed
 by their execution policies. See [commands that use scripts](command-scripts.md) for placement and contracts.
 
 ## Initialization details
 
-Before `init`, `.ai-evo-prj` may be a symbolic link to a dedicated project-specification repository. If it does
-not exist, `init` creates a real directory. It derives the project root from Git, creates the command, public
+Before `workspace init`, `.ai-evo-prj` may be a symbolic link to a dedicated project-specification repository. If it does
+not exist, `workspace init` creates a real directory. It derives the project root from Git, creates the command, public
 recipe, `_steps` and `_iterations` collections, never installs starter skills and never overwrites existing
 adapter entrypoints. In an interactive
 terminal it asks for a missing namespace; non-interactive use must pass `--namespace`.
 
-When several worktrees share `.ai-evo-prj`, the first `init` creates the project files and default effort profile;
-later worktrees validate and reuse them. `init` rejects a different existing namespace and checks structural
-collisions before writing. It also applies the same publication-target checks as `validate` and planning,
+When several worktrees share `.ai-evo-prj`, the first `workspace init` creates the project files and default effort profile;
+later worktrees validate and reuse them. `workspace init` rejects a different existing namespace and checks structural
+collisions before writing. It also applies the same publication-target checks as `catalog validate` and planning,
 including usable directory paths, worktree containment and target/source overlaps, before creating any files.
 Each selected adapter must pass schema validation and its `id` must match its filename without `.yaml`;
 an identity mismatch stops initialization before any project or ignore files are written.
@@ -83,7 +83,7 @@ If an operating-system error occurs during creation, it rolls back files and dir
 created by that invocation and restores both affected `.gitignore` files.
 
 The namespace must contain 3-6 lowercase ASCII letters. The initial configuration template is
-`.ai-evo/templates/project/ai-evo-skills.tpl.yaml`; `init` generates the equivalent root-level
+`.ai-evo/templates/project/ai-evo-skills.tpl.yaml`; `workspace init` generates the equivalent root-level
 `.ai-evo-skills.yaml`.
 
 `AGENTS.md` and `CLAUDE.md` should contain only the instruction to read `.ai-evo-prj/entrypoint.md`. Shared
@@ -118,16 +118,16 @@ calls without limiting publication of the public recipe or child command.
 See [executor selection](authoring.md#executor-selection) for nested calls and precedence.
 
 Every target keeps an expressive `id`, its engine `adapter`, a project-relative native skill `path` and an
-explicit `enabled` value. Disabled targets remain documented, while `sync` removes their managed links.
+explicit `enabled` value. Disabled targets remain documented, while `workspace publish` removes their managed links.
 Target paths must be distinct and must not contain one another, including after resolving symbolic links.
 They must also remain separate from `skills/catalog` and `skills/custom`: a target may not equal, contain
 or sit inside either source area. Client directories may use symbolic links within the worktree;
-published relative links are calculated from their physical directory. `sync` checks every generated link
+published relative links are calculated from their physical directory. `workspace publish` checks every generated link
 with Git before writing an anchored ignore rule, so rules from `.gitignore`, `.git/info/exclude`, and
 `core.excludesFile` are all honored. `ignore-file` selects where any uncovered links are recorded:
 `git-exclude` (the default) writes to `.git/info/exclude`, `gitignore` writes to the project `.gitignore`,
 and `none` writes no rules. Existing ignore rules are preserved.
-This handles both ordinary target paths changed after `init` and client aliases; `sync --dry-run` does
+This handles both ordinary target paths changed after `workspace init` and client aliases; `workspace publish --dry-run` does
 not change ignore files. Validation and planning reject overlapping targets, destinations outside the
 worktree, and paths whose existing prefix is not a directory (including dangling aliases). Missing
 directories with a usable parent are allowed and are created only during synchronization.
@@ -142,7 +142,7 @@ network lookup. The validator checks only adapters named by project targets, inc
 rejects unsafe absolute or parent-traversing paths. `_steps` and `_iterations` must be real directories rather
 than symbolic links. Skill directories, `SKILL.md` files and `recipe.yaml` files may not be symbolic links.
 Command, step and recipe directories may additionally contain a real `references/` tree
-without symbolic links; other artifact-local entries are rejected. `sync` manages only links whose destinations belong to the
+without symbolic links; other artifact-local entries are rejected. `workspace publish` manages only links whose destinations belong to the
 canonical catalog or personal recipe area. A recipe that would be published is invalid when a command or nested
 call resolves to a disabled adapter, even if that step's condition would skip it.
 

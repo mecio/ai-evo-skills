@@ -39,19 +39,19 @@ class StepCatalogTest(unittest.TestCase):
                 "outputs": {"result": {"value": "${{ steps.approval.output }}"}},
             }))
 
-            self.assertEqual(0, self.run_cli(root, "validate").returncode)
-            direct = self.run_cli(root, "command", "plan", "abc-step-approval", "--adapter", "codex")
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
+            direct = self.run_cli(root, "runtime", "command", "plan", "abc-step-approval", "--adapter", "codex")
             self.assertEqual(1, direct.returncode)
             self.assertIn("unknown command", direct.stderr)
 
             planned = self.run_cli(
-                root, "recipe", "plan", "abc-recipe-flow", "--adapter", "codex"
+                root, "runtime", "recipe", "plan", "abc-recipe-flow", "--adapter", "codex"
             )
             self.assertEqual(0, planned.returncode, planned.stderr)
             execution = json.loads(planned.stdout)["execution"]["steps"]
             self.assertEqual("abc-step-approval", execution[0]["uses"])
 
-            self.assertEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             self.assertFalse((root / ".agents/skills/abc-step-approval").exists())
             self.assertTrue((root / ".agents/skills/abc-recipe-flow").is_symlink())
 
@@ -59,7 +59,7 @@ class StepCatalogTest(unittest.TestCase):
         temporary, root = self.repository()
         with temporary:
             self.initialize(root, "codex")
-            result = self.run_cli(root, "create", "step", "approval")
+            result = self.run_cli(root, "catalog", "create", "step", "approval")
             self.assertEqual(0, result.returncode, result.stderr)
             skill = root / ".ai-evo-prj/skills/catalog/recipes/_steps/abc-step-approval/SKILL.md"
             frontmatter = yaml.safe_load(skill.read_text().split("---", 2)[1])
@@ -76,7 +76,7 @@ class StepCatalogTest(unittest.TestCase):
             command.write_text(fixtures.VALID_COMMAND.replace(
                 "ai-evo-recipe-only: false", "ai-evo-recipe-only: true"
             ))
-            result = self.run_cli(root, "validate")
+            result = self.run_cli(root, "catalog", "validate")
             self.assertEqual(1, result.returncode)
             self.assertIn("ai-evo-recipe-only must be the boolean false for commands", result.stderr)
 
@@ -87,7 +87,7 @@ class StepCatalogTest(unittest.TestCase):
             step = root / ".ai-evo-prj/skills/catalog/recipes/_steps/abc-approval/SKILL.md"
             step.parent.mkdir(parents=True)
             step.write_text(VALID_STEP.replace("abc-step-approval", "abc-approval"))
-            result = self.run_cli(root, "validate")
+            result = self.run_cli(root, "catalog", "validate")
             self.assertEqual(1, result.returncode)
             self.assertIn("step name must use abc-step-<name>", result.stderr)
 
@@ -103,7 +103,7 @@ class StepCatalogTest(unittest.TestCase):
                 with temporary:
                     self.initialize(root, "codex")
                     (root / ".ai-evo-prj" / relative).mkdir(parents=True)
-                    result = self.run_cli(root, "validate")
+                    result = self.run_cli(root, "catalog", "validate")
                     self.assertEqual(1, result.returncode)
                     self.assertIn(expected, result.stderr)
 

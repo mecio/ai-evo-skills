@@ -25,8 +25,8 @@ Con `publication_authorized=false`, restituisce `stack-rebase-simulated` senza m
 remoti. Con `publication_authorized=true`, esegue rebase e push atomico verificati, allinea trunk e layer locali,
 registra la ripubblicazione tramite il comando 04r esistente e restituisce il report successivo.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills recipe plan acme-recipe-rebase-and-republish-github-stack --adapter <adapter-corrente>`
-e gli input ricevuti. Seguire il protocollo di `.ai-evo/docs/recipe-runtime.md`: avanzare con `recipe advance`,
+Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-rebase-and-republish-github-stack --adapter <adapter-corrente>`
+e gli input ricevuti. Seguire il protocollo di `.ai-evo/docs/recipe-runtime.md`: avanzare con `runtime recipe advance`,
 eseguire soltanto lo step risolto e conservare integralmente il risultato.
 
 ## Expected output

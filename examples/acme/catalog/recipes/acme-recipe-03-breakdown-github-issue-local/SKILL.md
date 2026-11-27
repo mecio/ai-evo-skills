@@ -17,8 +17,8 @@ report della recipe 03 e aggiunge `allowed_modes` dalla propria policy.
 
 ## Procedure
 
-Pianificare con `.ai-evo/bin/ai-evo-skills recipe plan acme-recipe-03-breakdown-github-issue-local --adapter <adapter-corrente>`
-e gli input strutturati forniti dal supervisor. Guidare il piano con `recipe advance` e conservare integralmente
+Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-03-breakdown-github-issue-local --adapter <adapter-corrente>`
+e gli input strutturati forniti dal supervisor. Guidare il piano con `runtime recipe advance` e conservare integralmente
 gli output. Il comando di breakdown può scegliere soltanto i modi elencati in `allowed_modes`; se l'analisi
 richiede una epic con sub-issue autonome deve fermarsi, così il supervisor produce un handoff. Il piano approvato
 viene registrato direttamente nel worklog senza invocare il comando di creazione GitHub.

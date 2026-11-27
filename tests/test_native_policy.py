@@ -34,7 +34,7 @@ class NativeSandboxTest(unittest.TestCase):
                 with self.subTest(workspace=workspace):
                     skill = root / '.ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md'
                     skill.write_text(fixtures.VALID_COMMAND.replace('workspace: read-only', f'workspace: {workspace}'))
-                    result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+                    result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
                     self.assertEqual(0, result.returncode, result.stderr)
                     arguments = json.loads(result.stdout)['application']['cli_arguments']
                     sandbox = arguments[arguments.index('--sandbox') + 1]

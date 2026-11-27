@@ -32,10 +32,10 @@ inputs:
 
 1. If an `ai-evo-execution-handoff` is supplied, apply its resolved inputs, working directory, policy and
    profile instructions; continue at step 4 without planning again.
-2. Otherwise run `.ai-evo/bin/ai-evo-skills command plan acme-cmd-review` with `--adapter` set to the current
+2. Otherwise run `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-review` with `--adapter` set to the current
    adapter, each received input as `--input key=value`, and any requested `--ai-effort-profile`.
    Stop if planning or validation fails.
-3. Apply the resolved handoff directly in the current AI session. Do not call `command execute` for current mode.
+3. Apply the resolved handoff directly in the current AI session. Do not call `runtime command execute` for current mode.
 4. Read `.ai-evo-prj/entrypoint.md` and the project directives relevant to the changed files and `focus`.
 5. Resolve `target` with `.ai-evo/bin/ai-evo-git-read rev-parse "<target>"`, substituting the input value
    as one quoted argument. Stop if it cannot be resolved locally. Use the wrapper's `status` and

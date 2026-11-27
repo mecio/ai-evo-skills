@@ -15,7 +15,7 @@ class CommandNamingTest(unittest.TestCase):
         temporary, root = self.repository()
         with temporary:
             self.initialize(root, 'codex', 'claude')
-            result = self.run_cli(root, 'create', 'command', 'team-review')
+            result = self.run_cli(root, 'catalog', 'create', 'command', 'team-review')
             self.assertEqual(0, result.returncode, result.stderr)
             name = 'abc-cmd-team-review'
             directory = root / '.ai-evo-prj/skills/catalog/commands' / name
@@ -26,22 +26,22 @@ class CommandNamingTest(unittest.TestCase):
             self.assertIn('/' + name, text)
             self.assertFalse(directory.with_name('abc-team-review').exists())
             skill.write_text(text.replace('TODO', 'Review tracked changes'))
-            result = self.run_cli(root, 'validate')
+            result = self.run_cli(root, 'catalog', 'validate')
             self.assertEqual(0, result.returncode, result.stderr)
             for adapter in ('codex', 'claude'):
-                result = self.run_cli(root, 'command', 'plan', name, '--adapter', adapter)
+                result = self.run_cli(root, 'runtime', 'command', 'plan', name, '--adapter', adapter)
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(name, json.loads(result.stdout)['command'])
-            result = self.run_cli(root, 'sync')
+            result = self.run_cli(root, 'workspace', 'publish')
             self.assertEqual(0, result.returncode, result.stderr)
             for client in ('.agents', '.claude'):
                 self.assertEqual(directory.resolve(), (root / client / 'skills' / name).resolve())
             before = skill.read_bytes()
-            result = self.run_cli(root, 'create', 'command', 'team-review')
+            result = self.run_cli(root, 'catalog', 'create', 'command', 'team-review')
             self.assertEqual(1, result.returncode)
             self.assertIn('already used', result.stderr)
             self.assertEqual(before, skill.read_bytes())
-            result = self.run_cli(root, 'create', 'recipe', 'team-review', '--catalog')
+            result = self.run_cli(root, 'catalog', 'create', 'recipe', 'team-review', '--catalog')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertTrue((root / '.ai-evo-prj/skills/catalog/recipes/abc-recipe-team-review').is_dir())
 
@@ -62,7 +62,7 @@ class CommandNamingTest(unittest.TestCase):
                 ('Review', 'lowercase ASCII'),
             ):
                 with self.subTest(name=name):
-                    result = self.run_cli(root, 'create', 'command', name)
+                    result = self.run_cli(root, 'catalog', 'create', 'command', name)
                     self.assertEqual(1, result.returncode, result.stdout)
                     self.assertIn(diagnostic, result.stderr)
                     if 'review' in name:
@@ -73,15 +73,15 @@ class CommandNamingTest(unittest.TestCase):
         for namespace in ('abc', 'abcdef'):
             temporary, root = self.repository()
             with self.subTest(namespace=namespace), temporary:
-                result = self.run_cli(root, 'init', '--namespace', namespace, '--adapter', 'codex')
+                result = self.run_cli(root, 'workspace', 'init', '--namespace', namespace, '--adapter', 'codex')
                 self.assertEqual(0, result.returncode, result.stderr)
                 prefix = namespace + '-cmd-'
                 short = 'a' * (64 - len(prefix))
-                result = self.run_cli(root, 'create', 'command', short + 'a')
+                result = self.run_cli(root, 'catalog', 'create', 'command', short + 'a')
                 self.assertEqual(1, result.returncode)
                 self.assertIn('64 characters', result.stderr)
                 commands = root / '.ai-evo-prj/skills/catalog/commands'
                 self.assertEqual([], list(commands.iterdir()))
-                result = self.run_cli(root, 'create', 'command', short)
+                result = self.run_cli(root, 'catalog', 'create', 'command', short)
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertTrue((commands / (prefix + short) / 'SKILL.md').is_file())

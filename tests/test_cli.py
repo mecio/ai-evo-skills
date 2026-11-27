@@ -114,7 +114,7 @@ class CliIntegrationTest(unittest.TestCase):
         return subprocess.run(COMMAND + list(arguments), cwd=root, env=CLI_ENV, text=True, capture_output=True)
 
     def initialize(self, root, *adapters):
-        arguments = ["init", "--namespace", "abc"]
+        arguments = ["workspace", "init", "--namespace", "abc"]
         for adapter in adapters:
             arguments.extend(["--adapter", adapter])
         result = self.run_cli(root, *arguments)
@@ -124,6 +124,18 @@ class CliIntegrationTest(unittest.TestCase):
         result = subprocess.run(COMMAND + ["--version"], env=CLI_ENV, text=True, capture_output=True)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("ai-evo-skills 0.1.0-beta.7", result.stdout.strip())
+
+    def test_legacy_top_level_commands_are_not_accepted(self):
+        for command in (
+            "validate", "sync", "init", "create", "profile", "command", "recipe",
+            "activity", "setup-sync", "discord-publisher",
+        ):
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    COMMAND + [command], env=CLI_ENV, text=True, capture_output=True,
+                )
+                self.assertEqual(2, result.returncode)
+                self.assertIn("invalid choice", result.stderr)
 
     def add_command(self, root):
         path = root / ".ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md"
@@ -141,13 +153,13 @@ class CliIntegrationTest(unittest.TestCase):
             self.assertTrue((root / ".ai-evo-prj/skills/catalog/recipes/_steps").is_dir())
             self.assertTrue((root / ".ai-evo-prj/skills/catalog/recipes/_iterations").is_dir())
             self.assertIn("!AGENTS.md", (root / ".gitignore").read_text())
-            self.assertEqual(0, self.run_cli(root, "validate").returncode)
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
 
     def test_init_rejects_the_engine_checkout_as_current_project(self):
         with tempfile.TemporaryDirectory(prefix="ai-evo-test.") as directory:
             root = Path(directory)
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            result = self.run_cli(root, "init", "--namespace", "abc", "--adapter", "codex")
+            result = self.run_cli(root, "workspace", "init", "--namespace", "abc", "--adapter", "codex")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("run init from the application Git worktree", result.stderr)
 
@@ -156,7 +168,7 @@ class CliIntegrationTest(unittest.TestCase):
         with temporary:
             self.initialize(root, "codex")
             (root / ".ai-evo-prj/entrypoint.md").unlink()
-            result = self.run_cli(root, "validate")
+            result = self.run_cli(root, "catalog", "validate")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("missing project entrypoint", result.stderr)
 
@@ -165,13 +177,13 @@ class CliIntegrationTest(unittest.TestCase):
         with temporary:
             (root / "CLAUDE.md").write_text("# Existing Claude instructions\n")
             self.initialize(root, "claude")
-            self.assertEqual(0, self.run_cli(root, "validate").returncode)
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
 
     def test_codex_entrypoint_still_needs_to_reference_project_entrypoint(self):
         temporary, root = self.repository()
         with temporary:
             (root / "AGENTS.md").write_text("# Existing Codex instructions\n")
-            result = self.run_cli(root, "init", "--namespace", "abc", "--adapter", "codex")
+            result = self.run_cli(root, "workspace", "init", "--namespace", "abc", "--adapter", "codex")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("existing file must reference .ai-evo-prj/entrypoint.md", result.stderr)
 
@@ -180,14 +192,14 @@ class CliIntegrationTest(unittest.TestCase):
         with temporary:
             self.initialize(root, "codex", "claude")
             self.add_command(root)
-            self.assertEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             link = root / ".claude/skills/abc-inspect"
             self.assertTrue(link.is_symlink())
             config_path = root / ".ai-evo-skills.yaml"
             config = yaml.safe_load(config_path.read_text())
             next(target for target in config["targets"] if target["adapter"] == "claude")["enabled"] = False
             config_path.write_text(yaml.safe_dump(config, sort_keys=False))
-            self.assertEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             self.assertFalse(link.is_symlink())
 
     def test_nested_targets_are_rejected_without_changing_the_catalog(self):
@@ -207,7 +219,7 @@ class CliIntegrationTest(unittest.TestCase):
                     if reverse:
                         config['targets'].reverse()
                     path.write_text(yaml.safe_dump(config))
-                    for args in (('validate',), ('sync', '--dry-run'), ('sync',)):
+                    for args in (('catalog', 'validate'), ('workspace', 'publish', '--dry-run'), ('workspace', 'publish',)):
                         result = self.run_cli(root, *args)
                         self.assertEqual(1, result.returncode, result.stdout)
                         self.assertIn('target paths must not overlap', result.stderr)
@@ -225,10 +237,10 @@ class CliIntegrationTest(unittest.TestCase):
             config = yaml.safe_load(path.read_text())
             config['targets'][0]['path'] = '.shared'
             path.write_text(yaml.safe_dump(config))
-            self.assertEqual(0, self.run_cli(root, 'sync').returncode)
+            self.assertEqual(0, self.run_cli(root, 'workspace', 'publish').returncode)
             config['targets'][1]['path'] = '.shared/abc-inspect/tools'
             path.write_text(yaml.safe_dump(config))
-            for args in (('validate',), ('sync', '--dry-run'), ('sync',)):
+            for args in (('catalog', 'validate'), ('workspace', 'publish', '--dry-run'), ('workspace', 'publish',)):
                 result = self.run_cli(root, *args)
                 self.assertEqual(1, result.returncode, result.stdout)
                 self.assertIn('target paths must not overlap', result.stderr)
@@ -252,7 +264,7 @@ class CliIntegrationTest(unittest.TestCase):
                     config = yaml.safe_load(config_path.read_text())
                     config["targets"][1]["path"] = alias
                     config_path.write_text(yaml.safe_dump(config))
-                    for arguments in (("validate",), ("sync", "--dry-run"), ("sync",)):
+                    for arguments in (("catalog", "validate"), ("workspace", "publish", "--dry-run"), ("workspace", "publish",)):
                         result = self.run_cli(root, *arguments)
                         self.assertNotEqual(0, result.returncode)
                         self.assertIn("target paths must be unique", result.stderr)
@@ -264,7 +276,7 @@ class CliIntegrationTest(unittest.TestCase):
         with temporary:
             self.initialize(root, "codex")
             self.add_command(root)
-            result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "codex")
+            result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "codex")
             self.assertEqual(0, result.returncode, result.stderr)
             plan = json.loads(result.stdout)
             self.assertEqual("current", plan["application"]["mode"])
@@ -277,7 +289,7 @@ class CliIntegrationTest(unittest.TestCase):
         temporary, root = self.repository()
         with temporary:
             (root / "AGENTS.md").write_text("unrelated instructions\n")
-            result = self.run_cli(root, "init", "--namespace", "abc", "--adapter", "codex")
+            result = self.run_cli(root, "workspace", "init", "--namespace", "abc", "--adapter", "codex")
             self.assertNotEqual(0, result.returncode)
             self.assertFalse((root / ".ai-evo-skills.yaml").exists())
             self.assertFalse((root / ".ai-evo-prj").exists())
@@ -290,7 +302,7 @@ class CliIntegrationTest(unittest.TestCase):
             collision = root / ".agents/skills/abc-inspect"
             collision.parent.mkdir(parents=True)
             collision.write_text("unmanaged\n")
-            result = self.run_cli(root, "sync")
+            result = self.run_cli(root, "workspace", "publish")
             self.assertNotEqual(0, result.returncode)
             self.assertEqual("unmanaged\n", collision.read_text())
 
@@ -311,7 +323,7 @@ outputs:
   result:
     value: "${{ steps.recurse.output }}"
 """)
-            result = self.run_cli(root, "validate")
+            result = self.run_cli(root, "catalog", "validate")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("recipe cycle: abc-recipe-loop -> abc-recipe-loop", result.stderr)
 
@@ -335,8 +347,8 @@ outputs:
                         "outputs": {"result": {"value": "${{ steps.inspect.output }}"}},
                     }))
                     for arguments in (
-                        ("validate",), ("sync",),
-                        ("recipe", "plan", "abc-recipe-flow", "--adapter", "codex"),
+                        ("catalog", "validate"), ("workspace", "publish",),
+                        ("runtime", "recipe", "plan", "abc-recipe-flow", "--adapter", "codex"),
                     ):
                         result = self.run_cli(root, *arguments)
                         self.assertNotEqual(0, result.returncode)
@@ -356,7 +368,7 @@ outputs:
                         command.write_text(VALID_COMMAND.replace(
                             f"{dimension}: {original}", f"{dimension}: {value}"
                         ))
-                        result = self.run_cli(root, "validate")
+                        result = self.run_cli(root, "catalog", "validate")
                         self.assertNotEqual(0, result.returncode)
                         self.assertIn("invalid execution-policy", result.stderr)
                         self.assertNotIn("Traceback", result.stderr)
@@ -381,8 +393,8 @@ outputs:
                             "outputs": {"result": {"value": "${{ steps.run.output }}"}},
                         }))
                     for arguments in (
-                        ("validate",), ("sync",),
-                        ("recipe", "plan", "abc-recipe-outer", "--adapter", "codex"),
+                        ("catalog", "validate"), ("workspace", "publish",),
+                        ("runtime", "recipe", "plan", "abc-recipe-outer", "--adapter", "codex"),
                     ):
                         result = self.run_cli(root, *arguments)
                         self.assertNotEqual(0, result.returncode)
@@ -409,11 +421,11 @@ outputs:
   result:
     value: "${{ steps.inspect.output }}"
 """)
-            self.assertEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             self.assertTrue((root / ".agents/skills/abc-recipe-flow").is_symlink())
             self.assertTrue((root / ".claude/skills/abc-recipe-flow").is_symlink())
             for adapter in ("codex", "claude"):
-                planned = self.run_cli(root, "recipe", "plan", "abc-recipe-flow", "--adapter", adapter)
+                planned = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow", "--adapter", adapter)
                 self.assertEqual(0, planned.returncode, planned.stderr)
                 self.assertEqual("claude", json.loads(planned.stdout)["execution"]["steps"][0]["application"]["executor"])
 
@@ -440,20 +452,20 @@ outputs:
             (references / "work-item.md").write_text("# Work item\n")
             (references / "nested/details.txt").write_text("details\n")
 
-            self.assertEqual(0, self.run_cli(root, "validate").returncode)
-            self.assertEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
+            self.assertEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             published = root / ".agents/skills/abc-recipe-flow"
             self.assertTrue(published.is_symlink())
             self.assertEqual("# Work item\n", (published / "references/work-item.md").read_text())
 
             (recipe / "assets").mkdir()
-            rejected = self.run_cli(root, "validate")
+            rejected = self.run_cli(root, "catalog", "validate")
             self.assertEqual(1, rejected.returncode, rejected.stdout)
             self.assertIn("may contain only SKILL.md, recipe.yaml and references/", rejected.stderr)
             (recipe / "assets").rmdir()
 
             (references / "outside").symlink_to(root / "AGENTS.md")
-            rejected = self.run_cli(root, "validate")
+            rejected = self.run_cli(root, "catalog", "validate")
             self.assertEqual(1, rejected.returncode, rejected.stdout)
             self.assertIn("recipe reference entries may not be symbolic links", rejected.stderr)
 
@@ -462,7 +474,7 @@ outputs:
         with temporary:
             self.initialize(root, "codex", "claude")
             self.add_command(root)
-            self.assertEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             self.assertTrue((root / ".agents/skills/abc-inspect").is_symlink())
             self.assertTrue((root / ".claude/skills/abc-inspect").is_symlink())
 
@@ -471,7 +483,7 @@ outputs:
         with temporary:
             self.initialize(root, "codex", "claude")
             self.add_command(root)
-            result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "claude")
+            result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "claude")
             self.assertEqual(0, result.returncode, result.stderr)
             arguments = json.loads(result.stdout)["application"]["cli_arguments"]
             self.assertIn("dontAsk", arguments)
@@ -590,7 +602,7 @@ outputs:
             original = profile.read_text()
             self.initialize(repositories[1], "codex")
             self.assertEqual(original, profile.read_text())
-            self.assertEqual(0, self.run_cli(repositories[1], "validate").returncode)
+            self.assertEqual(0, self.run_cli(repositories[1], "catalog", "validate").returncode)
 
     def test_published_recipe_rejects_a_disabled_step_executor(self):
         temporary, root = self.repository()
@@ -615,10 +627,10 @@ outputs:
             config = yaml.safe_load(config_path.read_text())
             next(target for target in config["targets"] if target["adapter"] == "claude")["enabled"] = False
             config_path.write_text(yaml.safe_dump(config, sort_keys=False))
-            result = self.run_cli(root, "validate")
+            result = self.run_cli(root, "catalog", "validate")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("requires disabled adapter claude", result.stderr)
-            self.assertNotEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertNotEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             self.assertFalse((root / ".agents/skills/abc-recipe-flow").exists())
 
     def test_validate_ignores_unconfigured_adapter_files(self):
@@ -637,7 +649,7 @@ outputs:
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             (root / ".ai-evo").symlink_to(engine, target_is_directory=True)
             self.initialize(root, "codex")
-            self.assertEqual(0, self.run_cli(root, "validate").returncode)
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
 
     def test_configured_adapter_rejects_invalid_prompt_delivery(self):
         with tempfile.TemporaryDirectory(prefix="ai-evo-adapter-test.") as temporary:
@@ -655,7 +667,7 @@ outputs:
             root.mkdir()
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             (root / ".ai-evo").symlink_to(engine, target_is_directory=True)
-            result = self.run_cli(root, "init", "--namespace", "abc", "--adapter", "codex")
+            result = self.run_cli(root, "workspace", "init", "--namespace", "abc", "--adapter", "codex")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("prompt-delivery", result.stderr)
 
@@ -664,10 +676,10 @@ outputs:
         with temporary:
             self.initialize(root, "codex")
             self.add_command(root)
-            self.assertEqual(0, self.run_cli(root, "validate").returncode)
-            self.assertEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
+            self.assertEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             self.assertTrue((root / ".agents/skills/abc-inspect").is_symlink())
-            result = self.run_cli(root, "command", "plan", "abc-inspect", "--adapter", "codex")
+            result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "codex")
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual("codex", json.loads(result.stdout)["application"]["executor"])
 
@@ -680,10 +692,10 @@ outputs:
             (external / "SKILL.md").write_text(VALID_COMMAND)
             catalog = root / ".ai-evo-prj/skills/catalog/commands"
             (catalog / "abc-inspect").symlink_to(external, target_is_directory=True)
-            result = self.run_cli(root, "validate")
+            result = self.run_cli(root, "catalog", "validate")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("skill directories may not be symbolic links", result.stderr)
-            self.assertNotEqual(0, self.run_cli(root, "sync").returncode)
+            self.assertNotEqual(0, self.run_cli(root, "workspace", "publish").returncode)
             self.assertFalse((root / ".agents/skills/abc-inspect").exists())
 
     def test_symbolic_skill_files_fail_without_removing_published_links(self):
@@ -693,7 +705,7 @@ outputs:
                 with temporary:
                     self.initialize(root, "codex")
                     self.add_command(root)
-                    self.assertEqual(0, self.run_cli(root, "sync").returncode)
+                    self.assertEqual(0, self.run_cli(root, "workspace", "publish").returncode)
                     published = root / ".agents/skills/abc-inspect"
                     original_target = os.readlink(published)
                     skill = root / ".ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md"
@@ -702,8 +714,8 @@ outputs:
                         external.write_text(skill.read_text())
                     skill.unlink()
                     skill.symlink_to(external)
-                    for operation in ("validate", "sync"):
-                        result = self.run_cli(root, operation)
+                    for operation in (("catalog", "validate"), ("workspace", "publish")):
+                        result = self.run_cli(root, *operation)
                         self.assertNotEqual(0, result.returncode)
                         self.assertIn("skill files may not be symbolic links", result.stderr)
                     self.assertEqual(original_target, os.readlink(published))
@@ -715,7 +727,7 @@ outputs:
             commands = root / ".ai-evo-prj/skills/catalog/commands"
             commands.rmdir()
             commands.symlink_to(Path(outside), target_is_directory=True)
-            result = self.run_cli(root, "validate")
+            result = self.run_cli(root, "catalog", "validate")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("canonical skill directory", result.stderr)
 
@@ -750,12 +762,12 @@ outputs:
                             for path in skills.rglob("*")
                         }
                     before = snapshot()
-                    result = self.run_cli(root, "create", *arguments)
+                    result = self.run_cli(root, "catalog", "create", *arguments)
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("already used", result.stderr)
                     self.assertEqual(before, snapshot())
-                    self.assertEqual(0, self.run_cli(root, "validate").returncode)
-                    self.assertEqual(0, self.run_cli(root, "create", "recipe", "fresh").returncode)
+                    self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
+                    self.assertEqual(0, self.run_cli(root, "catalog", "create", "recipe", "fresh").returncode)
 
     def test_create_reads_every_template_before_writing(self):
         with tempfile.TemporaryDirectory(prefix="ai-evo-create-test.") as temporary:
@@ -773,7 +785,7 @@ outputs:
             (root / ".ai-evo").symlink_to(engine, target_is_directory=True)
             self.initialize(root, "codex")
             (engine / "templates/skills/recipe.tpl.yaml").unlink()
-            result = self.run_cli(root, "create", "recipe", "flow")
+            result = self.run_cli(root, "catalog", "create", "recipe", "flow")
             self.assertNotEqual(0, result.returncode)
             self.assertFalse((root / ".ai-evo-prj/skills/custom/recipes/abc-recipe-flow").exists())
 
@@ -805,7 +817,7 @@ outputs:
   result:
     value: "${{ steps.second.output }}"
 """)
-            result = self.run_cli(root, "recipe", "plan", "abc-recipe-flow", "--adapter", "codex")
+            result = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow", "--adapter", "codex")
             self.assertEqual(0, result.returncode, result.stderr)
             plan = json.loads(result.stdout)
             reference = {"type": "ai-evo-step-output", "step": "first"}
@@ -820,7 +832,7 @@ outputs:
             project = root / ".ai-evo-prj"
             project.mkdir()
             (project / "skills").write_text("collision\n")
-            result = self.run_cli(root, "init", "--namespace", "abc", "--adapter", "codex")
+            result = self.run_cli(root, "workspace", "init", "--namespace", "abc", "--adapter", "codex")
             self.assertNotEqual(0, result.returncode)
             self.assertFalse((project / "entrypoint.md").exists())
             self.assertFalse((project / "README.md").exists())
@@ -832,7 +844,7 @@ outputs:
             project = root / ".ai-evo-prj"
             project.mkdir()
             (project / "skills").symlink_to(Path(outside), target_is_directory=True)
-            result = self.run_cli(root, "init", "--namespace", "abc", "--adapter", "codex")
+            result = self.run_cli(root, "workspace", "init", "--namespace", "abc", "--adapter", "codex")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("resolves outside the project area", result.stderr)
             self.assertFalse((project / "entrypoint.md").exists())
@@ -847,7 +859,7 @@ outputs:
             project_ignore.write_text("existing\n")
             project_ignore.chmod(0o400)
             try:
-                result = self.run_cli(root, "init", "--namespace", "abc", "--adapter", "codex")
+                result = self.run_cli(root, "workspace", "init", "--namespace", "abc", "--adapter", "codex")
             finally:
                 project_ignore.chmod(0o600)
             self.assertNotEqual(0, result.returncode)
@@ -867,9 +879,9 @@ outputs:
                 "description: Inspect a target and report the result.",
                 "description: Inspect a target and report the result.\ncompatibility: Requires Git.",
             ))
-            self.assertEqual(0, self.run_cli(root, "validate").returncode)
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
             skill.write_text(skill.read_text().replace("compatibility: Requires Git.", "compatibility: [Git]"))
-            result = self.run_cli(root, "validate")
+            result = self.run_cli(root, "catalog", "validate")
             self.assertNotEqual(0, result.returncode)
             self.assertIn("compatibility must be a non-empty string", result.stderr)
 

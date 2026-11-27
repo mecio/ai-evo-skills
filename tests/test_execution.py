@@ -21,7 +21,7 @@ class ExecutionTest(unittest.TestCase):
     run_cli = fixtures.CliIntegrationTest.run_cli
 
     def command_plan(self, root):
-        result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+        result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
         self.assertEqual(0, result.returncode, result.stderr)
         step = json.loads(result.stdout)
         step["application"]["mode"] = "delegated"
@@ -29,7 +29,7 @@ class ExecutionTest(unittest.TestCase):
 
     def execute(self, root, step, *args):
         return subprocess.run(
-            fixtures.COMMAND + ['command', 'execute', *args], cwd=root,
+            fixtures.COMMAND + ['runtime', 'command', 'execute', *args], cwd=root,
             env=fixtures.CLI_ENV, input=json.dumps(step), text=True, capture_output=True,
         )
 
@@ -95,7 +95,8 @@ class ExecutionTest(unittest.TestCase):
             self.initialize(root, 'codex')
             self.add_command(root)
             launcher_guard = subprocess.run(
-                [str(fixtures.ENGINE / 'bin/ai-evo-skills'), 'command', 'plan', 'abc-inspect', '--adapter', 'codex'],
+                [str(fixtures.ENGINE / 'bin/ai-evo-skills'),
+                 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex'],
                 cwd=root, env={**fixtures.CLI_ENV, 'AI_EVO_EXECUTION_HANDOFF': 'resolved'},
                 text=True, capture_output=True,
             )
@@ -116,7 +117,9 @@ assert payload['plan']['activity']['session'] == 'issue-42/attempt-01/direct'
 assert os.getcwd() == payload['plan']['application']['working_directory']
 assert os.environ['AI_EVO_EXECUTION_HANDOFF'] == 'resolved'
 for operation in ('command', 'recipe'):
-    result = subprocess.run([sys.executable, '-m', 'ai_evo_skills.cli', operation, 'plan', 'abc-inspect', '--adapter', 'codex'], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, '-m', 'ai_evo_skills.cli', 'runtime', operation,
+                             'plan', 'abc-inspect', '--adapter', 'codex'],
+                            capture_output=True, text=True)
     assert result.returncode != 0
     assert 'handoff is already resolved' in result.stderr, result.stderr
 print('executed without replanning')
@@ -147,7 +150,7 @@ print('executed without replanning')
                 'steps': [{'id': 'review', 'uses': 'abc-inspect', 'executor': 'claude'}, {'id': 'verify', 'uses': 'abc-verify', 'executor': 'codex', 'with': {'review': '${{ steps.review.output }}'}}],
                 'outputs': {'result': {'value': '${{ steps.verify.output }}'}},
             }))
-            result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
             self.assertEqual(0, result.returncode, result.stderr)
             steps = json.loads(result.stdout)['execution']['steps']
             self.assertEqual(['claude', 'codex'], [s['application']['executor'] for s in steps])

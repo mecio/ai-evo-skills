@@ -26,19 +26,19 @@ class SyncUnresolvableLinksTest(unittest.TestCase):
                     stale.symlink_to(root / '.ai-evo-prj/skills/catalog/commands/abc-obsolete')
                     ignore = root / '.gitignore'
                     original_ignore = ignore.read_bytes()
-                    result = self.run_cli(root, 'sync', '--dry-run')
+                    result = self.run_cli(root, 'workspace', 'publish', '--dry-run')
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertIn('would link:', result.stdout)
                     self.assertIn('would remove:', result.stdout)
                     self.assertTrue(stale.is_symlink())
                     self.assertFalse((directory / 'abc-inspect').exists())
                     self.assertEqual(original_ignore, ignore.read_bytes())
-                    result = self.run_cli(root, 'sync')
+                    result = self.run_cli(root, 'workspace', 'publish')
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertFalse(stale.is_symlink(), 'dangling managed links must still be removed')
                     self.assertEqual((root / '.ai-evo-prj/skills/catalog/commands/abc-inspect').resolve(),
                                      (directory / 'abc-inspect').resolve())
-                    result = self.run_cli(root, 'sync')
+                    result = self.run_cli(root, 'workspace', 'publish')
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertIn('Already synchronized.', result.stdout)
                     for name, destination in links.items():
@@ -59,7 +59,7 @@ class SyncUnresolvableLinksTest(unittest.TestCase):
                     stale.symlink_to(root / '.ai-evo-prj/skills/catalog/commands/abc-obsolete')
                     original_ignore = (root / '.gitignore').read_bytes()
                     original_links = {path.name: os.readlink(path) for path in directory.iterdir()}
-                    for arguments in (('sync', '--dry-run'), ('sync',)):
+                    for arguments in (('workspace', 'publish', '--dry-run'), ('workspace', 'publish',)):
                         with self.subTest(arguments=arguments):
                             result = self.run_cli(root, *arguments)
                             self.assertEqual(1, result.returncode)

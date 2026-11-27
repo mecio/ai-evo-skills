@@ -10,16 +10,16 @@ their worklog checkpoints run through Claude, whose adapter grants their fixed c
 Run from the application repository root, with the engine checkout linked as `.ai-evo`.
 
 ```bash
-./.ai-evo/bin/ai-evo-skills init --namespace acme --adapter codex --adapter claude
+./.ai-evo/bin/ai-evo-skills workspace init --namespace acme --adapter codex --adapter claude
 cp -R .ai-evo/examples/acme/catalog/. .ai-evo-prj/skills/catalog/
 cp -R .ai-evo/examples/acme/scripts/. .ai-evo-prj/scripts/
 cp -R .ai-evo/examples/acme/config/. .ai-evo-prj/skills/config/
 cp -R .ai-evo/examples/acme/supervisors .ai-evo-prj/skills/
 cp .ai-evo/examples/acme/acme-recipes.md .ai-evo-prj/skills/acme-recipes.md
 cp .ai-evo/examples/acme/post-workflow-publishers.md .ai-evo-prj/skills/post-workflow-publishers.md
-./.ai-evo/bin/ai-evo-skills validate
-./.ai-evo/bin/ai-evo-skills sync --dry-run
-./.ai-evo/bin/ai-evo-skills sync
+./.ai-evo/bin/ai-evo-skills catalog validate
+./.ai-evo/bin/ai-evo-skills workspace publish --dry-run
+./.ai-evo/bin/ai-evo-skills workspace publish
 ```
 
 Before running a recipe, replace every placeholder in `acme-worktrees.yaml` and `acme-git-branches.yaml` with the

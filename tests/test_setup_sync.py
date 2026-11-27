@@ -28,7 +28,7 @@ class SetupSyncTest(unittest.TestCase):
 
     def invoke(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-m", "ai_evo_skills.cli", "setup-sync", *arguments],
+            [sys.executable, "-m", "ai_evo_skills.cli", "workspace", "setup", *arguments],
             cwd=self.root, text=True, capture_output=True, check=False,
         )
 

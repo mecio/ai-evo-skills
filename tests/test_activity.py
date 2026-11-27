@@ -107,7 +107,7 @@ class ActivityTest(unittest.TestCase):
             (root / '.ai-evo').mkdir()
             (root / '.ai-evo-work').mkdir()
             result = subprocess.run(
-                [sys.executable, '-m', 'ai_evo_skills.cli', 'activity', 'note',
+                [sys.executable, '-m', 'ai_evo_skills.cli', 'work', 'activity', 'note',
                  '--issue', '42', '--session', 'issue-42/attempt-01/02-analyze',
                  '--recipe', 'enabu-recipe-02-analyze-github-issue-code',
                  '--command', 'enabu-cmd-analyze-github-issue-code',
@@ -131,7 +131,7 @@ class ActivityTest(unittest.TestCase):
                 'analyze', 'enabu-cmd-analyze',
             )
             command = [
-                sys.executable, '-m', 'ai_evo_skills.cli', 'activity', 'note',
+                sys.executable, '-m', 'ai_evo_skills.cli', 'work', 'activity', 'note',
                 '--context', context['note_context'], '--note-id', 'controller-scan',
                 '--message', 'Verifica controller',
             ]
@@ -189,7 +189,7 @@ class ActivityTest(unittest.TestCase):
             self.initialize(root, 'codex')
             (root / '.ai-evo-work').mkdir()
             self.add_command(root)
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
             self.assertEqual(0, result.returncode, result.stderr)
             base = json.loads(result.stdout)
             base.pop('version')
@@ -220,7 +220,7 @@ class ActivityTest(unittest.TestCase):
                 for key in ('issue', 'session', 'recipe', 'step', 'command')})
             validate_plan(delegated['step'])
             note = self.run_cli(
-                root, 'activity', 'note',
+                root, 'work', 'activity', 'note',
                 '--context', current['step']['activity']['note_context'],
                 '--note-id', 'inspection-progress', '--message', 'Inspecting the target',
             )
@@ -243,10 +243,10 @@ class ActivityTest(unittest.TestCase):
         with temporary:
             self.initialize(root, 'codex')
             self.add_command(root)
-            plain = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+            plain = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
             self.assertNotIn('activity', json.loads(plain.stdout))
             planned = self.run_cli(
-                root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
+                root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
                 '--activity-issue', '42', '--activity-session', 'issue-42/attempt-01/direct',
             )
             self.assertEqual(0, planned.returncode, planned.stderr)
@@ -262,13 +262,13 @@ class ActivityTest(unittest.TestCase):
             work = root / '.ai-evo-work'
             work.mkdir()
             planned = self.run_cli(
-                root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
+                root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
                 '--activity-issue', '42', '--activity-session', 'issue-42/attempt-01/direct',
             )
             self.assertEqual(0, planned.returncode, planned.stderr)
             context = json.loads(planned.stdout)['activity']
             note = self.run_cli(
-                root, 'activity', 'note', '--context', context['note_context'],
+                root, 'work', 'activity', 'note', '--context', context['note_context'],
                 '--note-id', 'inspection', '--message', 'Checking the target',
             )
             self.assertEqual(0, note.returncode, note.stderr)

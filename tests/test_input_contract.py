@@ -39,9 +39,9 @@ class InputContractTest(unittest.TestCase):
         path.write_text(fixtures.VALID_COMMAND.replace('inputs: {}', inputs))
 
     def assert_rejected(self, root, message):
-        for arguments in (('validate',), ('sync', '--dry-run'),
-                          ('command', 'plan', 'abc-inspect', '--adapter', 'codex'),
-                          ('recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
+        for arguments in (('catalog', 'validate'), ('workspace', 'publish', '--dry-run'),
+                          ('runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex'),
+                          ('runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')):
             with self.subTest(arguments=arguments):
                 result = self.run_cli(root, *arguments)
                 self.assertEqual(1, result.returncode, result.stdout)
@@ -82,15 +82,15 @@ class InputContractTest(unittest.TestCase):
     def test_valid_inputs_literals_and_complete_references_keep_their_values(self):
         with self.project() as (root, command, path, data):
             self.write_command(command, {'required': True})
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
             self.assertEqual(1, result.returncode)
             self.assertIn('missing required input value', result.stderr)
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
                                   '--input', 'value=')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual({'value': ''}, json.loads(result.stdout)['with'])
             self.write_command(command, {'default': ''})
-            result = self.run_cli(root, 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+            result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual({'value': ''}, json.loads(result.stdout)['with'])
             for value, expected in (
@@ -101,7 +101,7 @@ class InputContractTest(unittest.TestCase):
                 with self.subTest(value=value):
                     data['steps'][1]['with']['value'] = value
                     path.write_text(yaml.safe_dump(data))
-                    result = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
+                    result = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex')
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertEqual({'value': expected}, json.loads(result.stdout)['execution']['steps'][1]['with'])
 
@@ -132,12 +132,12 @@ class InputContractTest(unittest.TestCase):
             data['steps'][0]['with']['value'] = '${{ inputs.recovered }}'
             path.write_text(yaml.safe_dump(data))
 
-            missing = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex', '--input', 'issue=7')
+            missing = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex', '--input', 'issue=7')
             self.assertEqual(1, missing.returncode)
             self.assertIn('missing required input base', missing.stderr)
             self.assertNotIn('recovered', missing.stderr)
 
-            planned = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex',
+            planned = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex',
                                    '--input', 'issue=7', '--input', 'base=main', '--input', 'recovered=explicit')
             self.assertEqual(0, planned.returncode, planned.stderr)
             self.assertEqual('explicit', json.loads(planned.stdout)['execution']['steps'][0]['with']['value'])
@@ -170,7 +170,7 @@ class InputContractTest(unittest.TestCase):
             }}
             path.write_text(yaml.safe_dump(data))
 
-            planned = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex', '--input', 'issue=7')
+            planned = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex', '--input', 'issue=7')
 
             self.assertEqual(0, planned.returncode, planned.stderr)
 
@@ -200,7 +200,7 @@ class InputContractTest(unittest.TestCase):
             data['steps'][0]['with']['value'] = '${{ inputs.target }}'
             path.write_text(yaml.safe_dump(data))
 
-            planned = self.run_cli(root, 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex',
+            planned = self.run_cli(root, 'runtime', 'recipe', 'plan', 'abc-recipe-flow', '--adapter', 'codex',
                                    '--input', 'issue=7', '--input', 'target=main')
             self.assertEqual(0, planned.returncode, planned.stderr)
             self.assertEqual('main', json.loads(planned.stdout)['execution']['steps'][0]['with']['value'])

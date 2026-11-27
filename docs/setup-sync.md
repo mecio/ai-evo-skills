@@ -2,14 +2,14 @@
 
 [Back to the README](../README.md)
 
-`setup-sync` reconciles developer-local prerequisites without mixing them with project initialization or skill
-publication. `init` creates the shared project structure; `setup-sync` checks the private environment under
-`.ai-evo-work`; ordinary `sync` continues to publish skills only.
+`workspace setup` reconciles developer-local prerequisites without mixing them with project initialization or skill
+publication. `workspace init` creates the shared project structure; `workspace setup` checks the private environment under
+`.ai-evo-work`; ordinary `workspace publish` continues to publish skills only.
 
-Run it after `init` and whenever local integrations or credentials change:
+Run it after `workspace init` and whenever local integrations or credentials change:
 
 ```sh
-.ai-evo/bin/ai-evo-skills setup-sync
+.ai-evo/bin/ai-evo-skills workspace setup
 ```
 
 Invoke the launcher while the current directory is the application project root or one of its ordinary
@@ -25,7 +25,7 @@ setups:
     required: false
 ```
 
-`init` creates an empty manifest. Providers may also activate themselves from local evidence; for example, a
+`workspace init` creates an empty manifest. Providers may also activate themselves from local evidence; for example, a
 global Discord configuration makes the Discord provider applicable even when it is absent from the manifest.
 The manifest contains no secrets. Provider-specific private values remain under `.ai-evo-work`.
 
@@ -44,7 +44,7 @@ instructions prepares safe directories and skeleton files, then reports the valu
 non-interactive invocation prepares the same safe skeleton and exits incomplete unless the provider is skipped:
 
 ```sh
-.ai-evo/bin/ai-evo-skills setup-sync --skip discord-publisher
+.ai-evo/bin/ai-evo-skills workspace setup --skip discord-publisher
 ```
 
 Skip is deliberately ephemeral. It writes no preference, log, setup state, directory or secret file and performs no
@@ -52,13 +52,13 @@ repair or inspection for that provider. An explicit skip of a known provider is 
 declared or auto-detected, which lets a fresh checkout continue without creating its files. The next invocation
 checks normally again. A provider declared with `required: true` cannot be skipped.
 
-If a checkout has only encrypted Discord configuration copies, `setup-sync` points to
+If a checkout has only encrypted Discord configuration copies, `workspace setup` points to
 [`discord-publisher config decrypt`](discord-publisher.md#encrypted-copies-for-git) and leaves the missing plaintext
-files absent. After decryption, rerun `setup-sync` to validate the restored local configuration.
+files absent. After decryption, rerun `workspace setup` to validate the restored local configuration.
 
 Exit status is `0` when every provider is ready, fixed or skipped for this run; `2` when user input remains missing;
 and `1` for invalid configuration or an operational error. This lets an outer workflow continue analysis after an
 explicit optional skip while stopping with actionable instructions otherwise.
 
-`setup-sync` never invents a secret, sends it to a service, prints it, or stores a skip decision. Add future local
+`workspace setup` never invents a secret, sends it to a service, prints it, or stores a skip decision. Add future local
 setup types as providers behind this command instead of adding provider-specific setup commands.

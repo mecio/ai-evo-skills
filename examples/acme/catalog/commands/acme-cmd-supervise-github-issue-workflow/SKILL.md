@@ -47,8 +47,8 @@ inputs:
 4. Salva il JSON del report in un file temporaneo privato e invoca `decide` con issue, profilo e path. Registra
    report e decisione con `record`; non analizzare `suggested_invocation`.
 5. Per `execute-recipe`, verifica che l'assegnazione sia ancora attiva registrando la decisione, poi pianifica esclusivamente `decision.recipe` con
-   `.ai-evo/bin/ai-evo-skills recipe plan <recipe> --adapter <adapter-corrente>` e passa gli input strutturati della
-   decisione più gli override ammessi. Guida il piano con `recipe advance`, esegui soltanto lo step risolto e
+   `.ai-evo/bin/ai-evo-skills runtime recipe plan <recipe> --adapter <adapter-corrente>` e passa gli input strutturati della
+   decisione più gli override ammessi. Guida il piano con `runtime recipe advance`, esegui soltanto lo step risolto e
    conserva gli output invariati. Applica gli effetti del profilo senza ampliarli: `supervised-local` imposta
    `publish_branch=false` e conclude prima delle recipe 07 e 08; `supervised-draft-prs` consente i push dichiarati,
    esegue le recipe 07 e 08 e non autorizza force push, ready-for-review, merge o altre scritture remote.

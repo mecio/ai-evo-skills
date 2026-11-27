@@ -25,7 +25,7 @@ Nel secondo caso aggiorna il report di implementazione alla storia corrente e co
 La recipe apre una sessione autonoma, registra un checkpoint non conclusivo, pubblica il branch con un push
 fast-forward e conserva il nuovo `remote_oid` nel risultato conclusivo. Non modifica il piano o il journal della sessione 04 originaria.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills recipe plan acme-recipe-04-implement-github-issue-correction --adapter <adapter-corrente>`
+Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-04-implement-github-issue-correction --adapter <adapter-corrente>`
 e gli input risolti. Seguire il protocollo in `.ai-evo/docs/recipe-runtime.md`: avanzare solo lo step risolto e
 fermare la recipe al primo errore. Il push è confinato allo step `publish_branch`.
 
