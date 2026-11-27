@@ -28,6 +28,34 @@ class DiscordRestClientTest(unittest.TestCase):
     THREAD = "300000000000000000"
     MESSAGE = "400000000000000000"
 
+    def test_list_threads_returns_active_and_archived_threads_only_for_parent(self) -> None:
+        other_channel = "200000000000000001"
+        archived_id = "300000000000000001"
+
+        def thread(thread_id, parent_id, name, archived):
+            return {"id": thread_id, "parent_id": parent_id, "name": name,
+                    "thread_metadata": {"archived": archived, "locked": archived}}
+
+        def open_request(request, timeout):
+            self.assertEqual(15.0, timeout)
+            if request.full_url.endswith(f"/channels/{self.CHANNEL}"):
+                return Response({"guild_id": "100000000000000000"})
+            if request.full_url.endswith("/guilds/100000000000000000/threads/active"):
+                return Response({"threads": [
+                    thread(self.THREAD, self.CHANNEL, "Issue #42 [aaaaaaaa]", False),
+                    thread("300000000000000002", other_channel, "Other", False),
+                ]})
+            if f"/channels/{self.CHANNEL}/threads/archived/public" in request.full_url:
+                return Response({"threads": [
+                    thread(archived_id, self.CHANNEL, "Issue #41 [bbbbbbbb]", True),
+                ], "has_more": False})
+            raise AssertionError(request.full_url)
+
+        client = DiscordRestClient("private-token")
+        with patch("urllib.request.urlopen", side_effect=open_request):
+            threads = client.list_threads(self.CHANNEL)
+        self.assertEqual([self.THREAD, archived_id], [item["id"] for item in threads])
+
     def test_send_disables_mentions_and_returns_message_id(self) -> None:
         captured = []
 

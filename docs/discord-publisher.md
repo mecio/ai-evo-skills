@@ -293,6 +293,14 @@ Directory position is the lifecycle source of truth:
 - moving the directory back restores the same thread with `archived: false, locked: false` and resumes from the
   confirmed cursor.
 
+`once` and every `run` pass also reconcile archived worklogs that do not yet have issue-local Discord state. The
+publisher lists the configured Forum once, recognizes only AI Evo thread names with an eight-hex-character
+instance suffix, and adopts a thread only when exactly one of them matches the archived issue number. It then
+persists the association before converging the thread to `archived: true, locked: true`. No match is recorded as
+`thread_lifecycle: not-created`, avoiding repeated full Forum scans. Multiple matches are an explicit recovery
+error: the publisher leaves every candidate unchanged until an operator identifies the canonical association.
+Unrecognized or unrelated Forum threads are never adopted.
+
 Archiving remains local and succeeds while Discord is unavailable. The publisher retains the last confirmed remote
 state and retries archive+lock later. Repeating close or reopen operations is idempotent. The bot requires View
 Channel, Read Message History, Send Messages in Threads, Create Public Threads and Manage Threads as applicable to
@@ -305,8 +313,10 @@ Before any supported workflow permanently deletes an archived worklog, require:
 ```
 
 The command exits successfully only when no thread was created or `state.json` confirms both archived and locked.
-It rejects an unresolved thread-creation window and any open thread. Core deletion workflows must call the same
-`can_delete_archived` predicate. Direct filesystem removal bypasses this guard and is unsupported.
+When Discord is configured, an archived worklog without `state.json` is unresolved until `once` or `run` performs
+the Forum discovery described above. The command rejects that condition, an unresolved thread-creation window and
+any open thread. Core deletion workflows must call the same `can_delete_archived` predicate. Direct filesystem
+removal bypasses this guard and is unsupported.
 
 Archive or restore can race a poll. The publisher rechecks that the issue is still active immediately before every
 send; once it observes the archived location it performs lifecycle reconciliation only. It never reads archived

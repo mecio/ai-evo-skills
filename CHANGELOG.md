@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reconcile archived worklogs that predate issue-local Discord state: discover a unique AI Evo thread in the
+  configured Forum, persist its association, then archive and lock it. Refuse ambiguous matches and guard archived
+  worklog deletion until remote thread discovery has completed.
 - Add status-colored circles to command/step Discord activity messages and matching squares to recipe
   transitions, making progress, completion, failures and approval waits distinguishable at a glance.
 - Add opt-in Claude hooks for IDE and terminal sessions: bind a native session to an explicit issue or

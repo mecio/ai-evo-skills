@@ -48,6 +48,11 @@ class FakeDiscord:
         return [dict(value) for value in self.threads.values()
                 if value["parent_id"] == channel_id and value["name"] == name]
 
+    def list_threads(self, channel_id: str) -> list[dict[str, Any]]:
+        self.calls.append(("list_threads", channel_id))
+        return [dict(value) for value in self.threads.values()
+                if value["parent_id"] == channel_id]
+
     def create_thread(self, channel_id: str, name: str) -> dict[str, Any]:
         self.calls.append(("create_thread", channel_id, name))
         thread_id = self._id()
@@ -511,6 +516,66 @@ class DiscordPublisherTest(unittest.TestCase):
         self.assertTrue(self.fake.threads[thread_id]["locked"])
         self.assertEqual((True, "Discord thread closure is confirmed"), can_delete_archived(self.work, 42))
 
+    def test_archived_worklog_adopts_and_closes_unique_managed_thread_without_local_state(self) -> None:
+        config = self.work / "discord"
+        config.mkdir()
+        (config / "config.json").write_text(json.dumps({
+            "schema_version": 1, "enabled": True, "channel_id": self.CHANNEL,
+        }), encoding="utf-8")
+        (self.work / "archive/issue-42").mkdir(parents=True)
+        existing = self.fake.create_thread(
+            self.CHANNEL, "Issue #42 · Historical title [abcdef12]",
+        )
+        self.fake.calls.clear()
+
+        report = self.publisher().process_once()
+
+        self.assertEqual((1, 1, []),
+                         (report["threads_adopted"], report["threads_closed"], report["errors"]))
+        state = self.state(42, archived=True)
+        self.assertEqual(existing["id"], state["thread"]["id"])
+        self.assertTrue(state["thread"]["archived"])
+        self.assertTrue(state["thread"]["locked"])
+        self.assertEqual(["thread-adopted", "thread-closed"],
+                         [action["action"] for action in report["actions"]])
+
+    def test_archived_worklog_does_not_choose_between_duplicate_managed_threads(self) -> None:
+        config = self.work / "discord"
+        config.mkdir()
+        (config / "config.json").write_text(json.dumps({
+            "schema_version": 1, "enabled": False, "channel_id": self.CHANNEL,
+        }), encoding="utf-8")
+        (self.work / "archive/issue-42").mkdir(parents=True)
+        first = self.fake.create_thread(self.CHANNEL, "Issue #42 · First [aaaaaaaa]")
+        second = self.fake.create_thread(self.CHANNEL, "Issue #42 · Second [bbbbbbbb]")
+        self.fake.calls.clear()
+
+        report = self.publisher().process_once()
+
+        self.assertIn("multiple managed Discord threads", report["errors"][0]["error"])
+        self.assertFalse((self.work / "archive/issue-42/discord/state.json").exists())
+        self.assertFalse(self.fake.threads[first["id"]]["archived"])
+        self.assertFalse(self.fake.threads[second["id"]]["archived"])
+
+    def test_archived_worklog_records_confirmed_absence_and_does_not_rescan(self) -> None:
+        config = self.work / "discord"
+        config.mkdir()
+        (config / "config.json").write_text(json.dumps({
+            "schema_version": 1, "enabled": True, "channel_id": self.CHANNEL,
+        }), encoding="utf-8")
+        (self.work / "archive/issue-42").mkdir(parents=True)
+
+        first = self.publisher().process_once()
+        self.assertEqual([], first["errors"])
+        self.assertEqual("not-created", self.state(42, archived=True)["thread_lifecycle"])
+        self.assertEqual((True, "no Discord thread was created"), can_delete_archived(self.work, 42))
+        self.assertEqual(1, sum(call[0] == "list_threads" for call in self.fake.calls))
+
+        self.fake.calls.clear()
+        second = self.publisher().process_once()
+        self.assertEqual([], second["errors"])
+        self.assertEqual([], self.fake.calls)
+
     def test_archived_thread_closes_even_when_global_publication_is_disabled(self) -> None:
         self.configure(42)
         self.event(42)
@@ -550,6 +615,16 @@ class DiscordPublisherTest(unittest.TestCase):
         directory = self.work / "archive/issue-42"
         directory.mkdir(parents=True)
         self.assertEqual((True, "no Discord thread was recorded"), can_delete_archived(self.work, 42))
+
+    def test_configured_archived_issue_requires_discovery_before_deletion(self) -> None:
+        config = self.work / "discord"
+        config.mkdir()
+        (config / "config.json").write_text(json.dumps({
+            "schema_version": 1, "enabled": False, "channel_id": self.CHANNEL,
+        }), encoding="utf-8")
+        (self.work / "archive/issue-42").mkdir(parents=True)
+        self.assertEqual((False, "Discord thread discovery has not been reconciled"),
+                         can_delete_archived(self.work, 42))
 
     def test_unreconciled_thread_creation_blocks_deletion(self) -> None:
         directory = self.work / "archive/issue-42/discord"
@@ -606,6 +681,7 @@ class DiscordPublisherTest(unittest.TestCase):
         self.assertEqual(0, checked.returncode, checked.stderr)
         self.assertEqual([], json.loads(checked.stdout)["errors"])
         (self.work / "archive/issue-43").mkdir(parents=True)
+        self.publisher().process_once()
         deletion = subprocess.run(
             [sys.executable, "-m", "ai_evo_skills.cli", "work", "discord", "can-delete", "--issue", "43"],
             cwd=self.root, text=True, capture_output=True, check=False,

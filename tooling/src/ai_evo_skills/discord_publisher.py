@@ -21,6 +21,9 @@ from .discord_client import DiscordClientError
 
 
 ISSUE_DIRECTORY = re.compile(r"^issue-([1-9][0-9]*)$")
+MANAGED_THREAD_NAME = re.compile(
+    r"^Issue #([1-9][0-9]*)(?: · .+)? \[[0-9a-f]{8}\]$"
+)
 SNOWFLAKE = re.compile(r"^[1-9][0-9]{16,19}$")
 EVENT_STATUSES = {"started", "completed", "failed", "waiting", "progress"}
 STATUS_SYMBOLS = {
@@ -45,6 +48,7 @@ class StateError(PublisherError):
 
 
 class DiscordClient(Protocol):
+    def list_threads(self, channel_id: str) -> list[dict[str, Any]]: ...
     def find_threads(self, channel_id: str, name: str) -> list[dict[str, Any]]: ...
     def create_thread(self, channel_id: str, name: str) -> dict[str, Any]: ...
     def get_thread(self, thread_id: str) -> dict[str, Any]: ...
@@ -462,7 +466,8 @@ class DiscordPublisher:
     @staticmethod
     def _new_report() -> dict[str, Any]:
         return {"schema_version": 1, "checked": 0, "sent": 0, "reconciled": 0,
-                "threads_created": 0, "threads_reused": 0, "threads_closed": 0,
+                "threads_created": 0, "threads_reused": 0, "threads_adopted": 0,
+                "threads_closed": 0,
                 "threads_reopened": 0, "threads_renamed": 0, "skipped": 0, "activity_skipped": 0,
                 "errors": [], "actions": []}
 
@@ -481,6 +486,8 @@ class DiscordPublisher:
             if not discovered:
                 report["errors"].append({"issue": only_issue, "error": "issue worklog does not exist"})
                 return report
+        if config is not None:
+            self._reconcile_untracked_archived(discovered, config["channel_id"], report)
         for issue, path, active in discovered:
             report["checked"] += 1
             try:
@@ -489,6 +496,52 @@ class DiscordPublisher:
                 report["errors"].append({"issue": issue, "location": "active" if active else "archive",
                                          "error": str(exc)})
         return report
+
+    def _reconcile_untracked_archived(self, discovered: list[tuple[int, Path, bool]],
+                                      channel_id: str, report: dict[str, Any]) -> None:
+        """Recover a unique managed thread for archived worklogs predating local state."""
+        candidates = [
+            (issue, path) for issue, path, active in discovered
+            if not active and not os.path.lexists(path / "discord" / "state.json")
+        ]
+        if not candidates:
+            return
+        try:
+            remote_threads = self.client.list_threads(channel_id)
+        except (DiscordClientError, OSError, ValueError) as exc:
+            report["errors"].append({"location": "thread-discovery", "error": str(exc)})
+            return
+        by_issue: dict[int, list[dict[str, Any]]] = {}
+        for thread in remote_threads:
+            name = thread.get("name")
+            match = MANAGED_THREAD_NAME.fullmatch(name) if isinstance(name, str) else None
+            if match:
+                by_issue.setdefault(int(match.group(1)), []).append(thread)
+        for issue, issue_path in candidates:
+            try:
+                if not issue_path.is_dir() or issue_path.parent != self.root / "archive":
+                    raise StateError("archived issue moved during Discord thread discovery")
+                matches = by_issue.get(issue, [])
+                if len(matches) > 1:
+                    raise StateError(
+                        f"multiple managed Discord threads match archived issue #{issue}; explicit recovery is required"
+                    )
+                discord_dir = issue_path / "discord"
+                if os.path.lexists(discord_dir) and (discord_dir.is_symlink() or not discord_dir.is_dir()):
+                    raise ConfigurationError("Discord issue directory must be a real directory")
+                if not discord_dir.exists():
+                    discord_dir.mkdir(mode=0o700)
+                state = _default_state(issue)
+                if matches:
+                    state["thread"] = _thread_record(matches[0])
+                else:
+                    state["thread_lifecycle"] = "not-created"
+                atomic_write_json(discord_dir / "state.json", state)
+                if matches:
+                    report["threads_adopted"] += 1
+                    report["actions"].append({"issue": issue, "action": "thread-adopted"})
+            except (PublisherError, OSError, ValueError) as exc:
+                report["errors"].append({"issue": issue, "location": "archive", "error": str(exc)})
 
     def _process_issue(self, issue: int, issue_path: Path, active: bool,
                        config: dict[str, Any] | None, report: dict[str, Any]) -> None:
@@ -709,6 +762,8 @@ def can_delete_archived(root: Path, issue: int) -> tuple[bool, str]:
     discord_dir = path / "discord"
     state_path = discord_dir / "state.json"
     if not os.path.lexists(state_path):
+        if load_global_config(root / "discord" / "config.json") is not None:
+            return False, "Discord thread discovery has not been reconciled"
         return True, "no Discord thread was recorded"
     state = load_state(state_path, issue)
     thread = state.get("thread")

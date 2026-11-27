@@ -80,7 +80,7 @@ class DiscordRestClient:
         return {"id": thread_id, "parent_id": parent_id, "name": name,
                 "archived": archived, "locked": locked}
 
-    def find_threads(self, channel_id: str, name: str) -> list[dict[str, Any]]:
+    def list_threads(self, channel_id: str) -> list[dict[str, Any]]:
         channel_id = _snowflake(channel_id, "channel id")
         channel = self._request("GET", f"/channels/{channel_id}")
         guild_id = channel.get("guild_id") if isinstance(channel, dict) else None
@@ -91,7 +91,7 @@ class DiscordRestClient:
             raise DiscordClientError("Discord API returned an invalid active-thread list")
         for raw in active["threads"]:
             thread = self._thread(raw)
-            if thread["parent_id"] == channel_id and thread["name"] == name:
+            if thread["parent_id"] == channel_id:
                 found[thread["id"]] = thread
 
         before: str | None = None
@@ -104,7 +104,7 @@ class DiscordRestClient:
                 raise DiscordClientError("Discord API returned an invalid archived-thread list")
             for raw in page["threads"]:
                 thread = self._thread(raw)
-                if thread["name"] == name:
+                if thread["parent_id"] == channel_id:
                     found[thread["id"]] = thread
             if page.get("has_more") is not True:
                 break
@@ -115,6 +115,9 @@ class DiscordRestClient:
                 raise DiscordClientError("Discord archived-thread pagination did not advance")
             before = next_before
         return sorted(found.values(), key=lambda item: int(item["id"]))
+
+    def find_threads(self, channel_id: str, name: str) -> list[dict[str, Any]]:
+        return [thread for thread in self.list_threads(channel_id) if thread["name"] == name]
 
     def create_thread(self, channel_id: str, name: str) -> dict[str, Any]:
         channel_id = _snowflake(channel_id, "channel id")
