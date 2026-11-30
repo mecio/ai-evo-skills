@@ -186,7 +186,7 @@ they affect; there are no compatibility aliases for the former top-level command
 | `catalog` | `validate`, `create`, `profile resolve` | Validate or author shared project knowledge under `.ai-evo-prj`, and resolve effort profiles. |
 | `workspace` | `init`, `publish`, `setup` | Initialize the checkout, publish native skill links and reconcile machine-local prerequisites. |
 | `runtime` | `command plan`, `command execute`, `recipe plan`, `recipe advance`, `recipe recover` | Resolve and execute command or recipe plans without authoring the catalog. |
-| `work` | `activity note`, `discord ...` | Manage developer-owned activity and Discord integration state under `.ai-evo-work`. |
+| `work` | `activity note`, `discord ...`, `conversations ...` | Manage developer-owned activity, issue conversations and Discord integration state under `.ai-evo-work`. |
 
 Common maintenance and authoring operations are:
 
@@ -320,6 +320,8 @@ See the [execution reference](docs/execution.md) for delegation, native restrict
 - [Recipe runtime](docs/recipe-runtime.md): conditions, sequential iteration, input and output resolution, journals and skips.
 - [Discord issue activity publisher](docs/discord-publisher.md): private configuration, per-issue thread state,
   crash reconciliation, destructive deletion for archived issue threads and offline verification.
+- [Issue conversations on CLI and Discord](docs/conversation-channels.md): identity mapping, channel ownership,
+  issue-scoped dialogue, remote confirmations and recovery.
 - [Recipe naming migration](docs/recipe-naming-migration.md): naming rules and manual migration steps.
 - [Changelog](CHANGELOG.md): unreleased changes and release history.
 

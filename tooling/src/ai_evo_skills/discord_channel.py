@@ -1,0 +1,89 @@
+"""Discord transport for normalized issue conversation messages."""
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+from .channel_protocol import DeliveryReceipt
+from .conversation_models import ChannelRef, ConversationError, InboundMessage, OutboundMessage
+from .discord_client import DiscordRestClient
+
+
+def normalize_discord_message(raw: dict[str, Any], *, parent_id: str, guild_id: str,
+                              bot_user_id: str, allow_parent: bool = False) -> InboundMessage | None:
+    if not isinstance(raw, dict) or raw.get("guild_id") != guild_id:
+        return None
+    if raw.get("channel_id") == parent_id and not allow_parent:
+        return None
+    author = raw.get("author")
+    if not isinstance(author, dict) or author.get("bot") is True or author.get("id") == bot_user_id:
+        return None
+    if raw.get("webhook_id") is not None:
+        return None
+    attachments = raw.get("attachments", [])
+    if attachments:
+        raise ConversationError("Discord attachments are not supported")
+    channel = ChannelRef("discord", str(raw.get("channel_id", "")),
+                         workspace_id=guild_id, parent_id=parent_id)
+    return InboundMessage(channel, str(raw.get("id", "")), str(author.get("id", "")),
+                          raw.get("content", ""), raw.get("timestamp", ""),
+                          reply_to=(str(raw["message_reference"]["message_id"])
+                          if isinstance(raw.get("message_reference"), dict)
+                          and raw["message_reference"].get("message_id") else None))
+
+
+def render_parts(message: OutboundMessage) -> list[tuple[str, str]]:
+    digest = hashlib.sha256(message.idempotency_key.encode("utf-8")).hexdigest()[:24]
+    # Reserve enough space for the part index and a visible delivery marker.
+    width = 1800
+    text = message.text + ("\n" + "\n".join(message.links) if message.links else "")
+    pieces: list[str] = []
+    while text:
+        if len(text) <= width:
+            pieces.append(text)
+            break
+        cut = max(text.rfind("\n", 0, width), text.rfind(" ", 0, width))
+        if cut < width // 2:
+            cut = width
+        pieces.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    rendered: list[tuple[str, str]] = []
+    for index, piece in enumerate(pieces, 1):
+        marker = f"[ai-evo:conversation:{digest}:{index}/{len(pieces)}]"
+        prefix = f"({index}/{len(pieces)}) " if len(pieces) > 1 else ""
+        content = prefix + piece + "\n" + marker
+        if len(content) > 2000:
+            raise ConversationError("Discord message part exceeds limit")
+        rendered.append((content, marker))
+    return rendered
+
+
+class DiscordConversationSink:
+    adapter_id = "discord"
+
+    def __init__(self, client: DiscordRestClient, *, bot_user_id: str | None = None):
+        self.client = client
+        self.bot_user_id = bot_user_id
+
+    def _find(self, channel_id: str, marker: str) -> str | None:
+        if self.bot_user_id is None:
+            return self.client.find_message(channel_id, marker, None)
+        return self.client.find_message(channel_id, marker, None,
+                                        expected_author_id=self.bot_user_id)
+
+    def send(self, message: OutboundMessage) -> DeliveryReceipt:
+        if message.channel.adapter != self.adapter_id:
+            raise ConversationError("Discord sink received another channel")
+        ids: list[str] = []
+        for content, marker in render_parts(message):
+            found = self._find(message.channel.conversation_id, marker)
+            if found is None:
+                try:
+                    found = self.client.send_message(message.channel.conversation_id, content)
+                except Exception:
+                    # The POST may have succeeded before its response was lost.
+                    found = self._find(message.channel.conversation_id, marker)
+                    if found is None:
+                        raise
+            ids.append(found)
+        return DeliveryReceipt(tuple(ids))

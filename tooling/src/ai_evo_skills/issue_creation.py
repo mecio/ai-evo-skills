@@ -1,0 +1,187 @@
+"""Durable, actor-scoped issue creation dialogue for a parent conversation."""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import uuid
+from pathlib import Path
+from typing import Any
+
+from .conversation_identity import IdentityDirectory, LOGIN
+from .conversation_models import ConversationError, InboundMessage, OutboundMessage
+from .conversation_store import _private_directory, _read_json, _write_json, redact_text
+from .conversation_store import IssueConversationStore
+from .worklog_paths import locate_issue_worklog
+
+
+_APPROVE_TEXT = re.compile(r"\b(?:approvo|confermo|approve)\b.{0,80}\b(?:bozza|testo|titolo|descrizione|contenuto|draft)\b", re.IGNORECASE)
+_CREATE_TEXT = re.compile(
+    r"\b(?:autorizzo|confermo|approve)\b.{0,80}\b(?:creazione|creare|create)\b.{0,80}\bissue\b"
+    r"|\b(?:crea|create)\b.{0,40}\bissue\b", re.IGNORECASE)
+_NEGATION = re.compile(r"\b(?:non|no|nega|annulla|cancel)\b", re.IGNORECASE)
+_TRIGGER = re.compile(r"(?:/new-issue\b|\b(?:crea|create|apr[io])\s+(?:una?\s+)?issue\b)", re.IGNORECASE)
+_STAGES = {"question", "draft-review", "creation-approval", "ready", "cancelled"}
+
+
+class IssueCreationService:
+    def __init__(self, worklog_root: Path, identities_path: Path, config: Any, agent: Any):
+        self.worklog_root = worklog_root
+        self.root = worklog_root / "conversations" / "creation"
+        self.identities_path = identities_path
+        self.config = config
+        self.agent = agent
+
+    def _reply(self, message: InboundMessage, text: str) -> OutboundMessage:
+        key = hashlib.sha256(message.event_id.encode()).hexdigest()
+        return OutboundMessage(message.channel, "assistant_response", redact_text(text),
+                               f"creation:{key}", f"creation-reply:{key}")
+
+    def _validate_context(self, value: Any, stage: str) -> None:
+        if (not isinstance(value, dict)
+                or set(value) != {"schema_version", "stage", "facts", "title", "body",
+                                     "assignees", "text_approved"}
+                or value["schema_version"] != 1 or stage not in _STAGES or value["stage"] != stage
+                or not isinstance(value["facts"], list)
+                or any(not isinstance(item, str) or not item for item in value["facts"])
+                or value["title"] is not None and (not isinstance(value["title"], str)
+                                                     or not 1 <= len(value["title"]) <= 120)
+                or value["body"] is not None and (not isinstance(value["body"], str) or not value["body"])
+                or not isinstance(value["assignees"], list)
+                or any(not isinstance(item, str) or len(item) > 39 or not LOGIN.fullmatch(item)
+                       for item in value["assignees"])
+                or len(set(value["assignees"])) != len(value["assignees"])
+                or type(value["text_approved"]) is not bool):
+            raise ConversationError("invalid issue creation context")
+        if stage in {"draft-review", "creation-approval", "ready"} and (
+                not value["title"] or not value["body"] or not value["assignees"]):
+            raise ConversationError("issue draft needs title, body and Assignee")
+        if value["text_approved"] != (stage in {"creation-approval", "ready"}):
+            raise ConversationError("invalid issue draft approval stage")
+
+    def _validate_step(self, result: Any, prior: dict[str, Any], message: str) -> None:
+        if (not isinstance(result, dict)
+                or set(result) != {"schema_version", "status", "response", "draft_context", "approved_draft"}
+                or result["schema_version"] != 1 or result["status"] not in _STAGES
+                or not isinstance(result["response"], str) or not result["response"].strip()):
+            raise ConversationError("invalid issue design step output")
+        stage = result["status"]
+        context = result["draft_context"]
+        self._validate_context(context, stage)
+        if stage != "ready" and result["approved_draft"] is not None:
+            raise ConversationError("issue creation was proposed too early")
+        previous = prior.get("context") or {}
+        old_stage = previous.get("stage")
+        if stage == "creation-approval" and old_stage != "creation-approval":
+            if (old_stage != "draft-review" or _NEGATION.search(message)
+                    or not _APPROVE_TEXT.search(message)
+                    or any(context[key] != previous[key] for key in ("title", "body", "assignees"))):
+                raise ConversationError("issue text was not explicitly approved")
+        if stage == "creation-approval" and old_stage == "creation-approval" and any(
+                context[key] != previous[key] for key in ("title", "body", "assignees")):
+            raise ConversationError("approved issue draft changed")
+        if stage == "ready":
+            if (old_stage != "creation-approval" or _NEGATION.search(message)
+                    or not _CREATE_TEXT.search(message)):
+                raise ConversationError("issue creation was not explicitly authorized")
+            draft = result["approved_draft"]
+            if (not isinstance(draft, dict)
+                    or set(draft) != {"schema_version", "title", "body", "assignees",
+                                     "creation_authorized"}
+                    or draft["schema_version"] != 1 or draft["creation_authorized"] is not True
+                    or any(draft[key] != previous[key] or context[key] != previous[key]
+                           for key in ("title", "body", "assignees"))):
+                raise ConversationError("authorized issue draft changed")
+
+    def handle(self, message: InboundMessage) -> list[OutboundMessage]:
+        repository = self.config.creation_repository
+        if not (self.config.creation_step_command and self.config.creation_command and repository):
+            return [self._reply(message, "La creazione issue non è configurata per questo canale.")]
+        identities = IdentityDirectory.load(self.identities_path)
+        if (not _TRIGGER.search(message.text)
+                and (message.channel.adapter, message.external_user_id) not in identities.by_account):
+            return []
+        try:
+            developer = identities.resolve(message.channel.adapter, message.external_user_id, repository)
+        except ConversationError:
+            return ([self._reply(message, "Non sei autorizzato a creare issue da questo canale.")]
+                    if _TRIGGER.search(message.text) else [])
+        if not identities.can_create(developer):
+            return ([self._reply(message, "Non sei autorizzato a creare issue da questo canale.")]
+                    if _TRIGGER.search(message.text) else [])
+        _private_directory(self.root)
+        key = hashlib.sha256(f"{repository}:{developer.developer_id}".encode()).hexdigest()[:32]
+        path = self.root / f"{key}.json"
+        lock_path = self.root / f"{key}.lock"
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "a+") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            current = _read_json(path) or {"schema_version": 1, "repository": repository,
+                                           "actor": developer.developer_id, "status": "idle",
+                                           "context": None, "last_event": None,
+                                           "last_response": None, "result": None}
+            if (set(current) != {"schema_version", "repository", "actor", "status", "context",
+                                "last_event", "last_response", "result"}
+                    or current.get("schema_version") != 1 or current.get("repository") != repository
+                    or current.get("actor") != developer.developer_id
+                    or current.get("status") not in {"idle", "dialogue", "creating", "created", "cancelled"}
+                    or current["last_event"] is not None and not isinstance(current["last_event"], str)
+                    or current["last_response"] is not None and not isinstance(current["last_response"], str)
+                    or current["result"] is not None and not isinstance(current["result"], dict)):
+                raise ConversationError("invalid issue creation state")
+            if current["context"] is not None:
+                if not isinstance(current["context"], dict):
+                    raise ConversationError("invalid issue creation context")
+                self._validate_context(current["context"], current["context"].get("stage"))
+            if current["status"] == "creating":
+                return [self._reply(message, "La creazione precedente ha esito incerto. "
+                                    "Verifica GitHub e riconcilia manualmente prima di iniziare un'altra issue.")]
+            if current["last_event"] == message.event_id:
+                return [self._reply(message, current["last_response"])] if current["last_response"] else []
+            if current["status"] in {"idle", "created", "cancelled"}:
+                if not _TRIGGER.search(message.text):
+                    return []
+                current = {"schema_version": 1, "repository": repository,
+                           "actor": developer.developer_id, "status": "dialogue", "context": None,
+                           "last_event": None, "last_response": None, "result": None}
+            turn_id = uuid.uuid4().hex
+            inputs = {"developer_message": message.text,
+                      "draft_context": json.dumps(current["context"] or {}, ensure_ascii=False)}
+            artifacts = self.root / "artifacts" / key / turn_id
+            result = self.agent.run(turn_id, self.config.creation_step_command, self.config.ai_adapter,
+                                    inputs, artifacts, read_only=True)
+            value = result.value if hasattr(result, "value") else result
+            self._validate_step(value, current, message.text)
+            response = value["response"]
+            current["context"] = value["draft_context"]
+            current["status"] = "cancelled" if value["status"] == "cancelled" else "dialogue"
+            if value["status"] == "ready":
+                current["status"] = "creating"
+                current["last_event"] = message.event_id
+                current["last_response"] = "Creazione della issue avviata; attendo la verifica remota."
+                _write_json(path, current)
+                create_id = uuid.uuid4().hex
+                created = self.agent.run(create_id, self.config.creation_command, self.config.ai_adapter,
+                                         {"issue_draft": json.dumps(value["approved_draft"], ensure_ascii=False)},
+                                         self.root / "artifacts" / key / create_id)
+                output = created.value if hasattr(created, "value") else created
+                draft = value["approved_draft"]
+                if (not isinstance(output, dict) or set(output) != {"schema_version", "number", "url", "title", "body"}
+                        or output["schema_version"] != 1 or type(output["number"]) is not int
+                        or output["number"] < 1 or not isinstance(output["url"], str)
+                        or output["url"] != f"https://github.com/{repository}/issues/{output['number']}"
+                        or output["title"] != draft["title"] or output["body"] != draft["body"]):
+                    raise ConversationError("issue creation result is uncertain; manual reconciliation required")
+                current["result"] = output
+                current["status"] = "created"
+                worklog = locate_issue_worklog(self.worklog_root, output["number"])
+                if worklog is not None and worklog.active:
+                    IssueConversationStore(self.worklog_root, output["number"]).initialize_owner(
+                        message.channel.channel_key)
+                response = f"Issue #{output['number']} creata e verificata: {output['url']}"
+            current["last_event"] = message.event_id
+            current["last_response"] = response
+            _write_json(path, current)
+            return [self._reply(message, response)]

@@ -1,0 +1,133 @@
+"""Run trusted catalog commands as short, isolated native AI turns."""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from .conversation_models import ConversationError
+from .process_tree import _birth
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    value: dict[str, Any]
+    diagnostics: str
+
+
+class CatalogAgentRunner:
+    def __init__(self, project_root: Path, *, executable: tuple[str, ...] | None = None,
+                 timeout: float = 900.0):
+        self.project_root = project_root.resolve(strict=True)
+        self.executable = executable or (sys.executable, "-m", "ai_evo_skills.cli")
+        self.timeout = timeout
+        self._running: dict[str, subprocess.Popen[str]] = {}
+        self._lock = threading.Lock()
+
+    def run(self, turn_id: str, command: str, adapter: str, inputs: Mapping[str, str],
+            artifacts: Path, *, read_only: bool = False,
+            on_start: Callable[[int, int], None] | None = None,
+            on_finish: Callable[[int], None] | None = None) -> CommandResult:
+        if not turn_id or not command or adapter not in {"codex", "claude"}:
+            raise ConversationError("invalid conversation command")
+        if any(not isinstance(k, str) or not isinstance(v, str) for k, v in inputs.items()):
+            raise ConversationError("invalid command inputs")
+        argv = [*self.executable, "runtime", "command", "plan", command,
+                "--adapter", adapter, "--conversation-origin", "--inputs-json-stdin"]
+        try:
+            planned = subprocess.run(argv, cwd=self.project_root, capture_output=True, text=True,
+                                     input=json.dumps(dict(inputs), ensure_ascii=False),
+                                     timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ConversationError("catalog command planning failed") from exc
+        if planned.returncode:
+            raise ConversationError("catalog command planning failed; inspect local configuration")
+        try:
+            plan = json.loads(planned.stdout)
+        except ValueError as exc:
+            raise ConversationError("catalog command returned an invalid plan") from exc
+        application = plan.get("application", {})
+        if (not isinstance(application, dict) or application.get("mode") != "delegated"
+                or "output_contract" not in application or application.get("executor") != adapter):
+            raise ConversationError("conversation command needs a delegated structured output contract")
+        if read_only:
+            policy = application.get("execution_policy")
+            if (not isinstance(policy, dict) or policy.get("workspace") != "read-only"
+                    or policy.get("network") != "disabled" or policy.get("capabilities")):
+                raise ConversationError("chat command must enforce read-only workspace and disabled network")
+        artifacts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        execute = [*self.executable, "runtime", "command", "execute", "--conversation-origin",
+                   "--timeout", str(self.timeout), "--artifacts-dir", str(artifacts)]
+        with self._lock:
+            if turn_id in self._running:
+                raise ConversationError("turn is already running")
+            process = subprocess.Popen(execute, cwd=self.project_root, env=dict(os.environ),
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       text=True, start_new_session=True)
+            self._running[turn_id] = process
+        birth = None
+        if on_start is not None:
+            birth = _birth(process.pid)
+            if birth is None and process.poll() is None:
+                process.terminate()
+                process.wait()
+                raise ConversationError("cannot identify conversation execution process")
+            if birth is not None:
+                try:
+                    on_start(process.pid, int(birth))
+                except Exception:
+                    process.terminate()
+                    process.wait()
+                    with self._lock:
+                        self._running.pop(turn_id, None)
+                    raise
+        try:
+            try:
+                stdout, stderr = process.communicate(json.dumps(plan, ensure_ascii=False),
+                                                     timeout=self.timeout + 30)
+            except subprocess.TimeoutExpired as exc:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate()
+                raise ConversationError("conversation turn timed out") from exc
+        finally:
+            with self._lock:
+                self._running.pop(turn_id, None)
+        if on_finish is not None and process.returncode is not None and process.returncode >= 0 and birth is not None:
+            on_finish(process.returncode)
+        if process.returncode:
+            raise ConversationError("conversation command failed; inspect private execution artifacts")
+        try:
+            value = json.loads(stdout)
+        except ValueError as exc:
+            raise ConversationError("conversation command returned invalid structured output") from exc
+        if not isinstance(value, dict):
+            raise ConversationError("conversation command output must be an object")
+        return CommandResult(value, stderr[-1000:])
+
+    def stop(self, turn_id: str) -> bool:
+        with self._lock:
+            process = self._running.get(turn_id)
+            if process is None or process.poll() is not None:
+                return False
+            os.killpg(process.pid, signal.SIGTERM)
+            return True
+
+    def stop_all(self) -> None:
+        with self._lock:
+            processes = list(self._running.values())
+        for process in processes:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass

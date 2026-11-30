@@ -186,6 +186,13 @@ class DiscordRestClient:
         thread_id = _snowflake(thread_id, "thread id")
         return self._thread(self._request("GET", f"/channels/{thread_id}"))
 
+    def get_channel_guild(self, channel_id: str) -> str:
+        channel_id = _snowflake(channel_id, "channel id")
+        value = self._request("GET", f"/channels/{channel_id}")
+        if not isinstance(value, dict):
+            raise DiscordClientError("Discord API returned an invalid channel")
+        return _snowflake(value.get("guild_id"), "server id")
+
     def set_thread_name(self, thread_id: str, name: str) -> dict[str, Any]:
         thread_id = _snowflake(thread_id, "thread id")
         if not isinstance(name, str) or not 1 <= len(name) <= 100:
@@ -220,10 +227,58 @@ class DiscordRestClient:
         message_id = value.get("id") if isinstance(value, dict) else None
         return _snowflake(message_id, "message id")
 
-    def find_message(self, thread_id: str, marker: str, after_message_id: str | None) -> str | None:
+    def messages_after(self, thread_id: str, after_message_id: str | None,
+                       *, max_messages: int = 1000) -> list[dict[str, Any]]:
+        """Read bounded message history in chronological order for reconnect recovery."""
         thread_id = _snowflake(thread_id, "thread id")
         if after_message_id is not None:
             after_message_id = _snowflake(after_message_id, "message id")
+        if not 1 <= max_messages <= 10_000:
+            raise ValueError("invalid Discord recovery limit")
+        cursor = after_message_id
+        before: str | None = None
+        collected: list[dict[str, Any]] = []
+        while len(collected) < max_messages:
+            query: dict[str, str | int] = {"limit": min(100, max_messages - len(collected))}
+            if cursor:
+                query["after"] = cursor
+            elif before:
+                query["before"] = before
+            page = self._request("GET", f"/channels/{thread_id}/messages", query=query)
+            if not isinstance(page, list):
+                raise DiscordClientError("Discord API returned an invalid message page")
+            parsed: list[dict[str, Any]] = []
+            for item in page:
+                if not isinstance(item, dict):
+                    raise DiscordClientError("Discord API returned an invalid message")
+                message_id = _snowflake(item.get("id"), "message id")
+                if cursor is None or int(message_id) > int(cursor):
+                    parsed.append(item)
+            parsed.sort(key=lambda item: int(item["id"]))
+            if not parsed:
+                break
+            collected.extend(parsed)
+            if after_message_id is None:
+                next_before = parsed[0]["id"]
+                if before == next_before:
+                    raise DiscordClientError("Discord message recovery cursor did not advance")
+                before = next_before
+            else:
+                next_cursor = parsed[-1]["id"]
+                if cursor == next_cursor:
+                    raise DiscordClientError("Discord message recovery cursor did not advance")
+                cursor = next_cursor
+            if len(page) < query["limit"]:
+                break
+        return sorted(collected, key=lambda item: int(item["id"]))
+
+    def find_message(self, thread_id: str, marker: str, after_message_id: str | None,
+                     *, expected_author_id: str | None = None) -> str | None:
+        thread_id = _snowflake(thread_id, "thread id")
+        if after_message_id is not None:
+            after_message_id = _snowflake(after_message_id, "message id")
+        if expected_author_id is not None:
+            expected_author_id = _snowflake(expected_author_id, "bot user id")
         before: str | None = None
         while True:
             query: dict[str, str | int] = {"limit": 100}
@@ -243,7 +298,10 @@ class DiscordRestClient:
                 except ValueError:
                     continue
                 ids.append(message_id)
-                if (after_message_id is None or int(message_id) > int(after_message_id)) and isinstance(content, str) and marker in content:
+                author = value.get("author")
+                if (after_message_id is None or int(message_id) > int(after_message_id)) and isinstance(content, str) and marker in content \
+                        and (expected_author_id is None or isinstance(author, dict)
+                             and author.get("id") == expected_author_id):
                     return message_id
             if len(page) < 100 or not ids:
                 return None

@@ -1,0 +1,462 @@
+"""Issue-scoped routing shared by the CLI and external channel adapters."""
+from __future__ import annotations
+
+import json
+import hashlib
+import os
+import re
+import signal
+import stat
+import uuid
+from datetime import datetime, timezone
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from .conversation_binding import IssueBinding
+from .conversation_identity import IdentityDirectory, _unique_object, read_issue_assignees
+from .conversation_models import ChannelRef, ConversationError, InboundMessage, OutboundMessage
+from .conversation_router import (clear_work_request, explicit_opposition,
+                                  explicit_remote_confirmation, explicit_remote_revocation,
+                                  parse_command, references_another_issue,
+                                  references_another_repository, explicit_followup_request)
+from .conversation_store import IssueConversationStore, redact_text
+from .remote_effects import RemoteEffectGate
+from .process_tree import _birth
+from .supervisor_control import ProjectSupervisorControl
+from .conversation_followups import record_followup
+
+
+class AgentPort(Protocol):
+    def run(self, turn_id: str, command: str, adapter: str, inputs: dict[str, str],
+            artifacts: Path, *, read_only: bool = False,
+            on_start: Any = None, on_finish: Any = None) -> Any: ...
+
+
+@dataclass(frozen=True)
+class ConversationConfig:
+    chat_command: str
+    supervisor_command: str
+    ai_adapter: str
+    supervisor_control_script: str | None = None
+    followups_path: str | None = None
+    creation_step_command: str | None = None
+    creation_command: str | None = None
+    creation_repository: str | None = None
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.chat_command, str) or not isinstance(self.supervisor_command, str)
+                or not re.fullmatch(r"[a-z][a-z0-9-]{2,127}", self.chat_command)
+                or not re.fullmatch(r"[a-z][a-z0-9-]{2,127}", self.supervisor_command)
+                or self.chat_command == self.supervisor_command):
+            raise ConversationError("chat and supervisor commands must be explicit and distinct")
+        if not isinstance(self.ai_adapter, str) or self.ai_adapter not in {"codex", "claude"}:
+            raise ConversationError("unsupported AI adapter")
+        if (self.supervisor_control_script is not None
+                and not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", self.supervisor_control_script)):
+            raise ConversationError("invalid supervisor control script")
+        if (self.followups_path is not None and
+                (not isinstance(self.followups_path, str) or not self.followups_path.endswith(".md")
+                 or "\x00" in self.followups_path)):
+            raise ConversationError("invalid follow-up path")
+        if any(value is not None and (not isinstance(value, str)
+                                      or not re.fullmatch(r"[a-z][a-z0-9-]{2,127}", value))
+               for value in (self.creation_step_command, self.creation_command)):
+            raise ConversationError("invalid creation command")
+        if (self.creation_step_command is None) != (self.creation_command is None):
+            raise ConversationError("creation needs both step and write commands")
+        if self.creation_step_command is None and self.creation_repository is not None:
+            raise ConversationError("creation repository needs the creation commands")
+        if (self.creation_step_command is not None and self.creation_repository is None
+                or self.creation_repository is not None and
+                (not isinstance(self.creation_repository, str)
+                 or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.creation_repository))):
+            raise ConversationError("creation needs a repository")
+
+    @classmethod
+    def load(cls, path: Path) -> "ConversationConfig":
+        try:
+            parent = path.parent.lstat()
+            info = path.lstat()
+            if (not stat.S_ISDIR(parent.st_mode) or parent.st_mode & 0o077
+                    or not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                    or info.st_size > 64 * 1024):
+                raise ConversationError("conversation config must be a private regular file")
+            value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        except (OSError, ValueError, UnicodeError) as exc:
+            raise ConversationError("cannot read conversation configuration") from exc
+        required = {"schema_version", "chat_command", "supervisor_command", "ai_adapter"}
+        if (not isinstance(value, dict) or not required <= set(value)
+                or set(value) - required - {"supervisor_control_script", "followups_path",
+                                                "creation_step_command", "creation_command",
+                                                "creation_repository"}
+                or type(value["schema_version"]) is not int or value["schema_version"] != 1):
+            raise ConversationError("invalid conversation configuration")
+        return cls(value["chat_command"], value["supervisor_command"], value["ai_adapter"],
+                   value.get("supervisor_control_script"), value.get("followups_path"),
+                   value.get("creation_step_command"), value.get("creation_command"),
+                   value.get("creation_repository"))
+
+
+class ConversationService:
+    def __init__(self, worklog_root: Path, identities_path: Path,
+                 config: ConversationConfig, agent: AgentPort):
+        self.worklog_root = worklog_root
+        self.identities_path = identities_path
+        self.config = config
+        self.agent = agent
+
+    @staticmethod
+    def _reply(message: InboundMessage, kind: str, text: str) -> OutboundMessage:
+        digest = hashlib.sha256(message.event_id.encode("utf-8")).hexdigest()
+        return OutboundMessage(message.channel, kind, redact_text(text),
+                               f"turn:{digest}", f"reply:{digest}:{kind}")
+
+    def signal_stop(self, binding: IssueBinding, message: InboundMessage) -> str:
+        """Urgent, authorization-checked cancellation while a worker is busy."""
+        if message.text != "/stop" or binding.adapter != message.channel.adapter:
+            raise ConversationError("invalid stop request")
+        store = IssueConversationStore(self.worklog_root, binding.issue)
+        metadata = read_issue_assignees(binding.issue_path, binding.issue)
+        identities = IdentityDirectory.load(self.identities_path)
+        developer = identities.resolve(message.channel.adapter, message.external_user_id,
+                                       metadata["repository"])
+        if not identities.assignee(developer, metadata):
+            raise ConversationError("only an Assignee may stop this issue turn")
+        state = store.snapshot()
+        active = state["active_work"]
+        if not isinstance(active, dict):
+            if store.cancel_request() is not None:
+                return "recovery-required"
+            raise ConversationError("there is no active issue turn")
+        if (state["owner_channel"] != message.channel.channel_key
+                or active["actor"] != developer.developer_id or active["channel"] != message.channel.channel_key):
+            raise ConversationError("this channel does not own the active turn")
+        pid, ticks = active.get("pid"), active.get("start_ticks")
+        if (type(pid) is not int or type(ticks) is not int or _birth(pid) != str(ticks).encode("ascii")
+                or os.getpgid(pid) != pid):
+            raise ConversationError("active process identity cannot be verified; recovery required")
+        store.request_cancel(active["turn_id"], developer.developer_id)
+        try:
+            RemoteEffectGate(self.worklog_root.parent, self.worklog_root, binding.issue).revoke_current(
+                developer.developer_id)
+        finally:
+            os.killpg(pid, signal.SIGTERM)
+        return "cancellation-requested"
+
+    def advance_handoff(self, issue: int) -> dict[str, Any] | None:
+        store = IssueConversationStore(self.worklog_root, issue)
+        metadata = read_issue_assignees(store.issue_root, issue)
+        identities = IdentityDirectory.load(self.identities_path)
+
+        def allowed(channel: str, actor: str) -> bool:
+            developer = identities.by_developer.get(actor)
+            return bool(developer and developer.may_access(metadata["repository"])
+                        and (channel == "cli" and bool(developer.git_emails)
+                             or any(adapter == channel for adapter, _ in developer.external_accounts))
+                        and identities.assignee(developer, metadata))
+
+        return store.advance(authorize=allowed)
+
+    def _run(self, store: IssueConversationStore, message: InboundMessage, actor: str,
+             command: str, inputs: dict[str, str], *, read_only: bool = False,
+             lock_work: bool = True) -> dict[str, Any]:
+        turn_id = uuid.uuid4().hex
+        if lock_work:
+            store.start_work(message.channel.channel_key, actor, turn_id)
+        try:
+            artifacts = store.state_dir / "artifacts" / turn_id
+            if command == self.config.supervisor_command:
+                inputs = dict(inputs)
+                owner = f"conversation:{message.channel.adapter}:{actor}:{turn_id}"
+                inputs["owner"] = owner
+                inputs["turn_id"] = turn_id
+                store.attach_supervisor_owner(turn_id, owner)
+            result = self.agent.run(turn_id, command, self.config.ai_adapter, inputs, artifacts,
+                                    read_only=read_only,
+                                    on_start=(lambda pid, ticks: store.attach_process(turn_id, pid, ticks))
+                                    if lock_work else None,
+                                    on_finish=(lambda code: store.mark_execution_finished(turn_id, code))
+                                    if lock_work else None)
+            value = result.value if hasattr(result, "value") else result
+            if not isinstance(value, dict):
+                raise ConversationError("AI command returned no structured object")
+        except Exception:
+            if lock_work:
+                try:
+                    self.recover_issue(store.issue)
+                except ConversationError:
+                    pass  # Persist active work for explicit recovery.
+            raise
+        if lock_work:
+            store.finish_work(turn_id)
+            if store.cancel_request() is not None:
+                self.recover_issue(store.issue)
+        return value
+
+    def recover_issue(self, issue: int, *, process_tree_verified_dead: bool = False) -> dict[str, Any]:
+        """Clear a dead turn only after its supervisor assignment is verified."""
+        store = IssueConversationStore(self.worklog_root, issue)
+        state = store.snapshot()
+        active = state["active_work"]
+        cancelled = store.cancel_request()
+        if active is None and cancelled is None:
+            return {"status": "already-clear", "issue": issue}
+        turn_id = active["turn_id"] if active is not None else cancelled["turn_id"]
+        if active is not None:
+            pid, ticks = active.get("pid"), active.get("start_ticks")
+            if type(pid) is int and type(ticks) is int and _birth(pid) == str(ticks).encode("ascii"):
+                raise ConversationError("issue turn process is still alive")
+            if type(pid) is int and "execution_exit_code" not in active and not process_tree_verified_dead:
+                raise ConversationError("process tree completion cannot be proven; manual recovery required")
+        owner = (active.get("supervisor_owner") if active is not None else
+                 cancelled.get("supervisor_owner"))
+        if owner:
+            if self.config.supervisor_control_script is None:
+                raise ConversationError("supervisor control script is not configured; recovery required")
+            control = ProjectSupervisorControl(self.worklog_root.parent, self.worklog_root,
+                                               self.config.supervisor_control_script)
+            assignment = control.inspect(issue)
+            if assignment is not None and (assignment["owner"] != owner or assignment["turn_id"] != turn_id):
+                raise ConversationError("another supervisor owns this issue; recovery required")
+            if assignment is not None and assignment["status"] == "active":
+                control.interrupt_owned(issue, assignment["assignment_id"], owner, turn_id)
+        if active is not None:
+            store.finish_work(turn_id)
+        if cancelled is not None:
+            store.clear_cancel(turn_id)
+        return {"status": "interrupted", "issue": issue, "turn_id": turn_id}
+
+    def handle(self, binding: IssueBinding, message: InboundMessage) -> list[OutboundMessage]:
+        if binding.adapter != message.channel.adapter or binding.conversation_id != message.channel.conversation_id:
+            raise ConversationError("message does not match its issue binding")
+        store = IssueConversationStore(self.worklog_root, binding.issue)
+        try:
+            metadata = read_issue_assignees(binding.issue_path, binding.issue)
+            repository = metadata["repository"]
+        except (OSError, ValueError, KeyError) as exc:
+            raise ConversationError("issue metadata is unavailable or invalid") from exc
+        identities = IdentityDirectory.load(self.identities_path)
+        try:
+            developer = identities.resolve(message.channel.adapter, message.external_user_id, repository)
+        except ConversationError as exc:
+            reason = ("Account non presente nel mapping identità; non puoi pilotare la issue da questo canale."
+                      if str(exc) == "unknown account" else "Account non autorizzato per questo progetto.")
+            return [self._reply(message, "error", reason)]
+        if not store.append_inbound(message, developer.developer_id):
+            previous = store.find_event(message.channel.adapter, message.channel.conversation_id,
+                                        f"{message.event_id}:response")
+            if previous is None:
+                # The prior process may have crashed after recording the inbound
+                # and before executing it. Retrying an operation blindly could
+                # repeat a remote effect, so require explicit recovery.
+                return [self._reply(message, "error", "Turno precedente incompleto: serve recovery manuale.")]
+            return [self._reply(message, previous["kind"], previous["content"])]
+
+        try:
+            if (message.text not in {"/status", "/stop", "/oppose"}
+                    and not message.text.startswith("/revoke ")
+                    and not store.admit_request(developer.developer_id)):
+                result = self._reply(message, "error", "Troppe richieste per questa issue; riprova tra un minuto.")
+            else:
+                result = self._handle_authorized(store, binding, message, metadata, identities, developer)
+        except ConversationError as exc:
+            result = self._reply(message, "error", str(exc))
+        store.append_outbound(message.channel.adapter, message.channel.conversation_id,
+                              event_id=f"{message.event_id}:response", kind=result.kind, content=result.text)
+        return [result]
+
+    def _handle_authorized(self, store: IssueConversationStore, binding: IssueBinding,
+                           message: InboundMessage, metadata: dict[str, Any],
+                           identities: IdentityDirectory, developer: Any) -> OutboundMessage:
+        command = parse_command(message.text)
+        is_assignee = identities.assignee(developer, metadata)
+        owner = store.snapshot()["owner_channel"]
+        if is_assignee and owner is None:
+            store.initialize_owner(message.channel.channel_key)
+            owner = message.channel.channel_key
+        if command and command.name == "help":
+            return self._reply(message, "command_result",
+                               "Comandi: /status, /run [supervised-local|supervised-draft-prs], "
+                               "/take, /oppose, /stop, /approve <riferimento>, "
+                               "/revoke <riferimento>, /help.")
+        if command and command.name == "status":
+            state = store.snapshot()
+            active = "sì" if state["active_work"] else "no"
+            pending = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, binding.issue).status()
+            remote = (f" Conferma {pending['status']}: {pending['effect']} su {pending['target']} per {pending['attempt']} "
+                      f"({pending['request_id']})." if pending else "")
+            missing_assignees = (" Mancano Assignee in issue-metadata.json: "
+                                 "la issue non è pilotabile." if not metadata.get("assignees") else "")
+            return self._reply(message, "command_result",
+                               f"Issue #{binding.issue}. Canale titolare: {state['owner_channel'] or 'nessuno'}. "
+                               f"Lavorazione attiva: {active}. Richieste in coda: {len(state['queue'])}."
+                               f"{remote}{missing_assignees}")
+        if not is_assignee:
+            if command or explicit_opposition(message.text):
+                missing = metadata.get("assignees")
+                reason = ("Mancano Assignee in issue-metadata.json."
+                          if not missing else "Non sei autorizzato a pilotare questa issue: "
+                          "non risulti tra gli Assignee in issue-metadata.json.")
+                return self._reply(message, "error", reason)
+            # A mapped observer may ask an informational question through the read-only command.
+            return self._discuss(store, binding, message, developer.developer_id,
+                                 metadata["repository"], may_operate=False)
+        gate = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, binding.issue)
+        current_effect = gate.status()
+        revocation = (command.argument if command and command.name == "revoke" else
+                      current_effect["request_id"] if current_effect and current_effect["status"] in {"pending", "approved"}
+                      and explicit_remote_revocation(message.text, current_effect) else None)
+        if revocation is not None:
+            revoked = gate.revoke(revocation, developer.developer_id)
+            return self._reply(message, "command_result",
+                               f"Revocata la conferma {revoked['effect']} per issue #{binding.issue}, "
+                               f"{revoked['attempt']}, riferimento {revocation}.")
+        pending = gate.pending()
+        reference = (command.argument if command and command.name == "approve" else
+                     pending["request_id"] if pending and explicit_remote_confirmation(message.text, pending) else None)
+        if reference is not None:
+            if pending is None or reference != pending["request_id"]:
+                raise ConversationError("Nessuna conferma remota pendente con questo riferimento.")
+            approved = gate.approve(reference, developer.developer_id)
+            return self._reply(message, "command_result",
+                               f"Confermato {approved['effect']} per issue #{binding.issue}, "
+                               f"{approved['attempt']}, riferimento {reference}.")
+        if command and command.name == "take":
+            change = store.request_take(message.channel.channel_key, developer.developer_id)
+            if change["status"] in {"owner", "already-owner"}:
+                return self._reply(message, "handoff_result", "Questo canale ha già il bastone della issue.")
+            if change["status"] == "queued":
+                return self._reply(message, "handoff_result",
+                                   f"Richiesta di cambio in coda (posizione {change['position']}); "
+                                   "è in corso una lavorazione o un'altra richiesta. Riceverai un aggiornamento.")
+            return self._reply(message, "handoff_request",
+                               "Richiesta di cambio inviata al canale titolare. "
+                               "Può opporsi entro 10 secondi; riceverai un aggiornamento.")
+        if (command and command.name == "oppose") or explicit_opposition(message.text):
+            store.oppose(message.channel.channel_key)
+            return self._reply(message, "handoff_result", "Cambio di canale annullato per opposizione.")
+        if owner != message.channel.channel_key:
+            return self._reply(message, "error",
+                               f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name == "run":
+            return self._supervise(store, binding, message, developer.developer_id,
+                                   command.argument or "supervised-local")
+        if command and command.name == "stop":
+            outcome = self.signal_stop(binding, message)
+            return self._reply(message, "command_result",
+                               "Interruzione richiesta; verifica dell'assegnazione necessaria."
+                               if outcome == "cancellation-requested" else
+                               "La lavorazione è stata interrotta; serve recovery dell'assegnazione.")
+        if command and command.name in {"stop", "approve", "revoke"}:
+            return self._reply(message, "error", "Nessuna richiesta attiva compatibile con questo comando.")
+        pending_input = store.get_pending()
+        if pending_input is not None:
+            if pending_input.get("kind") != "supervisor_input" or pending_input.get("issue") != binding.issue:
+                raise ConversationError("invalid pending supervisor input")
+            question_at = datetime.fromisoformat(pending_input["question_at"].replace("Z", "+00:00"))
+            received_at = datetime.fromisoformat(message.received_at.replace("Z", "+00:00"))
+            if received_at < question_at:
+                return self._reply(message, "input_request",
+                                   "Questo messaggio precede la domanda pendente; rispondi di nuovo.")
+            missing = pending_input["missing_inputs"]
+            if not isinstance(missing, list) or len(missing) != 1 or not isinstance(missing[0], str):
+                return self._reply(message, "input_request",
+                                   "Ci sono più dati da chiarire: usa il CLI della issue per specificarli uno alla volta.")
+            key = missing[0]
+            if any(token in key.casefold() for token in ("authoriz", "approv", "publish", "submit")):
+                return self._reply(message, "input_request",
+                                   "Una conferma remota richiede la richiesta specifica dell'effetto e il suo riferimento.")
+            answer = message.text.strip()
+            if answer.startswith(f"{key}="):
+                answer = answer[len(key) + 1:].strip()
+            if not answer or len(answer) > 4000 or answer.startswith("/") or "?" in answer:
+                return self._reply(message, "input_request", f"Specifica il valore di {missing[0]}.")
+            return self._supervise(store, binding, message, developer.developer_id,
+                                   pending_input["profile"], {missing[0]: answer})
+        return self._discuss(store, binding, message, developer.developer_id,
+                             metadata["repository"], may_operate=True)
+
+    def _supervise(self, store: IssueConversationStore, binding: IssueBinding,
+                   message: InboundMessage, actor: str, profile: str,
+                   overrides: dict[str, str] | None = None) -> OutboundMessage:
+        inputs = {"issue": str(binding.issue), "profile": profile,
+                  }
+        if overrides:
+            inputs["input_overrides"] = json.dumps(overrides, ensure_ascii=False)
+        value = self._run(store, message, actor, self.config.supervisor_command, inputs)
+        if value.get("issue") != binding.issue or value.get("profile") != profile:
+            raise ConversationError("supervisor returned another issue or profile")
+        status = value.get("status")
+        reason = value.get("reason")
+        if not isinstance(reason, str) or not reason:
+            raise ConversationError("invalid supervisor reason")
+        if status == "input-required":
+            missing = value.get("missing_inputs")
+            if not isinstance(missing, list) or not missing or any(not isinstance(item, str) for item in missing):
+                raise ConversationError("supervisor returned invalid missing inputs")
+            store.set_pending({"schema_version": 1, "issue": binding.issue, "kind": "supervisor_input",
+                               "profile": profile, "missing_inputs": missing,
+                               "question_at": datetime.now(timezone.utc).isoformat()})
+            return self._reply(message, "input_request",
+                               f"{reason}\nDati richiesti: {', '.join(missing)}.")
+        if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs", "handoff-required", "blocked",
+                          "incomplete", "policy-violation"}:
+            raise ConversationError("invalid supervisor status")
+        if ((status == "completed-local" and profile != "supervised-local")
+                or (status == "completed-draft-prs" and profile != "supervised-draft-prs")
+                or value.get("missing_inputs") not in (None, [])):
+            raise ConversationError("supervisor status does not match the requested profile")
+        store.set_pending(None)
+        return self._reply(message, "workflow_result", reason[:64_000])
+
+    def _discuss(self, store: IssueConversationStore, binding: IssueBinding,
+                 message: InboundMessage, actor: str, repository: str,
+                 *, may_operate: bool) -> OutboundMessage:
+        history = store.history(message.channel.adapter, message.channel.conversation_id, limit=24)
+        context = [{"role": "developer" if item.get("direction") == "inbound" else "assistant",
+                    "content": item.get("content", "")} for item in history[-12:]]
+        value = self._run(store, message, actor, self.config.chat_command,
+                          {"issue": str(binding.issue), "repository": repository,
+                           "developer_message": message.text,
+                           "conversation_context": json.dumps(context, ensure_ascii=False),
+                           "developer_id": actor}, read_only=True, lock_work=may_operate)
+        status, response, proposed = value.get("status"), value.get("response"), value.get("proposed_action")
+        if not isinstance(status, str) or status not in {"answered", "clarification-required", "out-of-project", "out-of-issue", "action-proposed"}:
+            raise ConversationError("invalid chat classification")
+        if not isinstance(response, str) or not response.strip():
+            raise ConversationError("chat command returned no response")
+        if status == "out-of-project":
+            return self._reply(message, "assistant_response",
+                               "Questa richiesta è fuori dal progetto della issue e non posso eseguirla qui.")
+        if status == "out-of-issue":
+            if (may_operate and isinstance(proposed, dict) and proposed.get("kind") == "record_followup"
+                    and explicit_followup_request(message.text)):
+                if self.config.followups_path is None:
+                    return self._reply(message, "error", "Il file dei follow-up non è configurato.")
+                path = Path(self.config.followups_path)
+                if not path.is_absolute():
+                    path = self.worklog_root.parent / path
+                record_followup(path, issue=binding.issue, actor=actor,
+                                source_event=message.event_id, text=message.text)
+                return self._reply(message, "command_result",
+                                   "Follow-up registrato nel file configurato. Nessun lavoro separato è stato avviato.")
+            return self._reply(message, "assistant_response",
+                               "Questo lavoro è distinto dalla issue del thread. Posso solo fornirti "
+                               "informazioni; un Assignee può chiedere di annotarlo come follow-up.")
+        if status == "action-proposed" and proposed is not None:
+            if not may_operate:
+                return self._reply(message, "error",
+                                   "Non sei autorizzato a pilotare questa issue: "
+                                   "non risulti tra gli Assignee in issue-metadata.json.")
+            profile = proposed.get("profile") if isinstance(proposed, dict) else None
+            if (isinstance(proposed, dict) and proposed.get("kind") == "run_supervisor"
+                    and profile in {"supervised-local", "supervised-draft-prs"}
+                    and (profile != "supervised-draft-prs" or "supervised-draft-prs" in message.text)
+                    and proposed.get("issue", binding.issue) == binding.issue
+                    and not references_another_issue(message.text, binding.issue)
+                    and not references_another_repository(message.text, repository)
+                    and clear_work_request(message.text)):
+                return self._supervise(store, binding, message, actor, profile)
+            response += "\nPer avviare il lavoro sulla issue usa /run con il profilo desiderato."
+        return self._reply(message, "assistant_response", response[:64_000])
