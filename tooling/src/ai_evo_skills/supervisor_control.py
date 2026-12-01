@@ -18,9 +18,11 @@ class ProjectSupervisorControl:
             raise ConversationError("invalid supervisor control script path")
         self.project_root = project_root.resolve(strict=True)
         self.worklog_root = worklog_root.resolve(strict=True)
-        self.script = self.project_root / script
+        catalog_link = self.project_root / ".ai-evo-prj"
+        catalog_root = catalog_link.resolve(strict=True) if catalog_link.exists() else self.project_root
+        self.script = catalog_root / script
         if (self.script.is_symlink() or not self.script.is_file() or not os.access(self.script, os.X_OK)
-                or not self.script.resolve(strict=True).is_relative_to(self.project_root)):
+                or not self.script.resolve(strict=True).is_relative_to(catalog_root)):
             raise ConversationError("supervisor control script is unavailable or unsafe")
 
     def _call(self, *arguments: str) -> dict[str, Any]:

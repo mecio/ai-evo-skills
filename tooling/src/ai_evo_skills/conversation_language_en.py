@@ -55,6 +55,8 @@ EXACT = {
         "Stop requested. Reconciliation is required before the turn can be declared stopped.",
     "Richiesta di acquisizione ricevuta e in coda: è in corso una lavorazione o ci sono messaggi precedenti. Riceverai l'esito nell'ordine di arrivo.":
         "Ownership request received and queued: work or earlier messages are pending. You will receive the result in arrival order.",
+    "Richiesta di lavorazione ricevuta. Verifico autorizzazioni e contesto; seguirà l'esito del turno o un errore.":
+        "Work request received. I will check authorization and context; a result or error will follow.",
 }
 
 

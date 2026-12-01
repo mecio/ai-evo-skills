@@ -610,6 +610,27 @@ elif sys.argv[1] == 'interrupt-owned':
         self.assertEqual("interrupted", control.interrupt_owned(
             42, "run-001", assignment["supervisor"], "turn-1")["status"])
 
+    def test_supervisor_control_uses_catalog_link_with_external_worklog(self) -> None:
+        project = self.root / "linked-project"
+        catalog = self.root / "catalog"
+        worklog = self.root / "shared-worklog"
+        project.mkdir()
+        (worklog / "issue-42").mkdir(parents=True)
+        scripts = catalog / "scripts"
+        scripts.mkdir(parents=True)
+        script = scripts / "fake-supervisor"
+        script.write_text("""#!/usr/bin/env python3
+import json
+print(json.dumps({'schema_version': 1, 'issue': 42, 'status': 'unassigned',
+                  'assignment_id': None, 'owner': None, 'supervisor': None,
+                  'profile': None, 'turn_id': None}))
+""")
+        script.chmod(0o700)
+        (project / ".ai-evo-prj").symlink_to(catalog, target_is_directory=True)
+        (project / ".ai-evo-work").symlink_to(worklog, target_is_directory=True)
+        control = ProjectSupervisorControl(project, worklog, "scripts/fake-supervisor")
+        self.assertIsNone(control.inspect(42))
+
     def test_followup_requires_explicit_request_and_is_idempotent(self) -> None:
         path = self.root / "OPEN-FOLLOWUPS.md"
         self.assertTrue(explicit_followup_request("Annota nel follow-up questa attività"))
@@ -723,6 +744,15 @@ else:
         service = Service()
         bridge = DiscordGatewayBridge(self.root, parent, guild, Rest(), service)
         bridge.bot_user_id = "66666666666666666"
+        run_raw = {**raw, "guild_id": guild, "channel_id": thread,
+                   "content": "!run supervised-branch-only"}
+        acknowledgment = bridge.run_acknowledgement(run_raw)
+        self.assertIsNotNone(acknowledgment)
+        self.assertIn("Work request received", acknowledgment.text)
+        self.assertEqual(acknowledgment.idempotency_key,
+                         bridge.run_acknowledgement(run_raw).idempotency_key)
+        self.assertIsNone(bridge.run_acknowledgement({**run_raw, "author": {
+            "id": "66666666666666666", "bot": True}}))
         recovered = bridge.recover()
         self.assertEqual(0, len(recovered))
         self.assertEqual(raw["id"], self.store.inbound_cursor("discord", thread))
@@ -732,6 +762,31 @@ else:
         self.assertEqual([later["id"]], service.messages)
         self.assertEqual(later["id"], self.store.inbound_cursor("discord", thread))
         self.assertEqual([], bridge.recover())
+
+    def test_gateway_notification_skips_other_issue_with_missing_metadata(self) -> None:
+        parent, guild = "22222222222222222", "11111111111111111"
+        (self.root / "issue-41/discord").mkdir(parents=True)
+        (self.root / "issue-42/discord").mkdir(parents=True)
+        for issue in (41, 42):
+            state = {"schema_version": 1, "issue": issue, "thread": {
+                "id": str(33333333333333300 + issue), "channel_id": parent, "name": f"issue-{issue}",
+                "archived": False, "locked": False, "confirmed_at": "2026-11-30T12:00:00Z"}}
+            (self.root / f"issue-{issue}/discord/state.json").write_text(json.dumps(state))
+
+        class Service:
+            def __init__(self):
+                self.seen = []
+
+            def advance_handoff(self, issue):
+                self.seen.append(issue)
+                if issue == 41:
+                    raise ConversationError("issue metadata is missing")
+
+        service = Service()
+        bridge = DiscordGatewayBridge(self.root, parent, guild, object(), service)
+        bridge.bot_user_id = "66666666666666666"
+        bridge.tick_handoffs()
+        self.assertEqual([41, 42], service.seen)
 
     def test_gateway_parent_creation_uses_separate_cursor_and_skips_old_history(self) -> None:
         parent, guild = "22222222222222222", "11111111111111111"

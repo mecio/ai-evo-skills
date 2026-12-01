@@ -1818,7 +1818,7 @@ def cmd_conversation_recover(args: argparse.Namespace) -> None:
     directory = root / "conversations"
     config = ConversationConfig.load(directory / "config.json")
     service = ConversationService(root, directory / "identities.json", config,
-                                  CatalogAgentRunner(project))
+                                  CatalogAgentRunner(project), ConversationContexts(project, root))
     print(json.dumps(service.recover_issue(args.issue,
                                           process_tree_verified_dead=args.process_tree_verified_dead),
                      ensure_ascii=False, sort_keys=True))

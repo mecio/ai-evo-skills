@@ -231,7 +231,8 @@ class ConversationService:
         if owner:
             if self.config.supervisor_control_script is None:
                 raise ConversationError("supervisor control script is not configured; recovery required")
-            control = ProjectSupervisorControl(self.worklog_root.parent, self.worklog_root,
+            project = self.contexts.project if self.contexts is not None else self.worklog_root.parent
+            control = ProjectSupervisorControl(project, self.worklog_root,
                                                self.config.supervisor_control_script)
             assignment = control.inspect(issue)
             if assignment is not None and (assignment["owner"] != owner or assignment["turn_id"] != turn_id):
