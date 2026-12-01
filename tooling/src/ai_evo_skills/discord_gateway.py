@@ -35,7 +35,8 @@ class DiscordGatewayBridge:
         self.bot_user_id: str | None = None
         self._announced: set[str] = set()
         self.creation = (IssueCreationService(worklog_root, service.identities_path,
-                                              service.config, service.agent)
+                                              service.config, service.agent,
+                                              getattr(service, "contexts", None))
                          if getattr(getattr(service, "config", None), "creation_step_command", None)
                          else None)
         self.parent_cursor_path = worklog_root / "conversations" / "creation" / "parent-cursor.json"
@@ -307,7 +308,9 @@ class DiscordGatewayBridge:
                         await asyncio.to_thread(self.sink.send, acknowledgement)
                 except (ConversationError, DiscordClientError, OSError):
                     pass
-            elif (command_text in {"/status", "/oppose", "/help", "/language en", "/language it"}
+            elif (command_text in {"/status", "/oppose", "/help", "/context",
+                                   "/language en", "/language it"}
+                  or command_text.startswith("/context ")
                   or command_text.startswith(("/approve ", "/revoke "))):
                 try:
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)

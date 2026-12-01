@@ -508,6 +508,7 @@ def format_issue_starter(issue: int, title: str, description: str,
                          metadata: IssueMetadata | None) -> str:
     lines = _issue_intro(issue, title, description, metadata)
     lines.append("Choose the conversation language with !language en|it (default: en).")
+    lines.append("Choose the issue checkout with !context, then !context <id> before starting work.")
     fixed = "\n".join((lines[0], *lines[2:]))
     available = max(0, 2000 - len(fixed) - 1)
     rendered_description = lines[1][:available].rstrip()

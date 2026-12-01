@@ -67,7 +67,11 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
         value = load_strict_yaml(index.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ConversationSetupError(f"cannot read catalog conversation index: {index}: {exc}") from exc
-    if (not isinstance(value, dict) or set(value) != {"schema_version", "commands", "supervisor_control_script"}
+    required = {"schema_version", "commands", "supervisor_control_script"}
+    optional = {"context_probe_script", "context_probe_protocol"}
+    if (not isinstance(value, dict) or not required <= set(value)
+            or set(value) - required - optional
+            or ("context_probe_script" in value) != ("context_probe_protocol" in value)
             or type(value["schema_version"]) is not int or value["schema_version"] != 1
             or not isinstance(value["commands"], dict)
             or set(value["commands"]) != {"issue_discussion", "issue_supervision"}):
@@ -99,6 +103,15 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
     script = project / ".ai-evo-prj" / control
     if script.is_symlink() or not script.is_file() or not os.access(script, os.X_OK):
         raise ConversationSetupError(f"catalog supervisor control script is unavailable: {script}")
+    if "context_probe_script" in value:
+        probe_script = value["context_probe_script"]
+        if (type(value["context_probe_protocol"]) is not int or value["context_probe_protocol"] != 1
+                or not isinstance(probe_script, str)
+                or not re.fullmatch(r"scripts/[A-Za-z0-9_.-]+", probe_script)):
+            raise ConversationSetupError(f"invalid catalog context probe reference in {index}")
+        probe_path = project / ".ai-evo-prj" / probe_script
+        if probe_path.is_symlink() or not probe_path.is_file() or not os.access(probe_path, os.X_OK):
+            raise ConversationSetupError(f"catalog context probe is unavailable: {probe_path}")
     return chat, supervisor, control
 
 

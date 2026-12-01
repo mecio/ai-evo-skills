@@ -21,8 +21,13 @@ def parse_command(text: str) -> LocalCommand | None:
     """Return None for natural language, including text merely resembling slash commands."""
     if not isinstance(text, str) or not text.startswith("/"):
         return None
-    if text in {"/status", "/stop", "/take", "/help", "/oppose"}:
+    if text in {"/status", "/stop", "/take", "/help", "/oppose", "/context"}:
         return LocalCommand(text[1:])
+    if text.startswith("/context "):
+        value = text[9:]
+        if not REFERENCE.fullmatch(value):
+            raise ConversationError("invalid /context identifier")
+        return LocalCommand("context", value)
     if text.startswith("/language"):
         if text in {"/language en", "/language it"}:
             return LocalCommand("language", text[10:])

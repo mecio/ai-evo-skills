@@ -50,6 +50,7 @@ from .conversation_identity import IdentityDirectory
 from .conversation_crypto import encrypt_identities, decrypt_identities
 from .conversation_models import ChannelRef, ConversationError, InboundMessage
 from .conversation_service import ConversationConfig, ConversationService
+from .conversation_context import ConversationContexts
 from .conversation_setup import ConversationSetupError, guided_setup as guided_conversation_setup
 from .conversation_language import translate
 from .conversation_store import IssueConversationStore
@@ -1678,7 +1679,7 @@ def cmd_conversation_cli(args: argparse.Namespace) -> None:
     directory = root / "conversations"
     config = ConversationConfig.load(directory / "config.json")
     service = ConversationService(root, directory / "identities.json", config,
-                                  CatalogAgentRunner(project))
+                                  CatalogAgentRunner(project), ConversationContexts(project, root))
     binding = IssueBinding(args.issue, worklog.path, "cli", f"issue-{args.issue}")
     channel = ChannelRef("cli", binding.conversation_id)
 
@@ -1752,7 +1753,8 @@ def cmd_conversation_discord_run(_: argparse.Namespace) -> None:
     parent_id = discord_config["channel_id"]
     guild_id = client.get_channel_guild(parent_id)
     runner = CatalogAgentRunner(project)
-    service = ConversationService(root, directory / "identities.json", config, runner)
+    service = ConversationService(root, directory / "identities.json", config, runner,
+                                  ConversationContexts(project, root))
     previous_term = signal.getsignal(signal.SIGTERM)
 
     def terminate_bridge(_signum: int, _frame: Any) -> None:
@@ -1790,6 +1792,23 @@ def cmd_conversation_lifecycle(args: argparse.Namespace) -> None:
         value = lifecycle.stop()
     else:
         raise EvoError("unknown conversation lifecycle command")
+    print(json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
+def cmd_conversation_context_verify(args: argparse.Namespace) -> None:
+    project = Path(args.repository_root).resolve(strict=True)
+    root = resolve_worklog_root(project)
+    context = ConversationContexts(project, root)
+    if (args.issue is None) == (args.draft_id is None):
+        raise EvoError("pass exactly one of --issue or --draft-id")
+    if args.issue is not None:
+        value = context.verify_issue(args.issue, args.worklog_session_name,
+                                     args.expected_coordinator_root,
+                                     args.expected_context_id, args.expected_trunk_ref)
+    else:
+        value = context.verify_draft(args.draft_id, args.worklog_session_name,
+                                     args.expected_coordinator_root,
+                                     args.expected_context_id, args.expected_trunk_ref)
     print(json.dumps(value, ensure_ascii=False, sort_keys=True))
 
 
@@ -2568,6 +2587,17 @@ def parser() -> argparse.ArgumentParser:
     conversation_recover.add_argument("--process-tree-verified-dead", action="store_true",
                                       help="manual assertion after verifying all native child processes have exited")
     conversation_recover.set_defaults(func=cmd_conversation_recover)
+    context = conversations_sub.add_parser("context", help="verify a private conversation checkout binding")
+    context_sub = context.add_subparsers(dest="context_command", required=True)
+    context_verify = context_sub.add_parser("verify", help="check the bound checkout before a catalog step")
+    context_verify.add_argument("--repository-root", required=True)
+    context_verify.add_argument("--issue", type=int)
+    context_verify.add_argument("--draft-id")
+    context_verify.add_argument("--worklog-session-name", default="")
+    context_verify.add_argument("--expected-coordinator-root", required=True)
+    context_verify.add_argument("--expected-context-id", required=True)
+    context_verify.add_argument("--expected-trunk-ref", required=True)
+    context_verify.set_defaults(func=cmd_conversation_context_verify)
     identities = conversations_sub.add_parser("identities", help="encrypt or decrypt the private identity map")
     identity_sub = identities.add_subparsers(dest="identity_action", required=True)
     for action in ("encrypt", "decrypt"):

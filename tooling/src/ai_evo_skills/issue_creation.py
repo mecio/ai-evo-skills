@@ -16,6 +16,7 @@ from .conversation_store import _private_directory, _read_json, _write_json, red
 from .conversation_store import IssueConversationStore
 from .worklog_paths import locate_issue_worklog
 from .conversation_language import translate
+from .conversation_context import ConversationContexts
 
 
 _APPROVE_TEXT = re.compile(r"\b(?:approvo|confermo|approve)\b.{0,80}\b(?:bozza|testo|titolo|descrizione|contenuto|draft)\b", re.IGNORECASE)
@@ -28,12 +29,14 @@ _STAGES = {"question", "draft-review", "creation-approval", "ready", "cancelled"
 
 
 class IssueCreationService:
-    def __init__(self, worklog_root: Path, identities_path: Path, config: Any, agent: Any):
+    def __init__(self, worklog_root: Path, identities_path: Path, config: Any, agent: Any,
+                 contexts: ConversationContexts | None = None):
         self.worklog_root = worklog_root
         self.root = worklog_root / "conversations" / "creation"
         self.identities_path = identities_path
         self.config = config
         self.agent = agent
+        self.contexts = contexts
 
     def _reply(self, message: InboundMessage, text: str) -> OutboundMessage:
         key = hashlib.sha256(message.event_id.encode()).hexdigest()
@@ -114,18 +117,28 @@ class IssueCreationService:
             return ([self._reply(message, "Non sei autorizzato a creare issue da questo canale.")]
                     if _TRIGGER.search(message.text) else [])
         _private_directory(self.root)
-        key = hashlib.sha256(f"{repository}:{developer.developer_id}".encode()).hexdigest()[:32]
+        legacy_key = hashlib.sha256(f"{repository}:{developer.developer_id}".encode()).hexdigest()[:32]
+        key = hashlib.sha256(
+            f"{repository}:{developer.developer_id}:{message.channel.channel_key}".encode()).hexdigest()[:32]
         path = self.root / f"{key}.json"
+        legacy_path = self.root / f"{legacy_key}.json"
+        if not path.exists() and legacy_path.exists():
+            legacy = _read_json(legacy_path)
+            if legacy is not None and legacy.get("status") in {"dialogue", "creating"}:
+                raise ConversationError("legacy issue draft needs reconciliation before a new conversation")
         lock_path = self.root / f"{key}.lock"
         descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "a+") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             current = _read_json(path) or {"schema_version": 1, "repository": repository,
                                            "actor": developer.developer_id, "status": "idle",
+                                           "draft_id": None,
                                            "context": None, "last_event": None,
                                            "last_response": None, "result": None}
-            if (set(current) != {"schema_version", "repository", "actor", "status", "context",
-                                "last_event", "last_response", "result"}
+            if (set(current) not in ({"schema_version", "repository", "actor", "status", "context",
+                                     "last_event", "last_response", "result"},
+                                    {"schema_version", "repository", "actor", "status", "draft_id",
+                                     "context", "last_event", "last_response", "result"})
                     or current.get("schema_version") != 1 or current.get("repository") != repository
                     or current.get("actor") != developer.developer_id
                     or current.get("status") not in {"idle", "dialogue", "creating", "created", "cancelled"}
@@ -147,14 +160,53 @@ class IssueCreationService:
                     return []
                 current = {"schema_version": 1, "repository": repository,
                            "actor": developer.developer_id, "status": "dialogue", "context": None,
+                           "draft_id": uuid.uuid4().hex,
                            "last_event": None, "last_response": None, "result": None}
+            if self.contexts is not None:
+                if current.get("draft_id") is None:
+                    current["draft_id"] = uuid.uuid4().hex
+                draft_id = current["draft_id"]
+                if message.text == "/context" or message.text.startswith("/context "):
+                    requested = message.text[9:] if message.text.startswith("/context ") else None
+                    if requested is not None:
+                        try:
+                            binding = self.contexts.choose_draft(draft_id, requested,
+                                                                 developer.developer_id,
+                                                                 message.channel.channel_key, repository)
+                        except ConversationError as exc:
+                            response = str(exc)
+                        else:
+                            response = f"Contesto bozza: {binding['context_id']}. Descrivi ora la issue."
+                    else:
+                        choices = ", ".join(item["context_id"] for item in self.contexts.candidates())
+                        response = f"Contesti disponibili: {choices or 'nessuno'}. Usa /context <id>."
+                    current["last_event"] = message.event_id
+                    current["last_response"] = response
+                    _write_json(path, current)
+                    return [self._reply(message, response)]
+                binding = self.contexts.bound_draft(draft_id)
+                if binding is None:
+                    choices = ", ".join(item["context_id"] for item in self.contexts.candidates())
+                    response = f"Scegli il contesto della bozza: {choices or 'nessuno'}. Usa /context <id>."
+                    current["last_event"] = message.event_id
+                    current["last_response"] = response
+                    _write_json(path, current)
+                    return [self._reply(message, response)]
+                if binding["repository"] != repository:
+                    raise ConversationError("draft context belongs to another repository")
+                execution_root = Path(binding["coordinator_root"])
+            else:
+                execution_root = None
             turn_id = uuid.uuid4().hex
             inputs = {"developer_message": message.text,
                       "draft_context": json.dumps(current["context"] or {}, ensure_ascii=False),
                       "response_language": message.language}
             artifacts = self.root / "artifacts" / key / turn_id
             result = self.agent.run(turn_id, self.config.creation_step_command, self.config.ai_adapter,
-                                    inputs, artifacts, read_only=True)
+                                    inputs, artifacts, read_only=True,
+                                    **({"project_root": execution_root,
+                                        "conversation_required": True,
+                                        "conversation_draft_id": draft_id} if execution_root else {}))
             value = result.value if hasattr(result, "value") else result
             self._validate_step(value, current, message.text)
             response = value["response"]
@@ -168,7 +220,10 @@ class IssueCreationService:
                 create_id = uuid.uuid4().hex
                 created = self.agent.run(create_id, self.config.creation_command, self.config.ai_adapter,
                                          {"issue_draft": json.dumps(value["approved_draft"], ensure_ascii=False)},
-                                         self.root / "artifacts" / key / create_id)
+                                         self.root / "artifacts" / key / create_id,
+                                         **({"project_root": execution_root,
+                                             "conversation_required": True,
+                                             "conversation_draft_id": draft_id} if execution_root else {}))
                 output = created.value if hasattr(created, "value") else created
                 draft = value["approved_draft"]
                 if (not isinstance(output, dict) or set(output) != {"schema_version", "number", "url", "title", "body"}
@@ -179,6 +234,9 @@ class IssueCreationService:
                     raise ConversationError("issue creation result is uncertain; manual reconciliation required")
                 current["result"] = output
                 current["status"] = "created"
+                if self.contexts is not None:
+                    self.contexts.promote_draft(current["draft_id"], output["number"],
+                                                developer.developer_id, message.channel.channel_key)
                 worklog = locate_issue_worklog(self.worklog_root, output["number"])
                 if worklog is not None and worklog.active:
                     IssueConversationStore(self.worklog_root, output["number"]).initialize_owner(

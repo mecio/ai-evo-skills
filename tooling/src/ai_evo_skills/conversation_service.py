@@ -26,12 +26,16 @@ from .process_tree import _birth
 from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
 from .conversation_language import translate
+from .conversation_context import ConversationContexts
 
 
 class AgentPort(Protocol):
     def run(self, turn_id: str, command: str, adapter: str, inputs: dict[str, str],
             artifacts: Path, *, read_only: bool = False,
-            on_start: Any = None, on_finish: Any = None) -> Any: ...
+            on_start: Any = None, on_finish: Any = None,
+            project_root: Path | None = None,
+            conversation_required: bool = False,
+            conversation_draft_id: str | None = None) -> Any: ...
 
 
 @dataclass(frozen=True)
@@ -101,11 +105,13 @@ class ConversationConfig:
 
 class ConversationService:
     def __init__(self, worklog_root: Path, identities_path: Path,
-                 config: ConversationConfig, agent: AgentPort):
+                 config: ConversationConfig, agent: AgentPort,
+                 contexts: ConversationContexts | None = None):
         self.worklog_root = worklog_root
         self.identities_path = identities_path
         self.config = config
         self.agent = agent
+        self.contexts = contexts
 
     @staticmethod
     def _reply(message: InboundMessage, kind: str, text: str) -> OutboundMessage:
@@ -163,6 +169,12 @@ class ConversationService:
              command: str, inputs: dict[str, str], *, read_only: bool = False,
              lock_work: bool = True) -> dict[str, Any]:
         turn_id = uuid.uuid4().hex
+        execution_root = None
+        if self.contexts is not None:
+            selected = self.contexts.bound_issue(store.issue)
+            if selected is None:
+                raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+            execution_root = Path(selected["coordinator_root"])
         if lock_work:
             store.start_work(message.channel.channel_key, actor, turn_id)
         try:
@@ -173,12 +185,16 @@ class ConversationService:
                 inputs["owner"] = owner
                 inputs["turn_id"] = turn_id
                 store.attach_supervisor_owner(turn_id, owner)
+            run_options = {"read_only": read_only,
+                           "on_start": (lambda pid, ticks: store.attach_process(turn_id, pid, ticks))
+                           if lock_work else None,
+                           "on_finish": (lambda code: store.mark_execution_finished(turn_id, code))
+                           if lock_work else None}
+            if execution_root is not None:
+                run_options["project_root"] = execution_root
+                run_options["conversation_required"] = True
             result = self.agent.run(turn_id, command, self.config.ai_adapter, inputs, artifacts,
-                                    read_only=read_only,
-                                    on_start=(lambda pid, ticks: store.attach_process(turn_id, pid, ticks))
-                                    if lock_work else None,
-                                    on_finish=(lambda code: store.mark_execution_finished(turn_id, code))
-                                    if lock_work else None)
+                                    **run_options)
             value = result.value if hasattr(result, "value") else result
             if not isinstance(value, dict):
                 raise ConversationError("AI command returned no structured object")
@@ -284,9 +300,27 @@ class ConversationService:
             owner = message.channel.channel_key
         if command and command.name == "help":
             return self._reply(message, "command_result",
-                               "Comandi: /status, /run [supervised-local|supervised-draft-prs], "
+                               "Comandi: /status, /context [id], /run [supervised-local|supervised-draft-prs], "
                                "/take, /oppose, /stop, /approve <riferimento>, "
                                "/revoke <riferimento>, /language en|it, /help.")
+        if command and command.name == "context":
+            if self.contexts is None:
+                return self._reply(message, "error", "La scelta del contesto non è configurata.")
+            if command.argument is None:
+                current = self.contexts.bound_issue(binding.issue)
+                choices = self.contexts.candidates()
+                names = ", ".join(item["context_id"] for item in choices) or "nessuno"
+                return self._reply(message, "command_result",
+                                   f"Contesto issue #{binding.issue}: "
+                                   f"{current['context_id'] if current else 'da scegliere'}. "
+                                   f"Disponibili: {names}. Usa /context <id> per scegliere.")
+            if not is_assignee or owner != message.channel.channel_key:
+                return self._reply(message, "error", "Solo l'Assignee titolare può scegliere il contesto.")
+            selected = self.contexts.choose_issue(binding.issue, command.argument,
+                                                  developer.developer_id, message.channel.channel_key)
+            return self._reply(message, "command_result",
+                               f"Contesto issue #{binding.issue}: {selected['context_id']} "
+                               f"({selected['trunk_ref']}).")
         if command and command.name == "status":
             state = store.snapshot()
             active = "sì" if state["active_work"] else "no"

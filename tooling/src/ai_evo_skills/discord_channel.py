@@ -10,9 +10,9 @@ from .conversation_models import ChannelRef, ConversationError, InboundMessage, 
 from .discord_client import DiscordRestClient
 
 
-_COMMAND = re.compile(r"^!(status|run|take|oppose|stop|approve|revoke|language|help|new-issue)(?=\s|$)")
+_COMMAND = re.compile(r"^!(status|run|take|oppose|stop|approve|revoke|language|context|help|new-issue)(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(
-    r"(?<![A-Za-z0-9_])/(status|run|take|oppose|stop|approve|revoke|language|help|new-issue)\b"
+    r"(?<![A-Za-z0-9_])/(status|run|take|oppose|stop|approve|revoke|language|context|help|new-issue)\b"
 )
 
 

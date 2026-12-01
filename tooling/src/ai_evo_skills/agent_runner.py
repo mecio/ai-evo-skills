@@ -32,12 +32,33 @@ class CatalogAgentRunner:
 
     def run(self, turn_id: str, command: str, adapter: str, inputs: Mapping[str, str],
             artifacts: Path, *, read_only: bool = False,
+            project_root: Path | None = None,
+            conversation_required: bool = False,
+            conversation_draft_id: str | None = None,
             on_start: Callable[[int, int], None] | None = None,
             on_finish: Callable[[int], None] | None = None) -> CommandResult:
         if not turn_id or not command or adapter not in {"codex", "claude"}:
             raise ConversationError("invalid conversation command")
         if any(not isinstance(k, str) or not isinstance(v, str) for k, v in inputs.items()):
             raise ConversationError("invalid command inputs")
+        execution_root = project_root.resolve(strict=True) if project_root is not None else self.project_root
+        if project_root is not None:
+            original = subprocess.run(("git", "-C", str(self.project_root), "rev-parse", "--path-format=absolute",
+                                       "--git-common-dir"), capture_output=True, text=True, check=False)
+            selected = subprocess.run(("git", "-C", str(execution_root), "rev-parse", "--path-format=absolute",
+                                       "--git-common-dir"), capture_output=True, text=True, check=False)
+            if (original.returncode or selected.returncode
+                    or Path(original.stdout.strip()).resolve() != Path(selected.stdout.strip()).resolve()):
+                raise ConversationError("conversation checkout belongs to another repository")
+        if conversation_draft_id is not None and not conversation_required:
+            raise ConversationError("draft context requires a managed conversation")
+        environment = dict(os.environ)
+        environment.pop("AI_EVO_CONVERSATION_REQUIRED", None)
+        environment.pop("AI_EVO_CONVERSATION_DRAFT_ID", None)
+        if conversation_required:
+            environment["AI_EVO_CONVERSATION_REQUIRED"] = "1"
+        if conversation_draft_id is not None:
+            environment["AI_EVO_CONVERSATION_DRAFT_ID"] = conversation_draft_id
         supplied = dict(inputs)
         response_language = supplied.pop("response_language", None)
         if response_language is not None and response_language not in {"en", "it"}:
@@ -45,7 +66,8 @@ class CatalogAgentRunner:
         argv = [*self.executable, "runtime", "command", "plan", command,
                 "--adapter", adapter, "--conversation-origin", "--inputs-json-stdin"]
         try:
-            planned = subprocess.run(argv, cwd=self.project_root, capture_output=True, text=True,
+            planned = subprocess.run(argv, cwd=execution_root, env=environment,
+                                     capture_output=True, text=True,
                                      input=json.dumps(supplied, ensure_ascii=False),
                                      timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -75,7 +97,7 @@ class CatalogAgentRunner:
         with self._lock:
             if turn_id in self._running:
                 raise ConversationError("turn is already running")
-            process = subprocess.Popen(execute, cwd=self.project_root, env=dict(os.environ),
+            process = subprocess.Popen(execute, cwd=execution_root, env=environment,
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        text=True, start_new_session=True)
             self._running[turn_id] = process
