@@ -305,7 +305,7 @@ class ConversationContexts:
                 validate_coordinates(issue, session)
             except ValueError as exc:
                 raise ConversationError("worklog session does not match issue") from exc
-            match = re.search(r"(?:^|/)attempt-([1-9][0-9]*)/", session)
+            match = re.search(r"(?:^|/)attempt-0*([1-9][0-9]*)/", session)
             if match is None:
                 raise ConversationError("worklog session has no workflow attempt")
             attempt = int(match.group(1))
@@ -341,7 +341,7 @@ class ConversationContexts:
         self._draft_path(draft_id)
         attempt = None
         if session:
-            match = re.fullmatch(r"issue-pending(?:-[1-9][0-9]*)?/attempt-([1-9][0-9]*)(?:/.*)?", session)
+            match = re.fullmatch(r"issue-pending(?:-[1-9][0-9]*)?/attempt-0*([1-9][0-9]*)(?:/.*)?", session)
             if match is None:
                 raise ConversationError("invalid pending worklog session")
             attempt = int(match.group(1))

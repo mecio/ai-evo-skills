@@ -79,6 +79,27 @@ class ConversationContextsTest(unittest.TestCase):
         mismatch = self.contexts.verify_issue(42, "", str(self.project), "wrong", "refs/heads/master")
         self.assertEqual("mismatch", mismatch["status"])
 
+    def test_guard_accepts_canonical_padded_attempts(self) -> None:
+        self.contexts.choose_issue(42, "main", "dev", "discord:thread")
+        issue = self.contexts.verify_issue(
+            42, "issue-42/attempt-01/04-implement-attempt-01",
+            str(self.project), "main", "refs/heads/master")
+        self.assertEqual("verified", issue["status"])
+        self.assertEqual(1, issue["subject"]["attempt"])
+
+        draft_id = "a" * 32
+        creation = self.root / "conversations/creation"
+        creation.mkdir()
+        state = creation / "draft.json"
+        state.write_text(json.dumps({"draft_id": draft_id}))
+        state.chmod(0o600)
+        self.contexts.choose_draft(draft_id, "main", "dev", "discord:parent", "owner/repo")
+        draft = self.contexts.verify_draft(
+            draft_id, "issue-pending/attempt-01/00-create-github-issue",
+            str(self.project), "main", "refs/heads/master")
+        self.assertEqual("verified", draft["status"])
+        self.assertEqual(1, draft["subject"]["attempt"])
+
     def test_draft_binding_and_promotion_are_idempotent(self) -> None:
         draft_id = "a" * 32
         self.assertIsNone(self.contexts.bound_draft(draft_id))
