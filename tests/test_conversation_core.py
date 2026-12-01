@@ -228,13 +228,13 @@ class ConversationCoreTest(unittest.TestCase):
             return service.handle(binding, InboundMessage(channel, message_id, user, text,
                                                           "2026-11-30T12:00:00Z"))
 
-        self.assertIn("Owner channel: discord", send("msg-0", "/status")[0].text)
+        self.assertIn("Conversation AI: codex", send("msg-0", "/status")[0].text)
         self.assertIn("/language en|it", send("msg-help", "/help")[0].text)
         self.assertIn("/run [supervised-local|supervised-draft-prs|supervised-branch-only]",
                       send("msg-help-branch", "/help")[0].text)
         self.assertEqual("Lingua impostata su it per questa conversazione.",
                          send("msg-language", "/language it")[0].text)
-        self.assertIn("Canale titolare: discord", send("msg-status-it", "/status")[0].text)
+        self.assertIn("IA del dialogo: codex", send("msg-status-it", "/status")[0].text)
         self.assertEqual("Usa /language en oppure /language it.",
                          send("msg-language-invalid", "/language fr")[0].text)
         self.assertEqual("Risposta sulla issue.", send("msg-chat-it", "Come siamo messi?")[0].text)

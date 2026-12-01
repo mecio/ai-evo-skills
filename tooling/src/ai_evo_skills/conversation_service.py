@@ -332,7 +332,8 @@ class ConversationService:
                                  "la issue non è pilotabile." if not metadata.get("assignees") else "")
             return self._reply(message, "command_result",
                                f"Issue #{binding.issue}. Canale titolare: {state['owner_channel'] or 'nessuno'}. "
-                               f"Lavorazione attiva: {active}. Richieste in coda: {len(state['queue'])}."
+                               f"Lavorazione attiva: {active}. Richieste in coda: {len(state['queue'])}. "
+                               f"IA del dialogo: {self.config.ai_adapter}."
                                f"{remote}{missing_assignees}")
         if not is_assignee:
             if command or explicit_opposition(message.text):

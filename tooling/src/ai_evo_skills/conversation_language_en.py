@@ -67,6 +67,7 @@ def render(text: str) -> str:
         return (text.replace("Canale titolare:", "Owner channel:")
                 .replace("Lavorazione attiva:", "Active work:")
                 .replace("Richieste in coda:", "Queued requests:")
+                .replace("IA del dialogo:", "Conversation AI:")
                 .replace("nessuno", "none").replace("sì", "yes")
                 .replace(" Conferma ", " Confirmation ").replace(" su ", " on ")
                 .replace(" per ", " for ").replace(" Mancano Assignee in issue-metadata.json: la issue non è pilotabile.",
