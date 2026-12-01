@@ -425,6 +425,25 @@ class ConversationCoreTest(unittest.TestCase):
             with self.assertRaisesRegex(ConversationError, "already completed"):
                 gate.request("attempt-01", "push_branch", target, version)
 
+    def test_autopilot_pr_rechecks_delegation_and_resource_version(self) -> None:
+        (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        gate = RemoteEffectGate(self.root.parent, self.root, 42)
+        target = "owner/repo:pr/head/fix/base/main"
+        version = "a" * 64
+        with patch("ai_evo_skills.remote_effects.require_operation", return_value=None) as check:
+            requested = gate.request("attempt-01", "pr_create", target, version)
+            self.assertEqual("autopilot", requested["status"])
+            with self.assertRaisesRegex(ConversationError, "does not match"):
+                gate.authorize("autopilot", "attempt-01", "pr_create", target, "b" * 64)
+            check.side_effect = AutopilotDenied("disabled")
+            with self.assertRaisesRegex(ConversationError, "disabled"):
+                gate.authorize("autopilot", "attempt-01", "pr_create", target, version)
+            check.side_effect = None
+            self.assertEqual("autopilot", gate.authorize(
+                "autopilot", "attempt-01", "pr_create", target, version)["source"])
+            gate.complete("autopilot", "attempt-01", "pr_create", target, version)
+
     def test_remote_effect_rejects_stale_attempt_even_with_stale_autopilot_record(self) -> None:
         (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({
             "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))

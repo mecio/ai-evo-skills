@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import sys
@@ -7,11 +8,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ai_evo_skills.autopilot import (
-    AutopilotDenied, complete_attempt, migrate_pending, promote_pending, require_operation,
+    AutopilotDenied, complete_attempt, derive_child, migrate_pending, promote_pending, require_operation,
     phase_status, set_enabled, set_pending_decision, status,
 )
 from ai_evo_skills.activity import append
 from ai_evo_skills.discord_publisher import StateError, activity_delivery_status
+from ai_evo_skills.conversation_models import ConversationError
+from ai_evo_skills.remote_effects import RemoteEffectGate
 
 
 class AutopilotTest(unittest.TestCase):
@@ -293,7 +296,7 @@ class AutopilotTest(unittest.TestCase):
             set_enabled(root, 4, False)
             self.assertEqual("disabled", phase_status(root, 4, "attempt-01")["reason"])
 
-    def test_scope_claims_are_checked_without_enabling_other_operations(self):
+    def test_scope_claims_are_checked_for_enabled_operations(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
@@ -306,11 +309,166 @@ class AutopilotTest(unittest.TestCase):
                      "git": {"branch": "feature", "remote": "origin", "ref": "refs/heads/feature",
                              "local_oid": "a" * 40, "expected_remote_oid": "absent"}}
             self.assertTrue(require_operation(root, 4, "attempt-01", "push_branch", 4, scope))
-            with self.assertRaisesRegex(AutopilotDenied, "operation_not_enabled"):
-                require_operation(root, 4, "attempt-01", "pr_create", 4)
+            pr_scope = {**scope, "operation": "pr_create", "target_kind": "pull_request",
+                        "target_id": "owner/repo:pr/head/feature/base/main",
+                        "resource_version": "a" * 64, "git": "not_applicable"}
+            self.assertTrue(require_operation(root, 4, "attempt-01", "pr_create", 4, pr_scope))
+            record_path = root / ".ai-evo-work" / "issue-4" / "autopilot.json"
+            legacy = json.loads(record_path.read_text())
+            legacy["operations"] = ["push_branch"]
+            record_path.write_text(json.dumps(legacy))
+            with self.assertRaisesRegex(AutopilotDenied, "operation_not_allowed"):
+                require_operation(root, 4, "attempt-01", "pr_create", 4, pr_scope)
+            record_path.write_text(json.dumps({**legacy, "operations": sorted({"push_branch", "pr_create"})}))
+            with self.assertRaisesRegex(AutopilotDenied, "invalid_scope"):
+                require_operation(root, 4, "attempt-01", "pr_create", 4,
+                                  {**pr_scope, "target_kind": "issue"})
+            with self.assertRaisesRegex(AutopilotDenied, "operation_not_allowed"):
+                require_operation(root, 4, "attempt-01", "issue_label", 4)
+            epic_record = json.loads(record_path.read_text())
+            epic_record["operations"] = sorted({*epic_record["operations"],
+                                                 "issue_label", "issue_create_child", "issue_link_child"})
+            record_path.write_text(json.dumps(epic_record))
+            label_scope = {**pr_scope, "operation": "issue_label", "target_kind": "issue",
+                           "target_id": "owner/repo:issue/4/labels/epic"}
+            self.assertTrue(require_operation(root, 4, "attempt-01", "issue_label", 4, label_scope))
+            with self.assertRaisesRegex(AutopilotDenied, "target_mismatch"):
+                require_operation(root, 4, "attempt-01", "issue_label", 4,
+                                  {**label_scope, "target_id": "owner/repo:issue/5/labels/epic"})
+            with self.assertRaisesRegex(AutopilotDenied, "invalid_scope"):
+                require_operation(root, 4, "attempt-01", "issue_label", 4,
+                                  {**label_scope, "resource_version": "stale"})
+            for operation, target in (
+                    ("issue_create_child", "owner/repo:issue/4/children/item-1"),
+                    ("issue_link_child", "owner/repo:issue/4/sub_issue/12345")):
+                scoped = {**label_scope, "operation": operation, "target_id": target}
+                self.assertTrue(require_operation(root, 4, "attempt-01", operation, 4, scoped))
+                with self.assertRaisesRegex(AutopilotDenied, "target_mismatch"):
+                    require_operation(root, 4, "attempt-01", operation, 4,
+                                      {**scoped, "target_id": target.replace("issue/4/", "issue/5/")})
             with self.assertRaisesRegex(AutopilotDenied, "invalid_scope"):
                 require_operation(root, 4, "attempt-01", "push_branch", 4,
                                   {**scope, "git": {**scope["git"], "expected_remote_oid": "b" * 40}})
+
+    def test_pr_gate_uses_real_autopilot_state_at_authorization(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            work.mkdir()
+            issue_root = work / "issue-4"
+            issue_root.mkdir()
+            (issue_root / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 4, "repository": "owner/repo",
+                "assignees": ["alice"]}))
+            set_enabled(root, 4, True)
+            gate = RemoteEffectGate(root, work, 4)
+            target = "owner/repo:pr/head/feature/base/main"
+            version = "a" * 64
+            request = gate.request("attempt-01", "pr_create", target, version)
+            self.assertEqual("autopilot", request["status"])
+            set_enabled(root, 4, False)
+            with self.assertRaisesRegex(ConversationError, "disabled"):
+                gate.authorize("autopilot", "attempt-01", "pr_create", target, version)
+            self.assertEqual("approved", gate.status()["status"])
+
+    def test_epic_effects_bind_parent_and_recheck_delegation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            issue_root = work / "issue-4"
+            issue_root.mkdir(parents=True)
+            (issue_root / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 4, "repository": "owner/repo",
+                "assignees": ["alice"]}))
+            set_enabled(root, 4, True)
+            gate = RemoteEffectGate(root, work, 4)
+            cases = (
+                ("issue_label", "owner/repo:issue/4/labels/epic"),
+                ("issue_create_child", "owner/repo:issue/4/children/item-1"),
+                ("issue_link_child", "owner/repo:issue/4/sub_issue/12345"),
+            )
+            for index, (effect, target) in enumerate(cases):
+                with self.subTest(effect=effect):
+                    version = f"{index + 1:064x}"
+                    request = gate.request("attempt-01", effect, target, version)
+                    self.assertEqual("autopilot", request["status"])
+                    with self.assertRaisesRegex(ConversationError, "another issue"):
+                        gate.request("attempt-01", effect, target.replace("issue/4/", "issue/5/"), version)
+                    with self.assertRaisesRegex(ConversationError, "does not match"):
+                        gate.authorize("autopilot", "attempt-01", effect, target, "f" * 64)
+                    if effect == "issue_link_child":
+                        set_enabled(root, 4, False)
+                        with self.assertRaisesRegex(ConversationError, "disabled"):
+                            gate.authorize("autopilot", "attempt-01", effect, target, version)
+                    else:
+                        self.assertEqual("autopilot", gate.authorize(
+                            "autopilot", "attempt-01", effect, target, version)["source"])
+                        gate.complete("autopilot", "attempt-01", effect, target, version)
+
+    def test_derived_child_grant_requires_completed_link_and_parent_remains_revocable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            parent_dir, child_dir = work / "issue-4", work / "issue-5"
+            for path, issue in ((parent_dir, 4), (child_dir, 5)):
+                (path / "attempt-01").mkdir(parents=True)
+                (path / "issue-metadata.json").write_text(json.dumps({
+                    "schema_version": 1, "issue": issue, "repository": "owner/repo",
+                    "assignees": ["alice"]}))
+            relation = {"schema_version": 1, "issue": 4, "parent": None, "trunk": "main",
+                        "children": [{"id": "S1", "issue": 5}]}
+            (parent_dir / "issue-relations.json").write_text(json.dumps(relation))
+            (child_dir / "issue-relations.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 5, "parent": {"issue": 4},
+                "trunk": None, "children": []}))
+            digest = hashlib.sha256(json.dumps(
+                relation, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            set_enabled(root, 4, True)
+            gate = RemoteEffectGate(root, work, 4)
+            target, version = "owner/repo:issue/4/sub_issue/12345", "a" * 64
+            requested = gate.request("attempt-01", "issue_link_child", target, version)
+            with self.assertRaisesRegex(AutopilotDenied, "link_receipt_missing"):
+                derive_child(root, 4, "attempt-01", 5, "attempt-01", "S1", 12345,
+                             requested["request_id"], version, digest)
+            gate.authorize("autopilot", "attempt-01", "issue_link_child", target, version)
+            gate.complete("autopilot", "attempt-01", "issue_link_child", target, version)
+            with self.assertRaisesRegex(AutopilotDenied, "link_receipt_mismatch"):
+                derive_child(root, 4, "attempt-01", 5, "attempt-01", "S1", 99999,
+                             "autopilot", version, digest)
+            grant = derive_child(root, 4, "attempt-01", 5, "attempt-01", "S1", 12345,
+                                 "autopilot", version, digest)
+            self.assertTrue(grant["enabled"])
+            cli = subprocess.run([sys.executable, "-m", "ai_evo_skills.cli", "work", "autopilot",
+                                  "derive-child", "--parent", "4", "--parent-attempt", "attempt-01",
+                                  "--child", "5", "--child-attempt", "attempt-01", "--item-id", "S1",
+                                  "--github-id", "12345", "--link-request-id", "autopilot",
+                                  "--link-resource-version", version, "--relation-digest", digest],
+                                 cwd=root, text=True, capture_output=True)
+            self.assertEqual(0, cli.returncode, cli.stderr)
+            self.assertTrue(json.loads(cli.stdout)["enabled"])
+            self.assertTrue(phase_status(root, 5, "attempt-01")["ready"])
+            self.assertTrue(require_operation(root, 5, "attempt-01", "push_branch", 5))
+            child_gate = RemoteEffectGate(root, work, 5)
+            child_target = "owner/repo:refs/heads/feature"
+            self.assertEqual("autopilot", child_gate.request(
+                "attempt-01", "push_branch", child_target, "b" * 64)["status"])
+            set_enabled(root, 4, False)
+            self.assertEqual("parent_disabled", status(root, 5)["reason"])
+            with self.assertRaisesRegex(ConversationError, "parent_disabled"):
+                child_gate.authorize("autopilot", "attempt-01", "push_branch", child_target, "b" * 64)
+            set_enabled(root, 4, True)
+            self.assertEqual("parent_disabled", status(root, 5)["reason"])
+            with self.assertRaisesRegex(AutopilotDenied, "child_grant_conflict"):
+                derive_child(root, 4, "attempt-01", 5, "attempt-01", "S1", 12345,
+                             "autopilot", version, digest)
+            self.assertEqual("completed", complete_attempt(root, 5)["reason"])
+            self.assertFalse(status(root, 5)["enabled"])
 
     def test_delivery_status_distinguishes_local_event_from_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:

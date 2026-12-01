@@ -15,12 +15,22 @@ from .conversation_identity import read_issue_assignees
 from .conversation_store import IssueConversationStore, _private_directory, _read_json, _write_json
 
 
-EFFECTS = frozenset({"push_branch", "pr_create", "pr_update", "pr_draft"})
+EFFECTS = frozenset({
+    "push_branch", "pr_create", "pr_update", "pr_draft",
+    "issue_label", "issue_create_child", "issue_link_child",
+})
 ATTEMPT = re.compile(r"attempt-(?:0*[1-9][0-9]*)\Z")
 VERSION = re.compile(r"[0-9a-f]{64}\Z")
 PUSH_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:refs/heads/[A-Za-z0-9_./#-]+\Z")
 PR_EXISTING_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:pr/[1-9][0-9]*\Z")
 PR_CREATE_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:pr/head/[A-Za-z0-9_./#-]+/base/[A-Za-z0-9_./#-]+\Z")
+ISSUE_LABEL_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/labels/epic\Z")
+ISSUE_CREATE_CHILD_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/children/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+ISSUE_LINK_CHILD_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/sub_issue/[1-9][0-9]*\Z")
+TARGETS = {"push_branch": PUSH_TARGET, "pr_create": PR_CREATE_TARGET,
+           "pr_update": PR_EXISTING_TARGET, "pr_draft": PR_EXISTING_TARGET,
+           "issue_label": ISSUE_LABEL_TARGET, "issue_create_child": ISSUE_CREATE_CHILD_TARGET,
+           "issue_link_child": ISSUE_LINK_CHILD_TARGET}
 
 
 def _now() -> datetime:
@@ -60,10 +70,13 @@ class RemoteEffectGate:
                 or not isinstance(effect, str) or effect not in EFFECTS
                 or not isinstance(target, str) or not 1 <= len(target) <= 512
                 or not isinstance(resource_version, str) or not VERSION.fullmatch(resource_version)
-                or not ({"push_branch": PUSH_TARGET, "pr_create": PR_CREATE_TARGET,
-                         "pr_update": PR_EXISTING_TARGET, "pr_draft": PR_EXISTING_TARGET}[effect]).fullmatch(target)
+                or not TARGETS[effect].fullmatch(target)
                 or ".." in target or "//" in target):
             raise ConversationError("invalid remote effect coordinates")
+        if effect in {"issue_label", "issue_create_child", "issue_link_child"}:
+            match = TARGETS[effect].fullmatch(target)
+            if match is None or int(match.group(1)) != self.issue:
+                raise ConversationError("remote effect targets another issue")
         if any(ord(char) < 32 for char in target + resource_version):
             raise ConversationError("invalid remote effect coordinates")
         metadata = read_issue_assignees(self.store.issue_root, self.issue)
@@ -137,13 +150,12 @@ class RemoteEffectGate:
                 *, now: datetime | None = None) -> dict[str, Any]:
         self._check(attempt, effect, target, resource_version)
         autopilot_allowed = False
-        if effect == "push_branch":
-            try:
-                require_operation(self.project_root, self.issue, attempt, effect, self.issue)
-            except AutopilotDenied:
-                pass
-            else:
-                autopilot_allowed = True
+        try:
+            require_operation(self.project_root, self.issue, attempt, effect, self.issue)
+        except (AutopilotDenied, ValueError):
+            pass
+        else:
+            autopilot_allowed = True
         now = now or _now()
         coordinates = (attempt, effect, target, resource_version)
         with self.store.locked():
@@ -266,8 +278,6 @@ class RemoteEffectGate:
         """Final guard invoked with a freshly read version at the effect site."""
         self._check(attempt, effect, target, resource_version)
         if request_id == "autopilot":
-            if effect != "push_branch":
-                raise ConversationError("autopilot does not cover this effect")
             try:
                 require_operation(self.project_root, self.issue, attempt, effect, self.issue)
             except AutopilotDenied as exc:

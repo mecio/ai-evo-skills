@@ -22,7 +22,7 @@ import yaml
 
 from . import __version__
 from .autopilot import (
-    AutopilotDenied, complete_attempt, migrate_pending, phase_status, promote_pending, require_operation,
+    AutopilotDenied, complete_attempt, derive_child, migrate_pending, phase_status, promote_pending, require_operation,
     set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
 )
 from .yaml_loading import load_strict_yaml
@@ -2036,6 +2036,11 @@ def cmd_autopilot(args: argparse.Namespace) -> None:
             report = complete_attempt(Path.cwd(), args.issue)
         elif args.autopilot_command == "phase":
             report = phase_status(Path.cwd(), args.issue, args.attempt)
+        elif args.autopilot_command == "derive-child":
+            report = derive_child(Path.cwd(), args.parent, args.parent_attempt, args.child,
+                                  args.child_attempt, args.item_id, args.github_id,
+                                  args.link_request_id, args.link_resource_version,
+                                  args.relation_digest)
         else:
             try:
                 scope = json.loads(args.scope_json) if args.scope_json is not None else None
@@ -2530,7 +2535,8 @@ def parser() -> argparse.ArgumentParser:
         if action != "status":
             item.add_argument("--attempt", required=True)
             item.add_argument("--effect", required=True,
-                              choices=("push_branch", "pr_create", "pr_update", "pr_draft"))
+                              choices=("push_branch", "pr_create", "pr_update", "pr_draft",
+                                       "issue_label", "issue_create_child", "issue_link_child"))
             item.add_argument("--target", required=True)
             item.add_argument("--resource-version", required=True)
         if action in {"authorize", "complete"}:
@@ -2572,6 +2578,17 @@ def parser() -> argparse.ArgumentParser:
     phase.add_argument("--issue", type=int, required=True)
     phase.add_argument("--attempt", required=True)
     phase.set_defaults(func=cmd_autopilot)
+    derived = autopilot_sub.add_parser("derive-child", help="grant one verified epic child a revocable delegation")
+    derived.add_argument("--parent", type=int, required=True)
+    derived.add_argument("--parent-attempt", required=True)
+    derived.add_argument("--child", type=int, required=True)
+    derived.add_argument("--child-attempt", required=True)
+    derived.add_argument("--item-id", required=True)
+    derived.add_argument("--github-id", type=int, required=True)
+    derived.add_argument("--link-request-id", required=True)
+    derived.add_argument("--link-resource-version", required=True)
+    derived.add_argument("--relation-digest", required=True)
+    derived.set_defaults(func=cmd_autopilot)
     activity_root = work_sub.add_parser(
         "activity", help="record structured issue-worklog activity",
         description="Append best-effort progress, completion, waiting or failure notes to an issue worklog.",

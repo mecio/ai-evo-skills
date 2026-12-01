@@ -18,19 +18,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .activity import worklog_root
+from .conversation_identity import read_issue_assignees
 from .worklog_paths import discover_issue_worklogs, locate_issue_worklog
 
 
-# Only the recipe-04 initial push has a documented bounded helper so far.
-# Extend this set only while wiring an operation-specific guard at its effect site.
-OPERATIONS = frozenset({"push_branch"})
+# These effects have dedicated catalog helpers and a single-use effect gate.
+OPERATIONS = frozenset({
+    "push_branch", "pr_create", "pr_update", "pr_draft",
+    "issue_label", "issue_create_child", "issue_link_child",
+})
 KNOWN_OPERATIONS = OPERATIONS | frozenset({
-    "issue_update", "issue_label", "issue_create_child", "issue_link_child",
-    "push_stack", "pr_submit", "pr_draft", "pr_create", "pr_update",
+    "issue_update",
+    "push_stack", "pr_submit",
     "issue_comment", "issue_close", "push_atomic_stack",
 })
 ATTEMPT_RE = re.compile(r"attempt-(0*[1-9][0-9]*)")
 OID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+ITEM_RE = re.compile(r"S[1-9][0-9]*")
+CHILD_OPERATIONS = frozenset({"push_branch", "pr_create", "pr_update", "pr_draft"})
 
 
 class AutopilotDenied(ValueError):
@@ -170,6 +176,9 @@ def status(start: Path, issue: int) -> dict:
     current_attempt = _attempt(directory)
     record = _read(directory / "autopilot.json")
     if record is None:
+        derived = _read(directory / "autopilot-derived.json")
+        if derived is not None:
+            return _derived_status(start, issue, directory, derived)
         return {"schema_version": 1, "issue": issue, "attempt": current_attempt,
                 "enabled": False, "reason": "not_enabled"}
     if record.get("repository") != _identity(start) or record.get("issue") != issue:
@@ -178,6 +187,128 @@ def status(start: Path, issue: int) -> dict:
         return {**record, "enabled": False, "reason": "stale_attempt"}
     return {**record, "enabled": record.get("state") == "enabled",
             "reason": record.get("state")}
+
+
+def _relation_digest(path: Path) -> tuple[dict, str]:
+    if path.is_symlink() or not path.is_file():
+        raise AutopilotDenied("relation_missing")
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or value.get("schema_version") != 1:
+        raise AutopilotDenied("invalid_relation")
+    digest = hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                       separators=(",", ":")).encode("utf-8")).hexdigest()
+    return value, digest
+
+
+def _derived_status(start: Path, issue: int, directory: Path, grant: dict) -> dict:
+    if grant.get("repository") != _identity(start) or grant.get("issue") != issue:
+        raise ValueError("derived autopilot state belongs to another repository or issue")
+    if grant.get("state") == "completed":
+        return {**grant, "enabled": False, "reason": "completed"}
+    if grant.get("attempt") != _attempt(directory):
+        return {**grant, "enabled": False, "reason": "stale_attempt"}
+    parent = grant.get("parent_issue")
+    if type(parent) is not int or parent < 1 or parent == issue:
+        raise ValueError("invalid derived autopilot parent")
+    try:
+        parent_dir = _issue_dir(start, parent)
+        parent_record = _read(parent_dir / "autopilot.json")
+        relation, digest = _relation_digest(parent_dir / "issue-relations.json")
+        child_relation, _ = _relation_digest(directory / "issue-relations.json")
+        parent_metadata = read_issue_assignees(parent_dir, parent)
+        child_metadata = read_issue_assignees(directory, issue, parent_metadata["repository"])
+    except AutopilotDenied as exc:
+        return {**grant, "enabled": False, "reason": exc.reason}
+    except ValueError:
+        return {**grant, "enabled": False, "reason": "metadata_mismatch"}
+    if not parent_metadata.get("assignees") or not child_metadata.get("assignees"):
+        return {**grant, "enabled": False, "reason": "missing_assignee"}
+    if (parent_record is None or parent_record.get("repository") != _identity(start)
+            or parent_record.get("issue") != parent or parent_record.get("state") != "enabled"
+            or parent_record.get("decision_id") != grant.get("parent_decision_id")
+            or parent_record.get("attempt") != grant.get("parent_attempt")
+            or parent_record.get("attempt") != _attempt(parent_dir)):
+        return {**grant, "enabled": False, "reason": "parent_disabled"}
+    if digest != grant.get("relation_digest") or child_relation.get("parent") != {"issue": parent}:
+        return {**grant, "enabled": False, "reason": "relation_changed"}
+    if sum(child.get("id") == grant.get("item_id") and child.get("issue") == issue
+           for child in relation.get("children", []) if isinstance(child, dict)) != 1:
+        return {**grant, "enabled": False, "reason": "relation_changed"}
+    if not set(grant.get("operations", [])) <= set(parent_record.get("operations", [])):
+        return {**grant, "enabled": False, "reason": "parent_scope_changed"}
+    return {**grant, "enabled": True, "reason": "enabled"}
+
+
+def derive_child(start: Path, parent: int, parent_attempt: str, child: int, child_attempt: str,
+                 item_id: str, github_id: int, link_request_id: str,
+                 link_resource_version: str, relation_digest: str) -> dict:
+    """Grant a linked child only from a completed parent link effect and stable relation."""
+    if (type(parent) is not int or parent < 1 or type(child) is not int or child < 1 or child == parent
+            or not isinstance(parent_attempt, str) or not ATTEMPT_RE.fullmatch(parent_attempt)
+            or not isinstance(child_attempt, str) or not ATTEMPT_RE.fullmatch(child_attempt)
+            or not isinstance(item_id, str) or not ITEM_RE.fullmatch(item_id)
+            or type(github_id) is not int or github_id < 1
+            or not isinstance(link_request_id, str) or not re.fullmatch(r"(?:autopilot|[0-9a-f]{24})", link_request_id)
+            or not isinstance(link_resource_version, str) or not DIGEST_RE.fullmatch(link_resource_version)
+            or not isinstance(relation_digest, str) or not DIGEST_RE.fullmatch(relation_digest)):
+        raise AutopilotDenied("invalid_child_grant")
+    with _locked_root(start):
+        parent_dir = _issue_dir(start, parent)
+        child_dir = _issue_dir(start, child)
+        parent_record = _read(parent_dir / "autopilot.json")
+        if (parent_record is None or parent_record.get("state") != "enabled"
+                or parent_record.get("repository") != _identity(start)
+                or not isinstance(parent_record.get("decision_id"), str)
+                or parent_record.get("attempt") != parent_attempt
+                or _attempt(parent_dir) != parent_attempt
+                or "issue_link_child" not in parent_record.get("operations", [])):
+            raise AutopilotDenied("parent_not_enabled")
+        if _attempt(child_dir) != child_attempt:
+            raise AutopilotDenied("attempt_mismatch")
+        parent_metadata = read_issue_assignees(parent_dir, parent)
+        child_metadata = read_issue_assignees(child_dir, child, parent_metadata["repository"])
+        if not parent_metadata.get("assignees") or not child_metadata.get("assignees"):
+            raise AutopilotDenied("missing_assignee")
+        relation, digest = _relation_digest(parent_dir / "issue-relations.json")
+        child_relation, _ = _relation_digest(child_dir / "issue-relations.json")
+        if (digest != relation_digest or relation.get("issue") != parent
+                or child_relation.get("issue") != child or child_relation.get("parent") != {"issue": parent}
+                or sum(entry.get("id") == item_id and entry.get("issue") == child
+                       for entry in relation.get("children", []) if isinstance(entry, dict)) != 1):
+            raise AutopilotDenied("relation_mismatch")
+        history_path = parent_dir / "conversations" / "remote-effects-history.json"
+        if history_path.is_symlink() or not history_path.is_file():
+            raise AutopilotDenied("link_receipt_missing")
+        history = json.loads(history_path.read_text(encoding="utf-8"))
+        target = f"{parent_metadata['repository']}:issue/{parent}/sub_issue/{github_id}"
+        if (not isinstance(history, dict) or history.get("schema_version") != 1
+                or not isinstance(history.get("effects"), list)
+                or sum(effect.get("status") == "completed" and effect.get("issue") == parent
+                       and effect.get("attempt") == parent_attempt and effect.get("effect") == "issue_link_child"
+                       and effect.get("target") == target and effect.get("resource_version") == link_resource_version
+                       and effect.get("request_id") == link_request_id
+                       for effect in history["effects"] if isinstance(effect, dict)) != 1):
+            raise AutopilotDenied("link_receipt_mismatch")
+        path = child_dir / "autopilot-derived.json"
+        old = _read(path)
+        if _read(child_dir / "autopilot.json") is not None:
+            raise AutopilotDenied("child_has_direct_decision")
+        operations = sorted(CHILD_OPERATIONS & set(parent_record.get("operations", [])))
+        if not operations:
+            raise AutopilotDenied("parent_scope_missing")
+        record = {"schema_version": 1, "repository": _identity(start), "issue": child,
+                  "attempt": child_attempt, "state": "enabled", "operations": operations,
+                  "source": "derived-child", "parent_issue": parent, "parent_attempt": parent_attempt,
+                  "parent_decision_id": parent_record["decision_id"],
+                  "item_id": item_id, "github_id": github_id, "link_request_id": link_request_id,
+                  "link_resource_version": link_resource_version, "relation_digest": relation_digest,
+                  "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        if old is not None:
+            if old.get("state") == "completed" or any(old.get(key) != record[key] for key in record if key != "updated_at"):
+                raise AutopilotDenied("child_grant_conflict")
+            return _derived_status(start, child, child_dir, old)
+        _write(path, record)
+        return _derived_status(start, child, child_dir, record)
 
 
 def set_enabled(start: Path, issue: int, enabled: bool, source: str = "cli") -> dict:
@@ -201,7 +332,8 @@ def set_enabled(start: Path, issue: int, enabled: bool, source: str = "cli") -> 
             return status(start, issue)
         record = {"schema_version": 1, "repository": identity, "issue": issue,
                   "attempt": attempt, "state": state, "operations": sorted(OPERATIONS),
-                  "source": source, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+                  "source": source, "decision_id": uuid.uuid4().hex,
+                  "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         _write(directory / "autopilot.json", record)
         return {**record, "enabled": enabled, "reason": state}
 
@@ -349,6 +481,10 @@ def complete_attempt(start: Path, issue: int) -> dict:
     with _locked_root(start):
         directory = _issue_dir(start, issue)
         record = _read(directory / "autopilot.json")
+        path = directory / "autopilot.json"
+        if record is None:
+            path = directory / "autopilot-derived.json"
+            record = _read(path)
         if record is None:
             raise AutopilotDenied("not_enabled")
         if record.get("repository") != _identity(start) or record.get("issue") != issue:
@@ -358,7 +494,7 @@ def complete_attempt(start: Path, issue: int) -> dict:
         if record["state"] != "completed":
             record = {**record, "state": "completed",
                       "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-            _write(directory / "autopilot.json", record)
+            _write(path, record)
         return {**record, "enabled": False, "reason": "completed"}
 
 
@@ -390,9 +526,21 @@ def _validate_scope(scope: dict, issue: int, operation: str) -> None:
                 or git["ref"] != f"refs/heads/{git['branch']}"
                 or scope["target_id"] != git["branch"]):
             raise AutopilotDenied("invalid_scope")
-    elif (scope["git"] != "not_applicable" or not isinstance(scope["resource_version"], str)
-          or not scope["resource_version"]):
-        raise AutopilotDenied("invalid_scope")
+    else:
+        expected_kind = "pull_request" if operation in {"pr_create", "pr_update", "pr_draft"} else "issue"
+        if (scope["target_kind"] != expected_kind or scope["git"] != "not_applicable"
+                or not isinstance(scope["resource_version"], str) or not scope["resource_version"]):
+            raise AutopilotDenied("invalid_scope")
+        if operation in {"issue_label", "issue_create_child", "issue_link_child"}:
+            if not re.fullmatch(r"[0-9a-f]{64}", scope["resource_version"]):
+                raise AutopilotDenied("invalid_scope")
+            suffix = {
+                "issue_label": rf"issue/{issue}/labels/epic",
+                "issue_create_child": rf"issue/{issue}/children/[A-Za-z0-9][A-Za-z0-9_-]{{0,127}}",
+                "issue_link_child": rf"issue/{issue}/sub_issue/[1-9][0-9]*",
+            }[operation]
+            if not re.fullmatch(rf"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:{suffix}", scope["target_id"]):
+                raise AutopilotDenied("target_mismatch")
 
 
 def phase_status(start: Path, issue: int, attempt: str) -> dict:

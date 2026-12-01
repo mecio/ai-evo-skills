@@ -53,7 +53,7 @@ The command returns `allowed: true` with exit code 0, or `allowed: false` and a 
 }
 ```
 
-For GitHub resources without a Git ref, use `"git": "not_applicable"`, an exact `target_kind` (`issue` or `pull_request`), a `target_id`, and a nonempty `resource_version`. The core validates the claims' shape and delegation scope; the helper must establish their truth against the remote resource. `push_branch` currently requires an absent remote ref. The known Enabu operation names are `issue_update`, `issue_label`, `issue_create_child`, `issue_link_child`, `push_stack`, `pr_submit`, `pr_draft`, `pr_create`, `pr_update`, `issue_comment`, `issue_close`, and `push_atomic_stack`. **All are disabled.** `deploy_write` is outside the delegation. Add an operation to the active allowlist only with a guard at its effect site. A plan may display the state, but the helper must read it again at execution time.
+For GitHub resources without a Git ref, use `"git": "not_applicable"`, an exact `target_kind` (`issue` or `pull_request`), a `target_id`, and a nonempty `resource_version`. The core validates the claims' shape and delegation scope; the helper must establish their truth against the remote resource. `push_branch` currently requires an absent remote ref. The active allowlist also includes `pr_create`, `pr_update`, `pr_draft`, `issue_label`, `issue_create_child`, and `issue_link_child`, guarded by single-use `work conversations effect request|authorize|complete`. The three epic targets are `owner/repo:issue/<parent>/labels/epic`, `owner/repo:issue/<parent>/children/<plan-item-id>`, and `owner/repo:issue/<parent>/sub_issue/<github-id>`. The catalog helper must verify the exact target, approved payload and remote resource version both before requesting and immediately before authorizing. Existing enabled records retain their original operation list; a new explicit decision is needed for the expanded scope. The known Enabu operations `issue_update`, `push_stack`, `pr_submit`, `issue_comment`, `issue_close`, and `push_atomic_stack` remain disabled. `deploy_write` is outside the delegation. Add an operation to the active allowlist only with a guard at its effect site. A plan may display the state, but the helper must read it again at execution time.
 
 Before each phase transition, the coordinator can call:
 
@@ -71,7 +71,18 @@ When the workflow finishes or is archived:
 
 `complete` prevents re-enabling the same attempt. An issue worklog anywhere below `archive/` cannot be re-enabled, whether it uses the legacy direct path `archive/issue-<N>` or a categorized path such as `archive/generica/issue-<N>` or `archive/release/18.19.0/issue-<N>`. Discovery is local and recursive through real category directories, stops at each `issue-N` root, rejects duplicate issue roots and does not follow symbolic links. A new attempt needs a new explicit decision. The reasons `disabled`, `completed`, `archived_issue`, `stale_attempt`, `attempt_mismatch`, and `target_mismatch` do not authorize remote operations. Do not automatically repeat a failed remote write.
 
-The `.ai-evo-prj` catalog still needs to connect these interfaces to recipes 00/01, remote helpers, and phase coordination. Until then, autopilot does not execute an autonomous workflow.
+The project catalog must invoke these gates at the actual transition and effect sites; a core decision alone
+does not execute a workflow.
+
+For epic children, `work autopilot derive-child` creates a separate grant in the child's worklog only after a
+completed `issue_link_child` effect and matching reciprocal `issue-relations.json` records. Pass parent and child
+issue/attempt, plan item ID, GitHub child ID, completed link request ID and resource version, and the canonical
+SHA-256 digest of the parent relation. The core verifies repository and Assignee metadata for both issues,
+the parent's explicit decision, the completed link receipt, and the relation mapping. The grant covers only
+branch pushes and draft PR effects already present in the parent's decision. Child `status`, `phase`, and
+effect authorization reread the parent decision and relation. Disabling and re-enabling the parent creates a new
+decision identity, so an old child grant stays invalid; a new grant needs an explicit new decision and a new
+workflow attempt. The catalog must verify the remote child number and GitHub ID before deriving the grant.
 
 For a `waiting` activity event, use the existing `work activity note` command with a stable note ID and a structured, secret-free reason in the message. Add a later `progress` note when the reason is resolved. To distinguish the local note from Discord delivery evidence, query:
 

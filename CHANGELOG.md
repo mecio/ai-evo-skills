@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Extend issue autopilot to guarded draft PR creation, update and draft conversion. Recheck delegation at
+  authorization time through the single-use remote effect gate; preserve old records' narrower operation lists.
+- Add issue-scoped epic label, child creation and child linking coordinates to the same single-use gate,
+  with parent issue validation and a fresh delegation check at authorization time.
+- Add a derived child grant tied to a completed link receipt, reciprocal issue relations and the parent's
+  explicit decision identity. Parent revocation or a new decision invalidates child authorization.
 - Render the first Discord activity event in every issue thread as an introductory issue card with title,
   description, number, repository, clickable GitHub link and locally cached milestone. Keep the event delivery
   marker and cursor unchanged, use compact formatting for later activity, repeat the card for a restored issue's
