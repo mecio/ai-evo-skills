@@ -56,24 +56,29 @@ class DiscordGatewayBridge:
             _write_json(self.parent_cursor_path, {"schema_version": 1, "message_id": message_id})
 
     def run_acknowledgement(self, raw: dict[str, Any]) -> OutboundMessage | None:
-        """Acknowledge a run request before the ordered worker starts its AI turn."""
+        """Acknowledge a supervised request before the ordered worker starts its AI turn."""
         if self.bot_user_id is None or raw.get("channel_id") == self.parent_id:
             return None
         try:
             message = normalize_discord_message(raw, parent_id=self.parent_id,
                                                 guild_id=self.guild_id, bot_user_id=self.bot_user_id)
-            if (message is None or message.text != "/run"
-                    and not message.text.startswith("/run ")):
+            if (message is None or message.text != "/rebase-branch"
+                    and message.text != "/run" and not message.text.startswith("/run ")):
                 return None
             binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
             language = IssueConversationStore(self.worklog_root, binding.issue).language(message.channel)
         except (ConversationError, OSError):
             return None
+        rebase = message.text == "/rebase-branch"
+        label = "rebase" if rebase else "run"
+        body = ("Richiesta di rebase e ripubblicazione del branch ricevuta. Verifico autorizzazioni e contesto; "
+                "seguirà l'esito del turno o un errore." if rebase else
+                "Richiesta di lavorazione ricevuta. Verifico autorizzazioni e contesto; "
+                "seguirà l'esito del turno o un errore.")
         return OutboundMessage(
             message.channel, "command_result",
-            translate("Richiesta di lavorazione ricevuta. Verifico autorizzazioni e contesto; "
-                      "seguirà l'esito del turno o un errore.", language),
-            f"run-received:{message.event_id}", f"run-received:{message.event_id}")
+            translate(body, language),
+            f"{label}-received:{message.event_id}", f"{label}-received:{message.event_id}")
 
     def process_raw(self, raw: dict[str, Any], *, advance_cursor: bool = True) -> None:
         if self.bot_user_id is None:
@@ -331,7 +336,8 @@ class DiscordGatewayBridge:
                         await asyncio.to_thread(self.sink.send, acknowledgement)
                 except (ConversationError, DiscordClientError, OSError):
                     pass
-            elif (command_text == "/run" or command_text.startswith("/run ")):
+            elif (command_text in {"/run", "/rebase-branch"}
+                  or command_text.startswith("/run ")):
                 try:
                     acknowledgment = await asyncio.to_thread(self.run_acknowledgement, raw)
                     if acknowledgment is not None:

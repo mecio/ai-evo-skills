@@ -120,8 +120,8 @@ class ConversationService:
                                f"turn:{digest}", f"reply:{digest}:{kind}")
 
     @staticmethod
-    def _last_supervisor_handoff(store: IssueConversationStore) -> dict[str, Any] | None:
-        """Read the latest released supervisor event as an advisory, never as effect authority."""
+    def _last_supervisor_pause(store: IssueConversationStore) -> dict[str, Any] | None:
+        """Read the latest released supervisor pause as an advisory, never as effect authority."""
         root = store.issue_root / "supervisor"
 
         def read(path: Path) -> dict[str, Any]:
@@ -153,16 +153,20 @@ class ConversationService:
             recorded = read(run_root / f"{sequence:03d}-event.json")
             event = recorded.get("event")
             if (recorded.get("sequence") != sequence or not isinstance(event, dict)
-                    or event.get("type") != "handoff" or not isinstance(event.get("report"), dict)):
+                    or event.get("type") not in {"handoff", "waiting"}):
                 return None
-            report = event["report"]
-            missing = report.get("missing_inputs")
-            reason = event.get("reason") or report.get("reason")
-            if (report.get("issue") != store.issue or not isinstance(reason, str) or not reason
+            report = event.get("report")
+            if event["type"] == "handoff" and not isinstance(report, dict):
+                return None
+            missing = report.get("missing_inputs", []) if isinstance(report, dict) else []
+            reason = event.get("reason") or (report.get("reason") if isinstance(report, dict) else None)
+            if (isinstance(report, dict) and report.get("issue") != store.issue
+                    or not isinstance(reason, str) or not reason
                     or not isinstance(missing, list)
                     or any(not isinstance(item, str) or not item for item in missing)):
                 return None
-            return {"profile": state.get("profile"), "status": report.get("status"),
+            return {"event_type": event["type"], "profile": state.get("profile"),
+                    "status": report.get("status") if isinstance(report, dict) else None,
                     "reason": reason, "missing_inputs": missing}
         except (OSError, ValueError, UnicodeError, KeyError):
             return None
@@ -397,16 +401,20 @@ class ConversationService:
                         else:
                             summary += " Rispondi con il valore richiesto."
                 else:
-                    handoff = self._last_supervisor_handoff(store)
-                    if handoff is not None:
-                        summary += f" Ultimo blocco: {handoff['reason'][:1000]}"
-                        if (handoff["profile"] == "supervised-branch-only"
-                                and isinstance(handoff["status"], str)
-                                and handoff["status"].endswith("rebase-required")
-                                and "publication_authorized" in handoff["missing_inputs"]):
+                    pause = self._last_supervisor_pause(store)
+                    if pause is not None:
+                        summary += f" Ultima pausa: {pause['reason'][:1000]}"
+                        if (pause["event_type"] == "handoff"
+                                and pause["profile"] == "supervised-branch-only"
+                                and isinstance(pause["status"], str)
+                                and pause["status"].endswith("rebase-required")
+                                and "publication_authorized" in pause["missing_inputs"]):
                             summary += " Risoluzione: usa /rebase-branch per autorizzare il rebase e la ripubblicazione del solo branch, senza PR."
-                        elif handoff["missing_inputs"]:
-                            summary += f" Risolvi gli input mancanti: {', '.join(handoff['missing_inputs'])}."
+                        elif pause["event_type"] == "waiting" and pause["profile"] in {
+                                "supervised-local", "supervised-branch-only", "supervised-draft-prs"}:
+                            summary += f" Risoluzione: usa /run {pause['profile']} per riprendere dal worklog."
+                        elif pause["missing_inputs"]:
+                            summary += f" Risolvi gli input mancanti: {', '.join(pause['missing_inputs'])}."
                         else:
                             summary += " Risolvi il blocco indicato prima di riprendere con /run."
             return self._reply(message, "command_result", summary)
@@ -461,11 +469,12 @@ class ConversationService:
             return self._supervise(store, binding, message, developer.developer_id,
                                    command.argument or "supervised-local")
         if command and command.name == "rebase-branch":
-            handoff = self._last_supervisor_handoff(store)
-            if (handoff is None or handoff["profile"] != "supervised-branch-only"
-                    or not isinstance(handoff["status"], str)
-                    or not handoff["status"].endswith("rebase-required")
-                    or "publication_authorized" not in handoff["missing_inputs"]):
+            pause = self._last_supervisor_pause(store)
+            if (pause is None or pause["event_type"] != "handoff"
+                    or pause["profile"] != "supervised-branch-only"
+                    or not isinstance(pause["status"], str)
+                    or not pause["status"].endswith("rebase-required")
+                    or "publication_authorized" not in pause["missing_inputs"]):
                 return self._reply(message, "error",
                                    "Non risulta un rebase del branch in attesa di autorizzazione per questa issue.")
             return self._supervise(store, binding, message, developer.developer_id,

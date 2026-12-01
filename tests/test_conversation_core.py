@@ -299,6 +299,12 @@ class ConversationCoreTest(unittest.TestCase):
         calls = len(agent.calls)
         self.assertIn("Non risulta un rebase", send("msg-rebase-wrong", "/rebase-branch")[0].text)
         self.assertEqual(calls, len(agent.calls))
+        event_path.write_text(json.dumps({"sequence": 1, "event": {
+            "type": "waiting", "reason": "Branch republished; review remains."}}))
+        waiting = send("msg-status-waiting", "/status")[0].text
+        self.assertIn("Branch republished; review remains.", waiting)
+        self.assertIn("/run supervised-branch-only", waiting)
+        self.assertIn("Non risulta un rebase", send("msg-rebase-repeat", "/rebase-branch")[0].text)
         self.assertIsNone(self.store.snapshot()["active_work"])
 
     def test_identity_ciphertext_roundtrip_and_tamper_rejection(self) -> None:
@@ -798,6 +804,10 @@ else:
         self.assertIn("Work request received", acknowledgment.text)
         self.assertEqual(acknowledgment.idempotency_key,
                          bridge.run_acknowledgement(run_raw).idempotency_key)
+        rebase_ack = bridge.run_acknowledgement({**run_raw, "content": "!rebase-branch"})
+        self.assertIsNotNone(rebase_ack)
+        self.assertIn("Rebase and branch republication request received", rebase_ack.text)
+        self.assertNotEqual(acknowledgment.idempotency_key, rebase_ack.idempotency_key)
         self.assertIsNone(bridge.run_acknowledgement({**run_raw, "author": {
             "id": "66666666666666666", "bot": True}}))
         recovered = bridge.recover()
