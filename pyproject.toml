@@ -16,6 +16,9 @@ dependencies = [
     "referencing==0.37.0",
 ]
 
+[project.optional-dependencies]
+discord = ["discord.py==2.7.1"]
+
 [project.scripts]
 ai-evo-skills = "ai_evo_skills.cli:main"
 

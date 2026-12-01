@@ -233,10 +233,17 @@ The existing explicit interface remains supported for callers that already own e
 `waiting` when a decision is needed and `failed` for an observed problem. Activity messages must be concise
 descriptions, never raw command output, credentials or secrets.
 
+A command that has just verified creation of a GitHub pull request may add
+`--status completed --pull-request-url https://github.com/<owner>/<repo>/pull/<number>`. The URL is validated as a
+canonical GitHub PR URL, stored as a modeled event field and therefore included in conflict detection. Use one
+stable note id per PR, such as `pull-request-123-published`; retrying the same note is idempotent, while changing its
+URL is a conflict. The Discord publisher renders the value on a separate clickable `Pull request:` line.
+
 The core records automatic recipe and command start/completion/failure events under
 `.ai-evo-work/issue-<number>/activity/events.jsonl` and updates the reconstructible `current.json` view.
 Repeating the same transition does not duplicate its events. An automatic logger failure is reported on
-stderr and does not change the recipe transition.
+stderr and does not change the recipe transition. Activity writes refuse an issue already found anywhere below
+`archive/`, including categorized milestone paths, and never recreate its active `issue-<number>` root.
 
 `runtime recipe advance` and `work activity note` write local worklog state only; neither calls Discord or any other
 external service.

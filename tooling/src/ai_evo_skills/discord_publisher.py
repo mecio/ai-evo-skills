@@ -16,11 +16,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Protocol
 
-from .activity import worklog_root
+from .activity import validate_pull_request_url, worklog_root
 from .discord_client import DiscordClientError
+from .worklog_paths import WorklogLayoutError, discover_issue_worklogs, locate_issue_worklog
 
 
-ISSUE_DIRECTORY = re.compile(r"^issue-([1-9][0-9]*)$")
+MANAGED_THREAD_NAME = re.compile(
+    r"^Issue #([1-9][0-9]*)(?:$|(?: · .+)? \[[0-9a-f]{8}\]$)"
+)
 SNOWFLAKE = re.compile(r"^[1-9][0-9]{16,19}$")
 EVENT_STATUSES = {"started", "completed", "failed", "waiting", "progress"}
 STATUS_SYMBOLS = {
@@ -30,6 +33,15 @@ STATUS_SYMBOLS = {
     "failed": ("🔴", "🟥"),
     "waiting": ("🟣", "🟪"),
 }
+IssueMilestone = tuple[bool, str | None]
+
+
+@dataclass(frozen=True)
+class IssueMetadata:
+    repository: str
+    milestone: str | None
+    title: str | None = None
+    body: str | None = None
 
 
 class PublisherError(RuntimeError):
@@ -45,16 +57,22 @@ class StateError(PublisherError):
 
 
 class DiscordClient(Protocol):
+    def list_threads(self, channel_id: str) -> list[dict[str, Any]]: ...
     def find_threads(self, channel_id: str, name: str) -> list[dict[str, Any]]: ...
     def create_thread(self, channel_id: str, name: str) -> dict[str, Any]: ...
     def get_thread(self, thread_id: str) -> dict[str, Any]: ...
     def set_thread_name(self, thread_id: str, name: str) -> dict[str, Any]: ...
     def set_thread_state(self, thread_id: str, *, archived: bool, locked: bool) -> dict[str, Any]: ...
+    def delete_thread(self, thread_id: str) -> bool: ...
     def send_message(self, thread_id: str, content: str) -> str: ...
     def find_message(self, thread_id: str, marker: str, after_message_id: str | None) -> str | None: ...
 
 
 class IssueTitleResolver(Protocol):
+    def __call__(self, issue: int) -> str: ...
+
+
+class IssueDescriptionResolver(Protocol):
     def __call__(self, issue: int) -> str: ...
 
 
@@ -88,6 +106,38 @@ class GitHubIssueTitleResolver:
         if not isinstance(value, dict) or set(value) != {"title"}:
             raise StateError("GitHub returned an invalid issue title response")
         return _issue_title(value.get("title"))
+
+
+class GitHubIssueDescriptionResolver:
+    """Read an issue description from the GitHub repository containing the project checkout."""
+
+    def __init__(self, project: Path, *, timeout: float = 30.0):
+        self.project = project.resolve(strict=True)
+        self.timeout = timeout
+
+    def __call__(self, issue: int) -> str:
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in {"GH_REPO", "GH_DEBUG", "DEBUG"}}
+        environment.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_PAGER="cat", PAGER="cat",
+                           GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1",
+                           GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+        try:
+            result = subprocess.run(
+                ["gh", "issue", "view", str(issue), "--json", "body"],
+                cwd=self.project, env=environment, capture_output=True, text=True,
+                timeout=self.timeout, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise StateError("cannot read GitHub issue description; check gh and repository access") from exc
+        if result.returncode != 0 or len(result.stdout) > 128 * 1024:
+            raise StateError("cannot read GitHub issue description; check gh authentication and repository access")
+        try:
+            value = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise StateError("GitHub returned an invalid issue description response") from exc
+        if not isinstance(value, dict) or set(value) != {"body"}:
+            raise StateError("GitHub returned an invalid issue description response")
+        return _issue_description(value.get("body"))
 
 
 def timestamp() -> str:
@@ -154,6 +204,55 @@ def _issue_title(value: Any) -> str:
     return title
 
 
+def _issue_description(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 64 * 1024:
+        raise StateError("GitHub issue description is invalid")
+    return value.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _metadata_text(value: Any, label: str, limit: int) -> str:
+    if not isinstance(value, str):
+        raise StateError(f"issue metadata {label} must be a string")
+    text = " ".join(value.split())
+    if not text or len(text) > limit:
+        raise StateError(f"issue metadata {label} is invalid")
+    return text
+
+
+def load_issue_metadata(issue_path: Path, issue: int) -> IssueMetadata | None:
+    """Read the locally cached GitHub identity and optional issue content."""
+    path = issue_path / "issue-metadata.json"
+    if not os.path.lexists(path):
+        return None
+    try:
+        value = _read_object(path, "issue metadata")
+    except FileNotFoundError:
+        return None
+    except ConfigurationError as exc:
+        raise StateError(str(exc)) from exc
+    if value.get("schema_version") != 1 or value.get("issue") != issue or "milestone" not in value:
+        raise StateError("issue metadata has invalid schema_version, issue, or milestone")
+    repository = _metadata_text(value.get("repository"), "repository", 200)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise StateError("issue metadata repository must use owner/name")
+    milestone = value["milestone"]
+    if milestone is not None:
+        milestone = _metadata_text(milestone, "milestone", 1024)
+    title = value.get("title")
+    if title is not None:
+        title = _issue_title(title)
+    body = value.get("body")
+    if body is not None:
+        body = _issue_description(body)
+    return IssueMetadata(repository=repository, milestone=milestone, title=title, body=body)
+
+
+def load_issue_milestone(issue_path: Path, issue: int) -> IssueMilestone:
+    """Read optional GitHub milestone metadata from a resolved issue root."""
+    metadata = load_issue_metadata(issue_path, issue)
+    return (False, None) if metadata is None else (True, metadata.milestone)
+
+
 def load_secrets(root: Path) -> dict[str, Any]:
     directory = root / "discord"
     if directory.is_symlink() or not directory.is_dir():
@@ -205,12 +304,20 @@ def load_state(path: Path, issue: int) -> dict[str, Any]:
         value = _read_object(path, "Discord publisher state")
     except ConfigurationError as exc:
         raise StateError(str(exc)) from exc
-    allowed = {"schema_version", "issue", "issue_title", "issue_instance_id", "pending_thread",
+    allowed = {"schema_version", "issue", "issue_title", "issue_description", "intro_thread_id",
+               "issue_instance_id", "pending_thread",
                "thread_lifecycle", "thread", "delivery", "pending_delivery", "skipped_activity"}
     if set(value) - allowed or value.get("schema_version") != 1 or value.get("issue") != issue:
         raise StateError("Discord publisher state has unsupported fields, schema_version, or issue")
     if "issue_title" in value and _issue_title(value["issue_title"]) != value["issue_title"]:
         raise StateError("Discord publisher state has invalid issue_title")
+    if "issue_description" in value and _issue_description(value["issue_description"]) != value["issue_description"]:
+        raise StateError("Discord publisher state has invalid issue_description")
+    if "intro_thread_id" in value:
+        try:
+            _snowflake(value["intro_thread_id"], "intro thread id")
+        except ConfigurationError as exc:
+            raise StateError(str(exc)) from exc
     instance_id = value.get("issue_instance_id")
     if instance_id is not None and (not isinstance(instance_id, str) or not re.fullmatch(r"[0-9a-f]{32}", instance_id)):
         raise StateError("Discord publisher state has invalid issue_instance_id")
@@ -224,7 +331,7 @@ def load_state(path: Path, issue: int) -> dict[str, Any]:
             _snowflake(pending_thread.get("channel_id"), "channel id")
         except ConfigurationError as exc:
             raise StateError(str(exc)) from exc
-    if value.get("thread_lifecycle") not in (None, "not-created"):
+    if value.get("thread_lifecycle") not in (None, "not-created", "deleted"):
         raise StateError("Discord publisher state has invalid thread_lifecycle")
     thread = value.get("thread")
     if thread is not None:
@@ -362,6 +469,10 @@ class EventReader:
             raise StateError("activity event has invalid recipe")
         if event["status"] not in EVENT_STATUSES or event.get("command") is not None and not isinstance(event["command"], str):
             raise StateError("activity event has invalid status or command")
+        try:
+            validate_pull_request_url(event.get("pull_request_url"))
+        except ValueError as exc:
+            raise StateError(str(exc)) from exc
 
 
 def delivery_key(event: dict[str, Any]) -> str:
@@ -374,7 +485,28 @@ def _inline(value: Any, limit: int) -> str:
     return text[:limit]
 
 
-def format_event(event: dict[str, Any], marker: str) -> str:
+def _bold_inline(value: Any, limit: int) -> str:
+    text = _inline(value, limit * 2).replace("\\", "\\\\").replace("*", "\\*")
+    return text[:limit]
+
+
+def _issue_intro(issue: int, title: str, description: str,
+                 metadata: IssueMetadata | None) -> list[str]:
+    lines = [f"## Issue #{issue} · {_bold_inline(title, 300)}"]
+    compact_description = " ".join(description.split())
+    lines.append(compact_description or "_Nessuna descrizione._")
+    lines.append(f"Issue: `#{issue}`")
+    if metadata is not None:
+        lines.append(f"Repository: `{_inline(metadata.repository, 200)}`")
+        lines.append(f"GitHub: https://github.com/{metadata.repository}/issues/{issue}")
+        lines.append("Milestone: nessuna" if metadata.milestone is None
+                     else f"Milestone: `{_inline(metadata.milestone, 300)}`")
+    return lines
+
+
+def format_event(event: dict[str, Any], marker: str,
+                 milestone: IssueMilestone = (False, None), *,
+                 intro: tuple[str, str, IssueMetadata | None] | None = None) -> str:
     status = _inline(event["status"], 20)
     is_recipe_transition = (
         bool(event["recipe"]) and event.get("command") is None
@@ -382,23 +514,45 @@ def format_event(event: dict[str, Any], marker: str) -> str:
         and event["event_id"].endswith((":recipe:start", ":recipe:complete", ":recipe:failed"))
     )
     symbol = STATUS_SYMBOLS[event["status"]][int(is_recipe_transition)]
-    activity = _inline(event["activity"], 500).replace("\\", "\\\\").replace("*", "\\*")
-    lines = [
+    activity = _bold_inline(event["activity"], 500)
+    event_lines = [
         f"{symbol} Issue #{event['issue']} · **{activity}** · {status}",
     ]
+    if event.get("pull_request_url"):
+        event_lines.append(f"Pull request: {event['pull_request_url']}")
+    milestone_present, milestone_title = milestone if intro is None else (False, None)
+    if milestone_present:
+        if milestone_title is None:
+            event_lines.append("Milestone: nessuna")
+        else:
+            event_lines.append(f"Milestone: `{_inline(milestone_title, 500)}`")
     if event["recipe"]:
-        lines.append(f"Recipe: `{_inline(event['recipe'], 180)}`")
+        event_lines.append(f"Recipe: `{_inline(event['recipe'], 180)}`")
     if event.get("command"):
-        lines.append(f"Command: `{_inline(event['command'], 180)}`")
-    lines.extend((
+        event_lines.append(f"Command: `{_inline(event['command'], 180)}`")
+    event_lines.extend((
         f"Session: `{_inline(event['session'], 260)}`",
         f"Recorded: `{_inline(event['recorded_at'], 40)}`",
-        f"`{marker}`",
     ))
-    rendered = "\n".join(lines)
-    if len(rendered) > 2000:
-        rendered = rendered[:1900] + f"\n`{marker}`"
-    return rendered
+    suffix = f"\n`{marker}`"
+    available = 2000 - len(suffix)
+    if available < 1:
+        raise ValueError("delivery marker is too long")
+    event_body = "\n".join(event_lines)
+    if intro is None:
+        body = event_body
+    else:
+        title, description, metadata = intro
+        intro_lines = _issue_intro(event["issue"], title, description, metadata)
+        fixed_intro = "\n".join((intro_lines[0], *intro_lines[2:]))
+        description_available = max(0, available - len(event_body) - len(fixed_intro) - 4)
+        rendered_description = intro_lines[1][:description_available].rstrip()
+        if len(intro_lines[1]) > len(rendered_description) and description_available > 1:
+            rendered_description = rendered_description[:-1].rstrip() + "…"
+        body = "\n".join((intro_lines[0], rendered_description, *intro_lines[2:], "", event_body))
+    if len(body) > available:
+        body = body[:available].rstrip()
+    return body + suffix
 
 
 def _thread_name(issue: int, title: str, instance_id: str) -> str:
@@ -430,39 +584,28 @@ def _thread_record(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def _discover(root: Path) -> list[tuple[int, Path, bool]]:
-    result: list[tuple[int, Path, bool]] = []
-    seen: set[int] = set()
-    for parent, active in ((root, True), (root / "archive", False)):
-        if not os.path.lexists(parent):
-            continue
-        if parent.is_symlink() or not parent.is_dir():
-            raise ConfigurationError("worklog archive must be a real directory")
-        for path in parent.iterdir():
-            match = ISSUE_DIRECTORY.fullmatch(path.name)
-            if not match:
-                continue
-            if path.is_symlink() or not path.is_dir():
-                raise ConfigurationError(f"issue worklog must be a real directory: {path}")
-            issue = int(match.group(1))
-            if issue in seen:
-                raise ConfigurationError(f"issue-{issue} exists in both active and archived worklogs")
-            seen.add(issue)
-            result.append((issue, path, active))
-    return sorted(result, key=lambda item: (item[0], not item[2]))
+    try:
+        return [(item.issue, item.path, item.active) for item in discover_issue_worklogs(root)]
+    except WorklogLayoutError as exc:
+        raise ConfigurationError(str(exc)) from exc
 
 
 class DiscordPublisher:
     def __init__(self, work_root: Path, client: DiscordClient, *, title_resolver: IssueTitleResolver,
+                 description_resolver: IssueDescriptionResolver | None = None,
                  reader: EventReader | None = None):
         self.root = work_root.resolve(strict=True)
         self.client = client
         self.title_resolver = title_resolver
+        self.description_resolver = description_resolver or (lambda _issue: "")
         self.reader = reader or EventReader()
+        self._archived_discovery_candidates: frozenset[int] | None = None
 
     @staticmethod
     def _new_report() -> dict[str, Any]:
         return {"schema_version": 1, "checked": 0, "sent": 0, "reconciled": 0,
-                "threads_created": 0, "threads_reused": 0, "threads_closed": 0,
+                "threads_created": 0, "threads_reused": 0, "threads_adopted": 0,
+                "threads_closed": 0, "threads_deleted": 0,
                 "threads_reopened": 0, "threads_renamed": 0, "skipped": 0, "activity_skipped": 0,
                 "errors": [], "actions": []}
 
@@ -481,6 +624,8 @@ class DiscordPublisher:
             if not discovered:
                 report["errors"].append({"issue": only_issue, "error": "issue worklog does not exist"})
                 return report
+        if config is not None:
+            self._reconcile_untracked_archived(discovered, config["channel_id"], report)
         for issue, path, active in discovered:
             report["checked"] += 1
             try:
@@ -489,6 +634,70 @@ class DiscordPublisher:
                 report["errors"].append({"issue": issue, "location": "active" if active else "archive",
                                          "error": str(exc)})
         return report
+
+    def _reconcile_untracked_archived(self, discovered: list[tuple[int, Path, bool]],
+                                      channel_id: str, report: dict[str, Any]) -> None:
+        """Recover a unique managed thread for archived worklogs predating local state."""
+        candidates: list[tuple[int, Path, dict[str, Any]]] = []
+        for issue, path, active in discovered:
+            if active:
+                continue
+            state_path = path / "discord" / "state.json"
+            if not os.path.lexists(state_path):
+                candidates.append((issue, path, _default_state(issue)))
+                continue
+            try:
+                state = load_state(state_path, issue)
+            except StateError:
+                continue  # Normal issue processing reports the state error.
+            if state.get("thread") is None and state.get("thread_lifecycle") == "not-created":
+                candidates.append((issue, path, state))
+        candidate_ids = frozenset(issue for issue, _path, _state in candidates)
+        if candidate_ids == self._archived_discovery_candidates:
+            return
+        if not candidates:
+            self._archived_discovery_candidates = candidate_ids
+            return
+        try:
+            remote_threads = self.client.list_threads(channel_id)
+        except (DiscordClientError, OSError, ValueError) as exc:
+            report["errors"].append({"location": "thread-discovery", "error": str(exc)})
+            return
+        by_issue: dict[int, list[dict[str, Any]]] = {}
+        for thread in remote_threads:
+            name = thread.get("name")
+            match = MANAGED_THREAD_NAME.fullmatch(name) if isinstance(name, str) else None
+            if match:
+                by_issue.setdefault(int(match.group(1)), []).append(thread)
+        remaining: set[int] = set()
+        for issue, issue_path, state in candidates:
+            try:
+                if not issue_path.is_dir() or not issue_path.is_relative_to(self.root / "archive"):
+                    raise StateError("archived issue moved during Discord thread discovery")
+                matches = by_issue.get(issue, [])
+                if len(matches) > 1:
+                    raise StateError(
+                        f"multiple managed Discord threads match archived issue #{issue}; explicit recovery is required"
+                    )
+                discord_dir = issue_path / "discord"
+                if os.path.lexists(discord_dir) and (discord_dir.is_symlink() or not discord_dir.is_dir()):
+                    raise ConfigurationError("Discord issue directory must be a real directory")
+                if not discord_dir.exists():
+                    discord_dir.mkdir(mode=0o700)
+                if matches:
+                    state["thread"] = _thread_record(matches[0])
+                    state.pop("thread_lifecycle", None)
+                else:
+                    state["thread_lifecycle"] = "not-created"
+                    remaining.add(issue)
+                atomic_write_json(discord_dir / "state.json", state)
+                if matches:
+                    report["threads_adopted"] += 1
+                    report["actions"].append({"issue": issue, "action": "thread-adopted"})
+            except (PublisherError, OSError, ValueError) as exc:
+                remaining.add(issue)
+                report["errors"].append({"issue": issue, "location": "archive", "error": str(exc)})
+        self._archived_discovery_candidates = frozenset(remaining)
 
     def _process_issue(self, issue: int, issue_path: Path, active: bool,
                        config: dict[str, Any] | None, report: dict[str, Any]) -> None:
@@ -523,11 +732,22 @@ class DiscordPublisher:
             state["issue_instance_id"] = uuid.uuid4().hex
             atomic_write_json(state_path, state)
 
-    def _ensure_issue_title(self, issue: int, state_path: Path, state: dict[str, Any]) -> str:
+    def _ensure_issue_title(self, issue: int, state_path: Path, state: dict[str, Any],
+                            metadata: IssueMetadata | None = None) -> str:
         if "issue_title" not in state:
-            state["issue_title"] = _issue_title(self.title_resolver(issue))
+            state["issue_title"] = (
+                metadata.title if metadata and metadata.title else _issue_title(self.title_resolver(issue))
+            )
             atomic_write_json(state_path, state)
         return state["issue_title"]
+
+    def _ensure_issue_description(self, issue: int, state_path: Path, state: dict[str, Any],
+                                  metadata: IssueMetadata | None) -> str:
+        if "issue_description" not in state:
+            value = metadata.body if metadata and metadata.body is not None else self.description_resolver(issue)
+            state["issue_description"] = _issue_description(value)
+            atomic_write_json(state_path, state)
+        return state["issue_description"]
 
     def _find_unique(self, channel_id: str, name: str) -> dict[str, Any] | None:
         matches = self.client.find_threads(channel_id, name)
@@ -536,9 +756,10 @@ class DiscordPublisher:
         return matches[0] if matches else None
 
     def _ensure_active_thread(self, issue: int, issue_path: Path, config: dict[str, Any],
-                              state_path: Path, state: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
+                              state_path: Path, state: dict[str, Any], report: dict[str, Any],
+                              metadata: IssueMetadata | None = None) -> dict[str, Any]:
         self._ensure_identity(issue, state_path, state)
-        title = self._ensure_issue_title(issue, state_path, state)
+        title = self._ensure_issue_title(issue, state_path, state, metadata)
         name = _thread_name(issue, title, state["issue_instance_id"])
         thread = state.get("thread")
         if thread is None:
@@ -604,17 +825,19 @@ class DiscordPublisher:
         if thread is None:
             report["skipped"] += 1
             return
-        if thread["archived"] and thread["locked"]:
-            report["skipped"] += 1
-            return
-        closed = self.client.set_thread_state(thread["id"], archived=True, locked=True)
-        record = _thread_record(closed)
-        if not record["archived"] or not record["locked"]:
-            raise StateError("Discord did not confirm archived + locked thread state")
-        state["thread"] = record
+        deleted = self.client.delete_thread(thread["id"])
+        state.pop("thread", None)
+        state.pop("pending_thread", None)
+        state.pop("pending_delivery", None)
+        state["thread_lifecycle"] = "deleted"
         atomic_write_json(state_path, state)
-        report["threads_closed"] += 1
-        report["actions"].append({"issue": issue, "action": "thread-closed"})
+        if deleted:
+            report["threads_deleted"] += 1
+            action = "thread-deleted"
+        else:
+            report["reconciled"] += 1
+            action = "thread-deletion-reconciled"
+        report["actions"].append({"issue": issue, "action": action})
 
     @staticmethod
     def _validate_cursor(events: list[dict[str, Any]], state: dict[str, Any]) -> int:
@@ -643,13 +866,16 @@ class DiscordPublisher:
         atomic_write_json(state_path, state)
         return len(events) - cursor
 
-    def _confirm(self, state_path: Path, state: dict[str, Any], event: dict[str, Any], message_id: str) -> None:
+    def _confirm(self, state_path: Path, state: dict[str, Any], event: dict[str, Any], message_id: str,
+                 *, intro_thread_id: str | None = None) -> None:
         try:
             message_id = _snowflake(message_id, "message id")
         except ConfigurationError as exc:
             raise StateError(str(exc)) from exc
         state["delivery"] = {"last_sequence": event["sequence"], "last_event_id": event["event_id"],
                              "last_message_id": message_id}
+        if intro_thread_id is not None:
+            state["intro_thread_id"] = intro_thread_id
         if state.get("skipped_activity", {}).get("last_sequence", 0) < event["sequence"]:
             state.pop("skipped_activity", None)
         state.pop("pending_delivery", None)
@@ -657,12 +883,20 @@ class DiscordPublisher:
 
     def _process_active(self, issue: int, issue_path: Path, config: dict[str, Any], state_path: Path,
                         state: dict[str, Any], report: dict[str, Any]) -> None:
-        thread = self._ensure_active_thread(issue, issue_path, config, state_path, state, report)
+        metadata = load_issue_metadata(issue_path, issue)
+        existing_thread_id = state.get("thread", {}).get("id")
+        thread = self._ensure_active_thread(issue, issue_path, config, state_path, state, report, metadata)
+        if (existing_thread_id == thread["id"] and state.get("delivery") is not None
+                and "intro_thread_id" not in state):
+            # Legacy threads already contain activity; do not insert an introduction mid-stream.
+            state["intro_thread_id"] = thread["id"]
+            atomic_write_json(state_path, state)
         events = self.reader.read(issue_path / "activity" / "events.jsonl", issue)
         cursor = self._validate_cursor(events, state)
         while cursor < len(events):
             event = events[cursor]
             expected_key = delivery_key(event)
+            needs_intro = state.get("intro_thread_id") != thread["id"]
             pending = state.get("pending_delivery")
             if pending is not None:
                 if (pending["sequence"] != event["sequence"] or pending["event_id"] != event["event_id"]
@@ -671,7 +905,8 @@ class DiscordPublisher:
                 after = state.get("delivery", {}).get("last_message_id")
                 message_id = self.client.find_message(thread["id"], expected_key, after)
                 if message_id is not None:
-                    self._confirm(state_path, state, event, message_id)
+                    self._confirm(state_path, state, event, message_id,
+                                  intro_thread_id=thread["id"] if needs_intro else None)
                     report["reconciled"] += 1
                     cursor += 1
                     continue
@@ -682,7 +917,13 @@ class DiscordPublisher:
             if not issue_path.is_dir() or issue_path.parent != self.root:
                 return
             try:
-                message_id = self.client.send_message(thread["id"], format_event(event, expected_key))
+                intro = None
+                if needs_intro:
+                    description = self._ensure_issue_description(issue, state_path, state, metadata)
+                    intro = (state["issue_title"], description, metadata)
+                message_id = self.client.send_message(
+                    thread["id"], format_event(event, expected_key, intro=intro),
+                )
             except DiscordClientError:
                 try:
                     remote = self.client.get_thread(thread["id"])
@@ -695,7 +936,8 @@ class DiscordPublisher:
                 except DiscordClientError:
                     pass
                 raise
-            self._confirm(state_path, state, event, message_id)
+            self._confirm(state_path, state, event, message_id,
+                          intro_thread_id=thread["id"] if needs_intro else None)
             report["sent"] += 1
             cursor += 1
 
@@ -703,22 +945,25 @@ class DiscordPublisher:
 def can_delete_archived(root: Path, issue: int) -> tuple[bool, str]:
     if issue < 1:
         raise ValueError("issue must be positive")
-    path = root / "archive" / f"issue-{issue}"
-    if path.is_symlink() or not path.is_dir():
+    paths = [path for found, path, active in _discover(root) if found == issue and not active]
+    if not paths:
         return False, "archived issue worklog does not exist"
+    path = paths[0]
     discord_dir = path / "discord"
     state_path = discord_dir / "state.json"
     if not os.path.lexists(state_path):
+        if load_global_config(root / "discord" / "config.json") is not None:
+            return False, "Discord thread discovery has not been reconciled"
         return True, "no Discord thread was recorded"
     state = load_state(state_path, issue)
     thread = state.get("thread")
     if thread is None:
         if state.get("pending_thread"):
             return False, "Discord thread creation is not reconciled"
+        if state.get("thread_lifecycle") == "deleted":
+            return True, "Discord thread deletion is confirmed"
         return True, "no Discord thread was created"
-    if thread["archived"] and thread["locked"]:
-        return True, "Discord thread closure is confirmed"
-    return False, "Discord thread is not confirmed archived and locked"
+    return False, "Discord thread deletion is not confirmed"
 
 
 def validate_local_workspace(root: Path) -> dict[str, Any]:
@@ -761,6 +1006,61 @@ def activity_mute_status(root: Path) -> dict[str, Any]:
     if config is None:
         raise ConfigurationError("Discord publisher configuration is missing")
     return {"schema_version": 1, "activity_muted": config.get("activity_muted", False)}
+
+
+def activity_delivery_status(root: Path, issue: int, event_id: str,
+                             session: str | None = None) -> dict[str, Any]:
+    """Report local evidence; never infer Discord delivery from configuration alone."""
+    if type(issue) is not int or issue < 1 or not isinstance(event_id, str) or not event_id:
+        raise ValueError("issue and event id are required")
+    root = root.resolve(strict=True)
+    try:
+        location = locate_issue_worklog(root, issue)
+    except WorklogLayoutError as exc:
+        raise StateError(str(exc)) from exc
+    path = location.path if location is not None else root / f"issue-{issue}"
+    events = EventReader().read(path / "activity" / "events.jsonl", issue) if path.is_dir() else []
+    matches = [item for item in events if item["event_id"] == event_id
+               and (session is None or item["session"] == session)]
+    if len(matches) > 1:
+        raise StateError("event id is ambiguous; provide --session")
+    event = matches[0] if matches else None
+    config = load_global_config(root / "discord" / "config.json")
+    discord_dir = root / "discord"
+    lock_held = False
+    if discord_dir.is_dir() and not discord_dir.is_symlink():
+        fd = os.open(discord_dir, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock_held = True
+        finally:
+            os.close(fd)
+    state = load_state(path / "discord" / "state.json", issue) if path.is_dir() else _default_state(issue)
+    DiscordPublisher._validate_cursor(events, state)
+    delivery, skipped = state.get("delivery"), state.get("skipped_activity")
+    outcome = "not_recorded"
+    if event is not None:
+        seq = event["sequence"]
+        if delivery and seq == delivery["last_sequence"]:
+            outcome = "confirmed"
+        elif skipped and seq <= skipped["last_sequence"]:
+            outcome = "skipped_or_unknown"
+        elif delivery and seq < delivery["last_sequence"]:
+            outcome = "not_individually_confirmed"
+        elif state.get("pending_delivery", {}).get("sequence") == seq:
+            outcome = "pending_confirmation"
+        else:
+            outcome = "local_only"
+    return {"schema_version": 1, "issue": issue, "event_id": event_id,
+            "local_event": event is not None, "sequence": event["sequence"] if event else None,
+            "publisher_configured": bool(config and config["enabled"]),
+            "publisher_lock_held": lock_held,
+            "activity_muted": config.get("activity_muted", False) if config else None,
+            "delivery": outcome,
+            "message_id": delivery["last_message_id"] if event and delivery
+            and event["sequence"] == delivery["last_sequence"] else None}
 
 
 def set_activity_mute(root: Path, muted: bool) -> dict[str, Any]:

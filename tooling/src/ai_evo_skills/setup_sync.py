@@ -12,11 +12,11 @@ from typing import Callable
 import yaml
 
 from .discord_publisher import atomic_write_json, prepare_worklog_root, publisher_lock
+from .worklog_paths import WorklogLayoutError, discover_issue_worklogs
 from .yaml_loading import load_strict_yaml
 
 
 SETUP_ID = re.compile(r"^[a-z][a-z0-9-]*$")
-ISSUE_DIRECTORY = re.compile(r"^issue-[1-9][0-9]*$")
 PROVIDERS = {"discord-publisher"}
 DISCORD_GUIDE = ".ai-evo/docs/discord-publisher.md#discord-bot-token"
 DISCORD_ENCRYPTED_GUIDE = ".ai-evo/docs/discord-publisher.md#encrypted-copies-for-git"
@@ -107,15 +107,13 @@ def _discord_detected(workspace: Path) -> bool:
         "secrets.json", "config.json", "secrets.json.enc", "config.json.enc"
     )):
         return True
-    for parent in (root, root / "archive"):
-        if not parent.is_dir() or parent.is_symlink():
-            continue
-        for issue in parent.iterdir():
-            if not ISSUE_DIRECTORY.fullmatch(issue.name) or not issue.is_dir() or issue.is_symlink():
-                continue
-            state = issue / "discord" / "state.json"
-            if os.path.lexists(state):
-                return True
+    try:
+        issues = discover_issue_worklogs(root)
+    except WorklogLayoutError as exc:
+        raise SetupSyncError(str(exc)) from exc
+    for issue in issues:
+        if os.path.lexists(issue.path / "discord" / "state.json"):
+            return True
     return False
 
 

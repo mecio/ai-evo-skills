@@ -66,6 +66,13 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
                 with self.subTest(recipe=path.parent.name):
                     self.assertIn("--adapter <adapter-corrente>", line)
 
+    def test_pr_submit_command_records_new_pull_request_activity(self) -> None:
+        skill = (CATALOG / "commands/acme-cmd-submit-github-stack-prs/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("--pull-request-url 'https://github.com/<owner>/<repo>/pull/<numero>'", skill)
+        self.assertIn("--note-id 'pull-request-<numero>-published'", skill)
+        self.assertIn("--status completed", skill)
+        self.assertIn("Non emettere questa nota per una PR preesistente soltanto aggiornata", skill)
+
     def test_recipes_default_to_a_parameterized_executor(self) -> None:
         local_script_commands = {
             path.parent.name

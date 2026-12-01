@@ -28,6 +28,34 @@ class DiscordRestClientTest(unittest.TestCase):
     THREAD = "300000000000000000"
     MESSAGE = "400000000000000000"
 
+    def test_list_threads_returns_active_and_archived_threads_only_for_parent(self) -> None:
+        other_channel = "200000000000000001"
+        archived_id = "300000000000000001"
+
+        def thread(thread_id, parent_id, name, archived):
+            return {"id": thread_id, "parent_id": parent_id, "name": name,
+                    "thread_metadata": {"archived": archived, "locked": archived}}
+
+        def open_request(request, timeout):
+            self.assertEqual(15.0, timeout)
+            if request.full_url.endswith(f"/channels/{self.CHANNEL}"):
+                return Response({"guild_id": "100000000000000000"})
+            if request.full_url.endswith("/guilds/100000000000000000/threads/active"):
+                return Response({"threads": [
+                    thread(self.THREAD, self.CHANNEL, "Issue #42 [aaaaaaaa]", False),
+                    thread("300000000000000002", other_channel, "Other", False),
+                ]})
+            if f"/channels/{self.CHANNEL}/threads/archived/public" in request.full_url:
+                return Response({"threads": [
+                    thread(archived_id, self.CHANNEL, "Issue #41 [bbbbbbbb]", True),
+                ], "has_more": False})
+            raise AssertionError(request.full_url)
+
+        client = DiscordRestClient("private-token")
+        with patch("urllib.request.urlopen", side_effect=open_request):
+            threads = client.list_threads(self.CHANNEL)
+        self.assertEqual([self.THREAD, archived_id], [item["id"] for item in threads])
+
     def test_send_disables_mentions_and_returns_message_id(self) -> None:
         captured = []
 
@@ -44,6 +72,53 @@ class DiscordRestClientTest(unittest.TestCase):
         self.assertEqual({"content": "hello @everyone", "allowed_mentions": {"parse": []}},
                          json.loads(request.data))
         self.assertEqual("Bot private-token", request.get_header("Authorization"))
+
+    def test_rate_limit_waits_for_retry_after_and_retries_same_request(self) -> None:
+        waits = []
+        limited = urllib.error.HTTPError(
+            "https://discord.test", 429, "limited", {"Retry-After": "0.20"},
+            io.BytesIO(json.dumps({
+                "message": "You are being rate limited.", "retry_after": 0.25, "global": False,
+            }).encode("utf-8")),
+        )
+        client = DiscordRestClient("private-token", sleeper=waits.append)
+
+        with patch("urllib.request.urlopen", side_effect=[limited, Response({"id": self.MESSAGE})]) as opened:
+            message_id = client.send_message(self.THREAD, "hello")
+
+        self.assertEqual(self.MESSAGE, message_id)
+        self.assertEqual([0.25], waits)
+        self.assertEqual(2, opened.call_count)
+        requests = [call.args[0] for call in opened.call_args_list]
+        self.assertEqual(["POST", "POST"], [request.method for request in requests])
+        self.assertEqual(requests[0].data, requests[1].data)
+
+    def test_rate_limit_uses_retry_after_header_when_body_omits_it(self) -> None:
+        waits = []
+        limited = urllib.error.HTTPError(
+            "https://discord.test", 429, "limited", {"Retry-After": "0.75"},
+            io.BytesIO(json.dumps({"message": "slow down", "global": True}).encode("utf-8")),
+        )
+        client = DiscordRestClient("private-token", sleeper=waits.append)
+
+        with patch("urllib.request.urlopen", side_effect=[limited, Response({"id": self.MESSAGE})]):
+            self.assertEqual(self.MESSAGE, client.send_message(self.THREAD, "hello"))
+
+        self.assertEqual([0.75], waits)
+
+    def test_rate_limit_retry_count_is_bounded(self) -> None:
+        def limited() -> urllib.error.HTTPError:
+            return urllib.error.HTTPError(
+                "https://discord.test", 429, "limited", {},
+                io.BytesIO(json.dumps({"message": "slow down", "retry_after": 0.1}).encode("utf-8")),
+            )
+
+        waits = []
+        client = DiscordRestClient("private-token", max_rate_limit_retries=1, sleeper=waits.append)
+        with patch("urllib.request.urlopen", side_effect=[limited(), limited()]):
+            with self.assertRaisesRegex(DiscordClientError, "after 1 automatic retries"):
+                client.send_message(self.THREAD, "hello")
+        self.assertEqual([0.1], waits)
 
     def test_forum_thread_gets_neutral_starter_message(self) -> None:
         requests = []
@@ -86,6 +161,15 @@ class DiscordRestClientTest(unittest.TestCase):
         self.assertEqual(renamed["name"], result["name"])
         self.assertEqual("PATCH", captured[0].method)
         self.assertEqual({"name": renamed["name"]}, json.loads(captured[0].data))
+
+    def test_delete_thread_is_idempotent_for_missing_remote_thread(self) -> None:
+        missing = urllib.error.HTTPError(
+            "https://discord.test", 404, "not found", {},
+            io.BytesIO(json.dumps({"message": "Unknown Channel"}).encode("utf-8")),
+        )
+        client = DiscordRestClient("private-token")
+        with patch("urllib.request.urlopen", side_effect=missing):
+            self.assertFalse(client.delete_thread(self.THREAD))
 
     def test_http_diagnostic_redacts_token(self) -> None:
         token = "private-token"

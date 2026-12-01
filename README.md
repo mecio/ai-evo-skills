@@ -186,7 +186,7 @@ they affect; there are no compatibility aliases for the former top-level command
 | `catalog` | `validate`, `create`, `profile resolve` | Validate or author shared project knowledge under `.ai-evo-prj`, and resolve effort profiles. |
 | `workspace` | `init`, `publish`, `setup` | Initialize the checkout, publish native skill links and reconcile machine-local prerequisites. |
 | `runtime` | `command plan`, `command execute`, `recipe plan`, `recipe advance`, `recipe recover` | Resolve and execute command or recipe plans without authoring the catalog. |
-| `work` | `activity note`, `discord ...` | Manage developer-owned activity and Discord integration state under `.ai-evo-work`. |
+| `work` | `activity note`, `discord ...`, `conversations ...` | Manage developer-owned activity, issue conversations and Discord integration state under `.ai-evo-work`. |
 
 Common maintenance and authoring operations are:
 
@@ -239,6 +239,77 @@ of them handles activity from all of them, even though the worktree paths differ
 the shared work root allows only one publisher at a time, and a second instance exits with an error. If each
 worktree has a separate `.ai-evo-work`, run a publisher for each separate work root. The foreground process stops
 when its terminal closes; use a service manager if it must remain active.
+
+### Discord notifications and conversations quickstart
+
+Run these commands from an application worktree with `.ai-evo` linked to this core and `.ai-evo-prj`
+linked to the project catalog. Replace `42` with the test issue number.
+The commands below use the Enabu catalog names; adapt them for another catalog. Install and authenticate
+`uv`, `gh`, and the selected AI CLI first. The Discord bot needs access to the parent channel, permission
+to read and send messages and manage its threads, and the `message_content` Gateway intent enabled.
+
+```sh
+cd /path/to/application
+command -v uv gh codex
+gh auth status
+gh repo view --json nameWithOwner
+.ai-evo/bin/ai-evo-skills core install
+uv sync --frozen --extra discord --project .ai-evo
+```
+
+Create the private Discord files with the JSON values described in the
+[publisher guide](docs/discord-publisher.md). Set `secrets.json` to `{"schema_version":1,"bot_token":"..."}`
+and `config.json` to `{"schema_version":1,"enabled":true,"channel_id":"PARENT_CHANNEL_ID","activity_muted":false}`.
+Edit the real token locally; never place it in a shell argument or committed file.
+
+```sh
+install -d -m 700 .ai-evo-work/discord
+$EDITOR .ai-evo-work/discord/secrets.json
+$EDITOR .ai-evo-work/discord/config.json
+chmod 600 .ai-evo-work/discord/secrets.json .ai-evo-work/discord/config.json
+.ai-evo/bin/ai-evo-skills workspace setup
+.ai-evo/bin/ai-evo-skills work discord check
+```
+
+Initialize the conversation configuration once. Edit the generated private `identities.json` to map
+the developer's Git email, GitHub login, and Discord user ID. The GitHub login must be an Assignee in
+the issue's local `issue-metadata.json`. See the [conversation guide](docs/conversation-channels.md)
+for the identity schema and optional issue-creation and supervisor-control settings.
+
+```sh
+.ai-evo/bin/ai-evo-skills work conversations init \
+  --chat-command enabu-cmd-discuss-github-issue \
+  --supervisor-command enabu-cmd-supervise-github-issue-workflow \
+  --ai-adapter codex
+$EDITOR .ai-evo-work/conversations/identities.json
+chmod 600 .ai-evo-work/conversations/identities.json
+gh issue view 42 --json number,assignees
+.ai-evo-prj/scripts/enabu-refresh-github-issue-metadata 42
+```
+
+The catalog metadata command reads Assignees from GitHub only when the metadata file is first created.
+If the file already exists, review its Assignees locally. Before starting continuous services, make one
+controlled publisher pass; this contacts Discord and processes only the selected issue:
+
+```sh
+.ai-evo/bin/ai-evo-skills work discord once --issue 42
+```
+
+Keep the notification publisher in one terminal, and start the separate conversation bridge from a
+second terminal in the same application worktree:
+
+```sh
+# Terminal 1: publish activity for all active issues.
+.ai-evo/bin/ai-evo-skills work discord run --interval 5 --max-backoff 60
+
+# Terminal 2: receive and answer messages in managed issue threads.
+.ai-evo/bin/ai-evo-skills work conversations start --adapter discord
+.ai-evo/bin/ai-evo-skills work conversations status --adapter discord
+```
+
+Send `/status` in the test issue thread for the first dialogue check. Stop the bridge with
+`work conversations stop --adapter discord`; stop the foreground publisher with Ctrl+C.
+`conversations start` does not publish activity notifications, and `discord run` does not receive dialogue.
 
 Use area-specific help to inspect all options and nested operations:
 
@@ -319,7 +390,9 @@ See the [execution reference](docs/execution.md) for delegation, native restrict
   session reuse and maintainer verification.
 - [Recipe runtime](docs/recipe-runtime.md): conditions, sequential iteration, input and output resolution, journals and skips.
 - [Discord issue activity publisher](docs/discord-publisher.md): private configuration, per-issue thread state,
-  crash reconciliation, archive+lock lifecycle and offline verification.
+  crash reconciliation, destructive deletion for archived issue threads and offline verification.
+- [Issue conversations on CLI and Discord](docs/conversation-channels.md): identity mapping, channel ownership,
+  issue-scoped dialogue, remote confirmations and recovery.
 - [Recipe naming migration](docs/recipe-naming-migration.md): naming rules and manual migration steps.
 - [Changelog](CHANGELOG.md): unreleased changes and release history.
 

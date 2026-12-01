@@ -10,6 +10,8 @@ import signal
 import subprocess
 import sys
 import threading
+import uuid
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,10 +21,14 @@ from jsonschema.exceptions import SchemaError
 import yaml
 
 from . import __version__
+from .autopilot import (
+    AutopilotDenied, complete_attempt, phase_status, promote_pending, require_operation,
+    set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
+)
 from .yaml_loading import load_strict_yaml
 from .process_tree import ProcessTreeError
 from .execution import ExecutionError, ExecutionTimeout, validate_plan, run_delegated
-from .output_contract import load_output_schema, execute_structured
+from .output_contract import load_output_schema, execute_structured, strict_json
 from .recipe_runtime import advance_recipe, validate_recipe_snapshot
 from .naming import recipe_name_error
 from .claude_policy import normalize_claude_arguments, require_claude_grants, ClaudePolicyError
@@ -37,15 +43,31 @@ from .activity import (
     validate_coordinates,
 )
 from .discord_client import DiscordClientError, DiscordRestClient
+from .agent_environment import agent_subprocess_environment
+from .agent_runner import CatalogAgentRunner
+from .conversation_binding import IssueBinding
+from .conversation_identity import IdentityDirectory
+from .conversation_crypto import encrypt_identities, decrypt_identities
+from .conversation_models import ChannelRef, ConversationError, InboundMessage
+from .conversation_service import ConversationConfig, ConversationService
+from .conversation_store import IssueConversationStore
+from .conversation_store import _private_directory as conversation_private_directory, _write_json as write_conversation_json
+from .remote_effects import RemoteEffectGate
+from .service_supervisor import ConversationLifecycle
+from .discord_gateway import DiscordGatewayBridge
+from .worklog_paths import locate_issue_worklog
 from .discord_crypto import encrypt_discord_json, decrypt_discord_json
 from .discord_publisher import (
     DiscordPublisher,
+    GitHubIssueDescriptionResolver,
     GitHubIssueTitleResolver,
     PublisherError,
     activity_control_lock,
+    activity_delivery_status,
     activity_mute_status,
     can_delete_archived,
     load_secrets,
+    load_global_config,
     publisher_lock,
     resolve_worklog_root,
     set_activity_mute,
@@ -880,7 +902,7 @@ def profile_payload(context: Context, name: str | None, adapter_id: str) -> dict
 
 def command_application(
     context: Context, skill: Skill, profile_name: str | None, current_adapter: str,
-    *, executor: str = "current",
+    *, executor: str = "current", conversation_origin: bool = False,
 ) -> dict[str, Any]:
     adapter_id = current_adapter if executor == "current" else executor
     payload = profile_payload(context, profile_name, adapter_id)
@@ -976,7 +998,7 @@ def command_application(
     output_contract = None
     if skill.output_schema is not None:
         output_contract = {"format": "json-" + skill.output_schema["type"], "schema": skill.output_schema}
-    delegated = executor != "current"
+    delegated = executor != "current" or conversation_origin
     return {
         **({"output_contract": output_contract} if output_contract else {}),
         "executor": adapter_id,
@@ -1583,8 +1605,11 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
     if args.artifacts_dir and runner is run_delegated:
         raise EvoError("--artifacts-dir requires a command with output-schema")
     extra = {"contract": application["output_contract"], "artifacts_dir": args.artifacts_dir} if runner is execute_structured else {}
+    environment = (agent_subprocess_environment(application["executor"], os.environ)
+                   if args.conversation_origin else dict(os.environ))
+    environment["AI_EVO_EXECUTION_HANDOFF"] = "resolved"
     status = runner(
-        argv, cwd=directory, env={**os.environ, "AI_EVO_EXECUTION_HANDOFF": "resolved"},
+        argv, cwd=directory, env=environment,
         prompt=prompt if delivery == "stdin" else None, timeout=args.timeout, **extra,
     )
     raise SystemExit(status)
@@ -1598,12 +1623,29 @@ def cmd_command_plan(args: argparse.Namespace) -> None:
     skill = context.registry.get(args.name)
     if not skill or skill.kind != "command":
         raise EvoError(f"unknown command {args.name}")
+    values = args.input
+    if args.inputs_json_stdin:
+        if values:
+            raise EvoError("--inputs-json-stdin cannot be combined with --input")
+        try:
+            raw = sys.stdin.read(512 * 1024 + 1)
+            if len(raw) > 512 * 1024:
+                raise EvoError("command inputs JSON is too large")
+            supplied = strict_json(raw)
+        except (OSError, ValueError) as exc:
+            raise EvoError("invalid command inputs JSON on stdin") from exc
+        if (not isinstance(supplied, dict)
+                or any(not isinstance(key, str) or not isinstance(value, str)
+                       for key, value in supplied.items())):
+            raise EvoError("command inputs JSON must be an object of strings")
+        values = [f"{key}={value}" for key, value in supplied.items()]
     payload = {
         "version": PROTOCOL_VERSION,
         "command": skill.name,
         "skill_path": str(skill.path),
-        "with": resolve_inputs(skill.inputs, args.input),
-        "application": command_application(context, skill, args.profile, args.adapter),
+        "with": resolve_inputs(skill.inputs, values),
+        "application": command_application(context, skill, args.profile, args.adapter,
+                                            conversation_origin=args.conversation_origin),
         "handoff": resolved_handoff(skill, recipe=False),
     }
     if args.activity_issue is not None:
@@ -1613,6 +1655,188 @@ def cmd_command_plan(args: argparse.Namespace) -> None:
         except ValueError as exc:
             raise EvoError(str(exc)) from exc
     print(json.dumps(payload, indent=2))
+
+
+def cmd_conversation_cli(args: argparse.Namespace) -> None:
+    """Enter the same issue conversation service used by external adapters."""
+    project = repo_root()
+    root = resolve_worklog_root(project)
+    worklog = locate_issue_worklog(root, args.issue)
+    if worklog is None or not worklog.active:
+        raise EvoError(f"issue-{args.issue} has no active worklog")
+    git_email = subprocess.run(["git", "config", "--get", "user.email"], cwd=project,
+                               capture_output=True, text=True, check=False)
+    if git_email.returncode or not git_email.stdout.strip():
+        raise EvoError("git user.email is required to resolve the local developer mapping")
+    directory = root / "conversations"
+    config = ConversationConfig.load(directory / "config.json")
+    service = ConversationService(root, directory / "identities.json", config,
+                                  CatalogAgentRunner(project))
+    binding = IssueBinding(args.issue, worklog.path, "cli", f"issue-{args.issue}")
+    channel = ChannelRef("cli", binding.conversation_id)
+
+    def deliver(value: str) -> None:
+        message = InboundMessage(channel, uuid.uuid4().hex, git_email.stdout.strip(), value,
+                                 datetime.now(timezone.utc).isoformat())
+        for response in service.handle(binding, message):
+            print(response.text, flush=True)
+
+    if args.text is not None:
+        deliver(args.text)
+        return
+    stop_polling = threading.Event()
+    store = IssueConversationStore(root, args.issue)
+
+    def watch_handoffs() -> None:
+        seen_challenge = None
+        seen_events: set[str] = {event["request_id"] for event in store.snapshot()["handoff_events"]}
+        while not stop_polling.wait(1):
+            try:
+                service.advance_handoff(args.issue)
+                state = store.snapshot()
+                challenge = state["challenge"]
+                if (challenge and state["owner_channel"] == "cli"
+                        and challenge["request_id"] != seen_challenge):
+                    print(f"\nCambio di canale richiesto per issue-{args.issue}. "
+                          "Rispondi /oppose entro 10 secondi per annullarlo.", flush=True)
+                    seen_challenge = challenge["request_id"]
+                for event in state["handoff_events"]:
+                    if event["requester_channel"] == "cli" and event["request_id"] not in seen_events:
+                        print(f"\nCambio di canale {event['status']} per issue-{args.issue}.", flush=True)
+                        seen_events.add(event["request_id"])
+            except (ConversationError, OSError):
+                continue
+
+    watcher = threading.Thread(target=watch_handoffs, daemon=True)
+    watcher.start()
+    try:
+        while True:
+            try:
+                value = input(f"issue-{args.issue}> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return
+            if value in {"/exit", "/quit"}:
+                return
+            if value:
+                deliver(value)
+    finally:
+        stop_polling.set()
+        watcher.join(timeout=2)
+
+
+def cmd_conversation_discord_run(_: argparse.Namespace) -> None:
+    project = repo_root()
+    root = resolve_worklog_root(project)
+    directory = root / "conversations"
+    config = ConversationConfig.load(directory / "config.json")
+    IdentityDirectory.load(directory / "identities.json")
+    secret = load_secrets(root)
+    discord_config = load_global_config(root / "discord" / "config.json")
+    if discord_config is None or not discord_config["enabled"]:
+        raise EvoError("Discord is not enabled for this worklog")
+    client = DiscordRestClient(secret["bot_token"])
+    parent_id = discord_config["channel_id"]
+    guild_id = client.get_channel_guild(parent_id)
+    runner = CatalogAgentRunner(project)
+    service = ConversationService(root, directory / "identities.json", config, runner)
+    previous_term = signal.getsignal(signal.SIGTERM)
+
+    def terminate_bridge(_signum: int, _frame: Any) -> None:
+        runner.stop_all()
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, terminate_bridge)
+    try:
+        with ConversationLifecycle(root).running():
+            DiscordGatewayBridge(root, parent_id, guild_id, client, service).run(secret["bot_token"])
+    finally:
+        runner.stop_all()
+        signal.signal(signal.SIGTERM, previous_term)
+
+
+def cmd_conversation_lifecycle(args: argparse.Namespace) -> None:
+    project = repo_root()
+    root = resolve_worklog_root(project)
+    lifecycle = ConversationLifecycle(root)
+    if args.conversation_command == "start":
+        value = lifecycle.start((sys.executable, "-m", "ai_evo_skills.cli"), project)
+    elif args.conversation_command == "status":
+        value = lifecycle.status()
+    elif args.conversation_command == "stop":
+        value = lifecycle.stop()
+    else:
+        raise EvoError("unknown conversation lifecycle command")
+    print(json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
+def cmd_conversation_recover(args: argparse.Namespace) -> None:
+    project = repo_root()
+    root = resolve_worklog_root(project)
+    directory = root / "conversations"
+    config = ConversationConfig.load(directory / "config.json")
+    service = ConversationService(root, directory / "identities.json", config,
+                                  CatalogAgentRunner(project))
+    print(json.dumps(service.recover_issue(args.issue,
+                                          process_tree_verified_dead=args.process_tree_verified_dead),
+                     ensure_ascii=False, sort_keys=True))
+
+
+def cmd_conversation_effect(args: argparse.Namespace) -> None:
+    project = repo_root()
+    root = resolve_worklog_root(project)
+    gate = RemoteEffectGate(project, root, args.issue)
+    if args.effect_command == "request":
+        value = gate.request(args.attempt, args.effect, args.target, args.resource_version)
+    elif args.effect_command == "authorize":
+        value = gate.authorize(args.request_id, args.attempt, args.effect,
+                               args.target, args.resource_version)
+    elif args.effect_command == "complete":
+        value = gate.complete(args.request_id, args.attempt, args.effect,
+                              args.target, args.resource_version)
+    elif args.effect_command == "status":
+        value = gate.status() or {"status": "none", "issue": args.issue}
+    else:
+        raise EvoError("unknown remote effect action")
+    print(json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
+def cmd_conversation_identity_crypto(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(repo_root())
+    path = root / "conversations" / ("identities.json" if args.identity_action == "encrypt"
+                                      else "identities.json.enc")
+    password = getpass.getpass("Identity encryption password: ")
+    if args.identity_action == "encrypt":
+        result = encrypt_identities(path, password, force=args.force)
+    else:
+        result = decrypt_identities(path, password, force=args.force)
+    print(json.dumps({"path": str(result)}, ensure_ascii=False))
+
+
+def cmd_conversation_init(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(repo_root())
+    directory = root / "conversations"
+    conversation_private_directory(directory)
+    config = ConversationConfig(args.chat_command, args.supervisor_command, args.ai_adapter,
+                                args.supervisor_control_script, args.followups_path,
+                                args.creation_step_command, args.creation_command,
+                                args.creation_repository)
+    config_path = directory / "config.json"
+    identities_path = directory / "identities.json"
+    if os.path.lexists(config_path) or os.path.lexists(identities_path):
+        raise EvoError("conversation configuration already exists; edit private files manually")
+    write_conversation_json(config_path, {
+        "schema_version": 1, "chat_command": config.chat_command,
+        "supervisor_command": config.supervisor_command, "ai_adapter": config.ai_adapter,
+        **({"supervisor_control_script": config.supervisor_control_script}
+           if config.supervisor_control_script else {}),
+        **({"followups_path": config.followups_path} if config.followups_path else {}),
+        **({"creation_step_command": config.creation_step_command,
+            "creation_command": config.creation_command,
+            "creation_repository": config.creation_repository}
+           if config.creation_step_command else {})})
+    write_conversation_json(identities_path, {"schema_version": 1, "identities": []})
+    print(json.dumps({"config": str(config_path), "identities": str(identities_path)}, ensure_ascii=False))
 
 
 def cmd_recipe_advance(args: argparse.Namespace) -> None:
@@ -1658,6 +1882,7 @@ def cmd_activity_note(args: argparse.Namespace) -> None:
             event = append_activity(
                 Path.cwd(), context['issue'], context['session'], context['recipe'] or '',
                 context['command'], args.message, args.status, event_id,
+                pull_request_url=getattr(args, 'pull_request_url', None),
             )
         except (ActivityConflict, OSError, ValueError, KeyError) as exc:
             print(f'activity note failed: {exc}', file=sys.stderr)
@@ -1679,7 +1904,8 @@ def cmd_activity_note(args: argparse.Namespace) -> None:
     if missing:
         raise EvoError('legacy activity note requires ' + ', '.join('--' + name.replace('_', '-') for name in missing))
     event = append_activity(Path.cwd(), args.issue, args.session, args.recipe,
-                            args.command or '', args.message, args.status, args.event_id)
+                            args.command or '', args.message, args.status, args.event_id,
+                            pull_request_url=getattr(args, 'pull_request_url', None))
     print(json.dumps(event, ensure_ascii=False, indent=2))
 
 
@@ -1715,7 +1941,8 @@ def cmd_activity_claude_hook(_: argparse.Namespace) -> None:
 def _discord_publisher(root: Path, project: Path) -> DiscordPublisher:
     secrets = load_secrets(root)
     return DiscordPublisher(root, DiscordRestClient(secrets["bot_token"]),
-                            title_resolver=GitHubIssueTitleResolver(project))
+                            title_resolver=GitHubIssueTitleResolver(project),
+                            description_resolver=GitHubIssueDescriptionResolver(project))
 
 
 def cmd_setup_sync(args: argparse.Namespace) -> None:
@@ -1789,6 +2016,47 @@ def cmd_discord_publisher_activity(args: argparse.Namespace) -> None:
         report = activity_mute_status(root)
     else:
         report = set_activity_mute(root, args.activity_command == "mute")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+def cmd_autopilot(args: argparse.Namespace) -> None:
+    try:
+        if args.autopilot_command == "status":
+            report = autopilot_status(Path.cwd(), args.issue)
+        elif args.autopilot_command in {"enable", "disable"}:
+            report = set_autopilot_enabled(Path.cwd(), args.issue,
+                                           args.autopilot_command == "enable", args.source)
+        elif args.autopilot_command == "decide-pending":
+            report = set_pending_decision(Path.cwd(), args.session, args.answer)
+        elif args.autopilot_command == "promote-pending":
+            report = promote_pending(Path.cwd(), args.session, args.issue)
+        elif args.autopilot_command == "complete":
+            report = complete_attempt(Path.cwd(), args.issue)
+        elif args.autopilot_command == "phase":
+            report = phase_status(Path.cwd(), args.issue, args.attempt)
+        else:
+            try:
+                scope = json.loads(args.scope_json) if args.scope_json is not None else None
+            except json.JSONDecodeError as exc:
+                raise AutopilotDenied("invalid_scope") from exc
+            report = require_operation(Path.cwd(), args.issue, args.attempt,
+                                       args.operation, args.target_issue, scope)
+    except AutopilotDenied as exc:
+        print(json.dumps({"schema_version": 1, "allowed": False, "reason": exc.reason}, indent=2))
+        raise SystemExit(1) from exc
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise EvoError(f"autopilot: {exc}") from exc
+    if args.autopilot_command == "check":
+        report = {"schema_version": 1, "allowed": True, "issue": args.issue,
+                  "attempt": report["attempt"], "operation": args.operation}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.autopilot_command == "phase" and not report["ready"]:
+        raise SystemExit(1)
+
+
+def cmd_activity_delivery(args: argparse.Namespace) -> None:
+    report = activity_delivery_status(resolve_worklog_root(Path.cwd()), args.issue,
+                                      args.event_id, args.session)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
@@ -2147,10 +2415,14 @@ def parser() -> argparse.ArgumentParser:
     )
     command_plan.add_argument("name", help="required: fully qualified catalog command name")
     command_plan.add_argument("--adapter", required=True, help="required: AI adapter coordinating this command")
+    command_plan.add_argument("--conversation-origin", action="store_true",
+                              help="plan a short-lived delegated conversation turn using the selected adapter")
     command_plan.add_argument("--ai-effort-profile", dest="profile",
                               help="optional: effort profile name; uses the project default when omitted")
     command_plan.add_argument("--input", action="append", default=[], metavar="KEY=VALUE",
                               help="optional: command input; repeat for multiple values")
+    command_plan.add_argument("--inputs-json-stdin", action="store_true",
+                              help="read an object of string inputs from stdin, keeping values out of argv")
     command_plan.add_argument("--activity-issue", type=int,
                               help="optional: issue number for activity; requires --activity-session")
     command_plan.add_argument("--activity-session",
@@ -2169,6 +2441,8 @@ def parser() -> argparse.ArgumentParser:
     execute.add_argument("--timeout", type=positive_timeout, default=900.0,
                          help="optional: positive execution timeout in seconds (default: 900)")
     execute.add_argument("--artifacts-dir", help="optional: preserve native stdout/stderr here; requires an output schema")
+    execute.add_argument("--conversation-origin", action="store_true",
+                         help="sanitize transient native-session variables for a conversation turn")
     execute.set_defaults(func=cmd_command_execute)
     recipe_root = runtime_sub.add_parser(
         "recipe", help="plan, advance or recover a recipe runtime",
@@ -2211,15 +2485,103 @@ def parser() -> argparse.ArgumentParser:
         description="Record work activity and operate developer-local integrations such as Discord.",
     )
     work_sub = work.add_subparsers(dest="work_command", required=True)
+    conversations = work_sub.add_parser("conversations", help="issue-scoped CLI conversation")
+    conversations_sub = conversations.add_subparsers(dest="conversation_command", required=True)
+    conversation_cli = conversations_sub.add_parser("cli", help="dialogue on one issue from this terminal")
+    conversation_cli.add_argument("--issue", type=int, required=True)
+    conversation_cli.add_argument("--text", help="send one turn and exit; otherwise use interactive mode")
+    conversation_cli.set_defaults(func=cmd_conversation_cli)
+    conversation_init = conversations_sub.add_parser("init", help="create private conversation configuration")
+    conversation_init.add_argument("--chat-command", required=True)
+    conversation_init.add_argument("--supervisor-command", required=True)
+    conversation_init.add_argument("--ai-adapter", choices=("codex", "claude"), required=True)
+    conversation_init.add_argument("--supervisor-control-script",
+                                   help="project-relative executable for assignment interruption")
+    conversation_init.add_argument("--followups-path", help="local Markdown file for deferred work")
+    conversation_init.add_argument("--creation-step-command", help="read-only issue design step command")
+    conversation_init.add_argument("--creation-command", help="issue creation command")
+    conversation_init.add_argument("--creation-repository", help="GitHub owner/repo for parent-channel creation")
+    conversation_init.set_defaults(func=cmd_conversation_init)
+    conversation_run = conversations_sub.add_parser("run", help="run the Discord conversation bridge in foreground")
+    conversation_run.add_argument("--adapter", choices=("discord",), default="discord")
+    conversation_run.set_defaults(func=cmd_conversation_discord_run)
+    for action in ("start", "status", "stop"):
+        item = conversations_sub.add_parser(action, help=f"{action} the detached Discord conversation bridge")
+        item.add_argument("--adapter", choices=("discord",), default="discord")
+        item.set_defaults(func=cmd_conversation_lifecycle)
+    conversation_recover = conversations_sub.add_parser("recover", help="reconcile one interrupted issue turn")
+    conversation_recover.add_argument("--issue", type=int, required=True)
+    conversation_recover.add_argument("--process-tree-verified-dead", action="store_true",
+                                      help="manual assertion after verifying all native child processes have exited")
+    conversation_recover.set_defaults(func=cmd_conversation_recover)
+    identities = conversations_sub.add_parser("identities", help="encrypt or decrypt the private identity map")
+    identity_sub = identities.add_subparsers(dest="identity_action", required=True)
+    for action in ("encrypt", "decrypt"):
+        item = identity_sub.add_parser(action)
+        item.add_argument("--force", action="store_true")
+        item.set_defaults(func=cmd_conversation_identity_crypto)
+    effects = conversations_sub.add_parser("effect", help="workflow guard for one remote effect")
+    effect_sub = effects.add_subparsers(dest="effect_command", required=True)
+    for action in ("request", "authorize", "complete", "status"):
+        item = effect_sub.add_parser(action)
+        item.add_argument("--issue", type=int, required=True)
+        if action != "status":
+            item.add_argument("--attempt", required=True)
+            item.add_argument("--effect", required=True,
+                              choices=("push_branch", "pr_create", "pr_update", "pr_draft"))
+            item.add_argument("--target", required=True)
+            item.add_argument("--resource-version", required=True)
+        if action in {"authorize", "complete"}:
+            item.add_argument("--request-id", required=True)
+        item.set_defaults(func=cmd_conversation_effect)
+    autopilot = work_sub.add_parser(
+        "autopilot", help="manage authorization for one issue workflow attempt",
+        description="Enable, revoke or inspect issue-scoped autopilot authorization.",
+    )
+    autopilot_sub = autopilot.add_subparsers(dest="autopilot_command", required=True)
+    for action in ("enable", "disable", "status"):
+        item = autopilot_sub.add_parser(action, help=f"{action} issue autopilot")
+        item.add_argument("--issue", type=int, required=True, help="positive GitHub issue number")
+        if action != "status":
+            item.add_argument("--source", choices=("cli", "recipe-01"), default="cli",
+                              help="origin of the explicit decision")
+        item.set_defaults(func=cmd_autopilot)
+    decide = autopilot_sub.add_parser("decide-pending", help="record a literal recipe-00 answer")
+    decide.add_argument("--session", required=True, help="issue-pending session name")
+    decide.add_argument("--answer", choices=("yes", "no"), required=True)
+    decide.set_defaults(func=cmd_autopilot)
+    promote = autopilot_sub.add_parser("promote-pending", help="bind a pending answer to a created issue")
+    promote.add_argument("--session", required=True, help="issue-pending session name")
+    promote.add_argument("--issue", type=int, required=True)
+    promote.set_defaults(func=cmd_autopilot)
+    complete = autopilot_sub.add_parser("complete", help="close the current issue delegation")
+    complete.add_argument("--issue", type=int, required=True)
+    complete.set_defaults(func=cmd_autopilot)
+    check = autopilot_sub.add_parser("check", help="check a bounded operation immediately before its effect")
+    check.add_argument("--issue", type=int, required=True)
+    check.add_argument("--attempt", required=True)
+    check.add_argument("--operation", required=True)
+    check.add_argument("--target-issue", type=int, required=True)
+    check.add_argument("--scope-json", help="versioned resource and ref claims from the operation-specific helper")
+    check.set_defaults(func=cmd_autopilot)
+    phase = autopilot_sub.add_parser("phase", help="recheck delegation before a recipe transition")
+    phase.add_argument("--issue", type=int, required=True)
+    phase.add_argument("--attempt", required=True)
+    phase.set_defaults(func=cmd_autopilot)
     activity_root = work_sub.add_parser(
         "activity", help="record structured issue-worklog activity",
-        description="Append best-effort progress, waiting or failure notes to an issue worklog.",
+        description="Append best-effort progress, completion, waiting or failure notes to an issue worklog.",
     )
     activity_sub = activity_root.add_subparsers(dest="activity_command", required=True)
+    delivery = activity_sub.add_parser("delivery", help="inspect local and Discord delivery evidence for one event")
+    delivery.add_argument("--issue", type=int, required=True)
+    delivery.add_argument("--event-id", required=True)
+    delivery.add_argument("--session", help="required when an event id is reused across sessions")
+    delivery.set_defaults(func=cmd_activity_delivery)
     note = activity_sub.add_parser(
         "note", help="append one activity note",
         description=(
-            "Add a progress, waiting or failure note to an issue worklog. --message is always required. "
+            "Add a progress, completion, waiting or failure note to an issue worklog. --message is always required. "
             "Use --context with exactly one of --note-id or --event-id, or supply --issue, --session, "
             "--recipe and --event-id explicitly."
         ),
@@ -2230,8 +2592,10 @@ def parser() -> argparse.ArgumentParser:
     note.add_argument("--session", help="required without --context: canonical worklog session name")
     note.add_argument("--recipe", help="required without --context: recipe name")
     note.add_argument("--command", help="optional without --context: command name")
-    note.add_argument("--status", choices=("progress", "waiting", "failed"), default="progress",
+    note.add_argument("--status", choices=("progress", "completed", "waiting", "failed"), default="progress",
                       help="optional: activity status (default: progress)")
+    note.add_argument("--pull-request-url",
+                      help="optional: canonical https://github.com/<owner>/<repo>/pull/<number> URL")
     note.add_argument("--event-id", help="required without --context; with --context, alternative to --note-id")
     note.add_argument("--message", required=True, help="required: activity text, from 1 to 500 characters")
     note.set_defaults(func=cmd_activity_note)
@@ -2324,7 +2688,7 @@ def main() -> None:
         if os.environ.get("AI_EVO_EXECUTION_HANDOFF") == "resolved" and args.func in (cmd_command_plan, cmd_recipe_plan, cmd_command_execute, cmd_recipe_advance, cmd_recipe_recover):
             raise EvoError("handoff is already resolved: execute the supplied task without planning or delegating again")
         args.func(args)
-    except (EvoError, ExecutionError, ActivityConflict, ProcessTreeError, PublisherError, DiscordClientError, SetupSyncError,
+    except (EvoError, ConversationError, AutopilotDenied, ExecutionError, ActivityConflict, ProcessTreeError, PublisherError, DiscordClientError, SetupSyncError,
             OSError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(124 if isinstance(exc, ExecutionTimeout) else 1) from exc

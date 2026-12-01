@@ -1,0 +1,323 @@
+"""Optional Discord Gateway receiver with REST recovery after reconnects."""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from .conversation_binding import resolve_discord_thread
+from .conversation_models import ChannelRef, ConversationError, OutboundMessage
+from .conversation_service import ConversationService
+from .conversation_store import IssueConversationStore
+from .conversation_store import _private_directory, _read_json, _write_json
+from .discord_channel import DiscordConversationSink, normalize_discord_message
+from .discord_client import DiscordClientError, DiscordRestClient
+from .discord_publisher import StateError, load_state
+from .worklog_paths import discover_issue_worklogs
+from .remote_effects import RemoteEffectGate
+from .issue_creation import IssueCreationService
+from .conversation_identity import IdentityDirectory, read_issue_assignees
+
+
+class DiscordGatewayBridge:
+    def __init__(self, worklog_root: Path, parent_id: str, guild_id: str,
+                 rest: DiscordRestClient, service: ConversationService, *, workers: int = 1):
+        if workers != 1:
+            raise ConversationError("the current Gateway bridge uses one ordered worker")
+        self.worklog_root = worklog_root
+        self.parent_id = parent_id
+        self.guild_id = guild_id
+        self.rest = rest
+        self.service = service
+        self.sink = DiscordConversationSink(rest)
+        self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=1000)
+        self.bot_user_id: str | None = None
+        self._announced: set[str] = set()
+        self.creation = (IssueCreationService(worklog_root, service.identities_path,
+                                              service.config, service.agent)
+                         if getattr(getattr(service, "config", None), "creation_step_command", None)
+                         else None)
+        self.parent_cursor_path = worklog_root / "conversations" / "creation" / "parent-cursor.json"
+
+    def _parent_cursor(self) -> str | None:
+        value = _read_json(self.parent_cursor_path)
+        if value is None:
+            return None
+        if set(value) != {"schema_version", "message_id"} or value["schema_version"] != 1:
+            raise ConversationError("invalid Discord parent cursor")
+        return value["message_id"]
+
+    def _advance_parent_cursor(self, message_id: str) -> None:
+        _private_directory(self.parent_cursor_path.parent)
+        previous = self._parent_cursor()
+        if previous is None or int(message_id) > int(previous):
+            _write_json(self.parent_cursor_path, {"schema_version": 1, "message_id": message_id})
+
+    def process_raw(self, raw: dict[str, Any], *, advance_cursor: bool = True) -> None:
+        if self.bot_user_id is None:
+            raise ConversationError("Discord bot identity is unavailable")
+        if raw.get("guild_id") != self.guild_id or not isinstance(raw.get("channel_id"), str):
+            return
+        if raw["channel_id"] == self.parent_id:
+            if self.creation is None:
+                return
+            previous = self._parent_cursor()
+            if previous is not None and int(raw["id"]) <= int(previous):
+                return
+            try:
+                message = normalize_discord_message(raw, parent_id=self.parent_id,
+                                                    guild_id=self.guild_id, bot_user_id=self.bot_user_id,
+                                                    allow_parent=True)
+            except ConversationError:
+                if advance_cursor:
+                    self._advance_parent_cursor(raw["id"])
+                return
+            if message is not None:
+                for response in self.creation.handle(message):
+                    self.sink.send(response)
+            if advance_cursor:
+                self._advance_parent_cursor(raw["id"])
+            return
+        try:
+            binding = resolve_discord_thread(self.worklog_root, self.parent_id,
+                                             raw["channel_id"])
+        except ConversationError:
+            return  # Unmanaged or closed threads never start an AI command.
+        remote_thread = self.rest.get_thread(raw["channel_id"])
+        if (remote_thread["parent_id"] != self.parent_id or remote_thread["archived"]
+                or remote_thread["locked"]):
+            return
+        store = IssueConversationStore(self.worklog_root, binding.issue)
+        try:
+            message = normalize_discord_message(raw, parent_id=self.parent_id,
+                                                guild_id=self.guild_id, bot_user_id=self.bot_user_id)
+        except ConversationError:
+            if advance_cursor:
+                store.advance_inbound_cursor("discord", raw["channel_id"], raw["id"])
+            return
+        if message is None:
+            if advance_cursor:
+                store.advance_inbound_cursor("discord", raw["channel_id"], raw["id"])
+            return
+        responses = self.service.handle(binding, message)
+        for response in responses:
+            self.sink.send(response)
+        if advance_cursor:
+            store.advance_inbound_cursor("discord", message.channel.conversation_id, message.message_id)
+
+    def recover(self) -> list[dict[str, Any]]:
+        """Return missed managed-thread messages without changing the durable cursor."""
+        found: list[dict[str, Any]] = []
+        if self.creation is not None:
+            parent_cursor = self._parent_cursor()
+            if parent_cursor is None:
+                baseline = self.rest.messages_after(self.parent_id, None, max_messages=1)
+                if baseline:
+                    self._advance_parent_cursor(baseline[-1]["id"])
+            else:
+                while True:
+                    batch = self.rest.messages_after(self.parent_id, parent_cursor, max_messages=1000)
+                    for raw in batch:
+                        found.append({**raw, "guild_id": raw.get("guild_id") or self.guild_id,
+                                      "channel_id": self.parent_id})
+                    if len(batch) < 1000:
+                        break
+                    parent_cursor = batch[-1]["id"]
+        for thread in self.rest.list_threads(self.parent_id):
+            if thread["archived"] or thread["locked"]:
+                continue
+            try:
+                binding = resolve_discord_thread(self.worklog_root, self.parent_id, thread["id"])
+            except ConversationError:
+                continue
+            cursor = IssueConversationStore(self.worklog_root, binding.issue).inbound_cursor("discord", thread["id"])
+            if cursor is None:
+                baseline = self.rest.messages_after(thread["id"], None, max_messages=1)
+                if baseline:
+                    IssueConversationStore(self.worklog_root, binding.issue).advance_inbound_cursor(
+                        "discord", thread["id"], baseline[-1]["id"])
+                pages = []
+            else:
+                pages = []
+                while True:
+                    batch = self.rest.messages_after(thread["id"], cursor, max_messages=1000)
+                    pages.append(batch)
+                    if len(batch) < 1000:
+                        break
+                    cursor = batch[-1]["id"]
+            for page in pages:
+                for raw in page:
+                    found.append({**raw, "guild_id": raw.get("guild_id") or self.guild_id,
+                                  "channel_id": thread["id"]})
+        return sorted(found, key=lambda item: int(item["id"]))
+
+    async def _worker(self) -> None:
+        while True:
+            raw = await self.queue.get()
+            try:
+                await asyncio.to_thread(self.process_raw, raw)
+            except (ConversationError, DiscordClientError, StateError, OSError) as exc:
+                # The cursor is not advanced on failure; REST recovery can retry.
+                print(f"Discord conversation delivery failed: {str(exc)[:300]}")
+            finally:
+                self.queue.task_done()
+
+    def tick_handoffs(self) -> None:
+        if self.bot_user_id is None:
+            return
+        for worklog in discover_issue_worklogs(self.worklog_root):
+            if not worklog.active:
+                continue
+            published = load_state(worklog.path / "discord" / "state.json", worklog.issue)
+            thread = published.get("thread")
+            if (not isinstance(thread, dict) or thread.get("channel_id") != self.parent_id
+                    or thread.get("archived") or thread.get("locked")):
+                continue
+            store = IssueConversationStore(self.worklog_root, worklog.issue)
+            self.service.advance_handoff(worklog.issue)
+            state = store.snapshot()
+            channel = ChannelRef("discord", thread["id"], self.guild_id, self.parent_id)
+            challenge = state["challenge"]
+            if challenge and challenge["owner_channel"] == "discord":
+                key = f"challenge:{worklog.issue}:{challenge['request_id']}"
+                if key not in self._announced:
+                    self.sink.send(OutboundMessage(
+                        channel, "handoff_request",
+                        f"È stato chiesto il cambio del canale di dialogo per issue #{worklog.issue}. "
+                        "Puoi rispondere /oppose entro 10 secondi; una lavorazione in corso termina prima del cambio.",
+                        key, key))
+                    self._announced.add(key)
+            for event in state["handoff_events"]:
+                if event["requester_channel"] != "discord":
+                    continue
+                key = f"handoff:{worklog.issue}:{event['request_id']}:{event['status']}"
+                if key in self._announced:
+                    continue
+                result = ("Il bastone è passato a Discord." if event["status"] == "transferred" else
+                          "La richiesta di cambio è stata annullata dal canale titolare."
+                          if event["status"] == "cancelled" else
+                          "La richiesta di cambio è stata annullata: l'attore non è più autorizzato.")
+                self.sink.send(OutboundMessage(channel, "handoff_result", result, key, key))
+                self._announced.add(key)
+            pending = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, worklog.issue).pending()
+            if pending and pending["status"] == "pending":
+                key = f"approval:{worklog.issue}:{pending['request_id']}"
+                if key not in self._announced:
+                    self.sink.send(OutboundMessage(
+                        channel, "approval_request",
+                        f"Conferma richiesta per issue #{worklog.issue}, {pending['attempt']}: "
+                        f"{pending['effect']} su {pending['target']} "
+                        f"(versione {pending['resource_version']}). "
+                        f"Riferimento {pending['request_id']}. "
+                        "Un Assignee può rispondere con una conferma esplicita che nomina effetto, issue e tentativo, "
+                        "oppure /approve <riferimento>.", key, key))
+                    self._announced.add(key)
+
+    async def _ticker(self) -> None:
+        cycles = 0
+        while True:
+            try:
+                await asyncio.to_thread(self.tick_handoffs)
+                cycles += 1
+                if cycles % 30 == 0 and self.bot_user_id is not None:
+                    for raw in await asyncio.to_thread(self.recover):
+                        await self.queue.put(raw)
+            except (ConversationError, DiscordClientError, StateError, OSError) as exc:
+                print(f"Discord handoff notification failed: {str(exc)[:300]}")
+            await asyncio.sleep(1)
+
+    def run(self, token: str) -> None:
+        try:
+            import discord  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ConversationError("Discord Gateway requires the optional discord.py package") from exc
+        intents = discord.Intents.none()
+        intents.guilds = True
+        intents.guild_messages = True
+        intents.message_content = True
+        client = discord.Client(intents=intents)
+
+        @client.event
+        async def on_ready() -> None:
+            if client.user is None:
+                return
+            self.bot_user_id = str(client.user.id)
+            self.sink.bot_user_id = self.bot_user_id
+            for raw in await asyncio.to_thread(self.recover):
+                await self.queue.put(raw)
+
+        @client.event
+        async def on_resumed() -> None:
+            for raw in await asyncio.to_thread(self.recover):
+                await self.queue.put(raw)
+
+        @client.event
+        async def on_message(message: Any) -> None:
+            channel = message.channel
+            if (getattr(channel, "parent_id", None) != int(self.parent_id)
+                    and int(getattr(channel, "id", 0)) != int(self.parent_id)):
+                return
+            raw = {
+                "guild_id": str(getattr(message.guild, "id", "")),
+                "channel_id": str(channel.id),
+                "id": str(message.id),
+                "author": {"id": str(message.author.id), "bot": message.author.bot},
+                "content": message.content,
+                "timestamp": message.created_at.isoformat(),
+                "attachments": [{"id": str(item.id)} for item in message.attachments],
+                "webhook_id": str(message.webhook_id) if message.webhook_id else None,
+            }
+            if message.content == "/stop" and self.bot_user_id is not None:
+                try:
+                    binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
+                    normalized = normalize_discord_message(raw, parent_id=self.parent_id,
+                                                           guild_id=self.guild_id, bot_user_id=self.bot_user_id)
+                    if normalized is not None:
+                        outcome = await asyncio.to_thread(self.service.signal_stop, binding, normalized)
+                        if outcome == "cancellation-requested":
+                            acknowledgment = OutboundMessage(
+                                normalized.channel, "command_result",
+                                "Interruzione richiesta. Attendo la riconciliazione prima di dichiarare il turno fermato.",
+                                f"stop:{normalized.event_id}", f"stop-ack:{normalized.event_id}")
+                            await asyncio.to_thread(self.sink.send, acknowledgment)
+                except (ConversationError, DiscordClientError, OSError):
+                    pass  # The queued command returns the precise denial or recovery result.
+            elif message.content == "/take":
+                try:
+                    binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
+                    metadata = read_issue_assignees(binding.issue_path, binding.issue)
+                    identities = IdentityDirectory.load(self.service.identities_path)
+                    developer = identities.resolve("discord", raw["author"]["id"], metadata["repository"])
+                    if not identities.assignee(developer, metadata):
+                        raise ConversationError("not an Assignee")
+                    state = IssueConversationStore(self.worklog_root, binding.issue).snapshot()
+                    if state["active_work"] is not None or not self.queue.empty():
+                        acknowledgement = OutboundMessage(
+                            ChannelRef("discord", raw["channel_id"], self.guild_id, self.parent_id),
+                            "handoff_request",
+                            "Richiesta di acquisizione ricevuta e in coda: è in corso una lavorazione "
+                            "o ci sono messaggi precedenti. Riceverai l'esito nell'ordine di arrivo.",
+                            f"take-queued:{raw['id']}", f"take-queued:{raw['id']}")
+                        await asyncio.to_thread(self.sink.send, acknowledgement)
+                except (ConversationError, DiscordClientError, OSError):
+                    pass
+            elif (message.content in {"/status", "/oppose", "/help"}
+                  or message.content.startswith(("/approve ", "/revoke "))):
+                try:
+                    await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
+                except (ConversationError, DiscordClientError, OSError):
+                    pass  # The ordered worker retries without skipping older messages.
+            await self.queue.put(raw)
+
+        async def main() -> None:
+            worker = asyncio.create_task(self._worker())
+            ticker = asyncio.create_task(self._ticker())
+            try:
+                await client.start(token)
+            finally:
+                worker.cancel()
+                ticker.cancel()
+                await asyncio.gather(worker, ticker, return_exceptions=True)
+                await client.close()
+
+        asyncio.run(main())

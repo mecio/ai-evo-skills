@@ -46,6 +46,20 @@ class ActivityTest(unittest.TestCase):
             self.assertEqual(1, first['sequence'])
             self.assertEqual(2, second['sequence'])
 
+    def test_activity_does_not_recreate_legacy_or_categorized_archived_issue(self):
+        for archived in ('archive/issue-42', 'archive/release/18.19.0/issue-42'):
+            with self.subTest(archived=archived), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / '.ai-evo').mkdir()
+                work = root / '.ai-evo-work'
+                (work / archived).mkdir(parents=True)
+
+                with self.assertRaisesRegex(ValueError, 'worklog is archived'):
+                    append(root, 42, 'issue-42/attempt-01/a', 'enabu-recipe-02-analyze', '',
+                           'Must not be recorded', 'progress', 'note-1')
+
+                self.assertFalse((work / 'issue-42').exists())
+
     def test_reused_event_id_with_changed_payload_is_a_conflict(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -111,15 +125,34 @@ class ActivityTest(unittest.TestCase):
                  '--issue', '42', '--session', 'issue-42/attempt-01/02-analyze',
                  '--recipe', 'enabu-recipe-02-analyze-github-issue-code',
                  '--command', 'enabu-cmd-analyze-github-issue-code',
-                 '--event-id', 'note-1', '--message', 'Verifica controller'],
+                 '--event-id', 'note-1', '--status', 'completed',
+                 '--message', 'Pull request #123 pubblicata',
+                 '--pull-request-url', 'https://github.com/acme/widget/pull/123'],
                 cwd=root, env={**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1] / 'tooling/src')},
                 capture_output=True, text=True,
             )
             self.assertEqual(0, result.returncode, result.stderr)
             event = json.loads(result.stdout)
-            self.assertEqual('progress', event['status'])
-            self.assertEqual('Verifica controller', event['activity'])
+            self.assertEqual('completed', event['status'])
+            self.assertEqual('Pull request #123 pubblicata', event['activity'])
+            self.assertEqual('https://github.com/acme/widget/pull/123', event['pull_request_url'])
             self.assertTrue((root / '.ai-evo-work/issue-42/activity/current.json').is_file())
+
+    def test_pull_request_url_is_canonical_and_part_of_note_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / '.ai-evo').mkdir()
+            (root / '.ai-evo-work').mkdir()
+            arguments = (root, 42, 'issue-42/attempt-01/08-submit', 'acme-recipe-08-submit',
+                         'acme-cmd-submit', 'Pull request #123 pubblicata', 'completed', 'pr-123')
+            url = 'https://github.com/acme/widget/pull/123'
+            event = append(*arguments, pull_request_url=url)
+            self.assertEqual(url, event['pull_request_url'])
+            self.assertEqual(event, append(*arguments, pull_request_url=url))
+            with self.assertRaisesRegex(ActivityConflict, 'event conflict'):
+                append(*arguments, pull_request_url='https://github.com/acme/widget/pull/124')
+            with self.assertRaisesRegex(ValueError, 'invalid GitHub pull request URL'):
+                append(*arguments[:-1], 'pr-invalid', pull_request_url='https://example.com/pull/123')
 
     def test_context_note_is_best_effort_and_reports_conflicts(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -1,0 +1,114 @@
+"""Exact local commands; free text is never interpreted as a command."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from .conversation_models import ConversationError
+
+
+PROFILE = re.compile(r"supervised-local|supervised-draft-prs\Z")
+REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+
+
+@dataclass(frozen=True)
+class LocalCommand:
+    name: str
+    argument: str | None = None
+
+
+def parse_command(text: str) -> LocalCommand | None:
+    """Return None for natural language, including text merely resembling slash commands."""
+    if not isinstance(text, str) or not text.startswith("/"):
+        return None
+    if text in {"/status", "/stop", "/take", "/help", "/oppose"}:
+        return LocalCommand(text[1:])
+    if text == "/run":
+        return LocalCommand("run", "supervised-local")
+    if text.startswith("/run "):
+        profile = text[5:]
+        if not PROFILE.fullmatch(profile):
+            raise ConversationError("invalid /run profile")
+        return LocalCommand("run", profile)
+    if text.startswith("/approve "):
+        reference = text[9:]
+        if not REFERENCE.fullmatch(reference):
+            raise ConversationError("invalid /approve reference")
+        return LocalCommand("approve", reference)
+    if text.startswith("/revoke "):
+        reference = text[8:]
+        if not REFERENCE.fullmatch(reference):
+            raise ConversationError("invalid /revoke reference")
+        return LocalCommand("revoke", reference)
+    raise ConversationError("unknown command; use /help")
+
+
+def explicit_opposition(text: str) -> bool:
+    return text.casefold().strip() in {"mi oppongo", "mi oppongo al cambio", "i oppose", "oppose"}
+
+
+def explicit_remote_confirmation(text: str, pending: dict) -> bool:
+    """Require an affirmative sentence naming this issue, attempt and effect."""
+    normalized = text.casefold().strip()
+    if not re.search(r"\b(autorizzo|approvo|confermo|authorize|approve)\b", normalized):
+        return False
+    if re.search(r"\b(non|not|no|nego|revoco)\b", normalized):
+        return False
+    issue = pending.get("issue")
+    attempt = pending.get("attempt")
+    effect = pending.get("effect")
+    if not isinstance(issue, int) or not isinstance(attempt, str) or not isinstance(effect, str):
+        return False
+    if not re.search(rf"\bissue\s*#?\s*{issue}\b", normalized) or attempt.casefold() not in normalized:
+        return False
+    patterns = {
+        "push_branch": r"\bpush\b|\bpubblicazione\s+(?:del\s+)?branch\b",
+        "pr_create": r"\b(?:creazione|creare|crea|create)\s+(?:(?:della|la|una)\s+)?(?:pr|pull\s+request)\b",
+        "pr_update": r"\b(?:aggiornamento|aggiornare|aggiorna|update)\s+(?:(?:della|la)\s+)?(?:pr|pull\s+request)\b",
+        "pr_draft": (r"\b(?:bozza|draft)\s+(?:(?:della|la)\s+)?(?:pr|pull\s+request)\b"
+                     r"|\b(?:pr|pull\s+request)\s+(?:in\s+)?draft\b"
+                     r"|\bconversione\s+in\s+draft\s+(?:della\s+)?(?:pr|pull\s+request)\b"),
+    }
+    return bool(re.search(patterns.get(effect, r"(?!)"), normalized))
+
+
+def explicit_remote_revocation(text: str, current: dict) -> bool:
+    normalized = text.casefold().strip()
+    if not re.search(r"\b(?:revoco|annullo|revoke|cancel)\b", normalized):
+        return False
+    issue, attempt, effect = current.get("issue"), current.get("attempt"), current.get("effect")
+    if not isinstance(issue, int) or not isinstance(attempt, str) or not isinstance(effect, str):
+        return False
+    return bool(re.search(rf"\bissue\s*#?\s*{issue}\b", normalized)
+                and attempt.casefold() in normalized and effect.casefold() in normalized)
+
+
+def clear_work_request(text: str) -> bool:
+    """A narrow independent check before acting on an AI-proposed workflow."""
+    normalized = text.casefold().strip()
+    if re.search(r"\b(non|not|forse|maybe|se|if)\b", normalized):
+        return False
+    return bool(re.search(r"\b(procedi|avvia|inizia|implementa|correggi|risolvi|esegui|start|implement|fix)\b",
+                          normalized))
+
+
+def references_another_issue(text: str, issue: int) -> bool:
+    for match in re.finditer(r"\bissue\s*#?\s*(\d+)\b|(?<!\w)#(\d+)\b", text, re.IGNORECASE):
+        if int(match.group(1) or match.group(2)) != issue:
+            return True
+    return False
+
+
+def references_another_repository(text: str, repository: str) -> bool:
+    for match in re.finditer(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/\d+",
+                             text, re.IGNORECASE):
+        if match.group(1).casefold() != repository.casefold():
+            return True
+    return False
+
+
+def explicit_followup_request(text: str) -> bool:
+    normalized = text.casefold()
+    return bool(re.search(r"\b(annota|scrivi|registra|aggiungi|record|add)\b", normalized)
+                and re.search(r"\b(follow[ -]?up|promemoria)\b", normalized)
+                and not re.search(r"\b(non|not|no)\b", normalized))

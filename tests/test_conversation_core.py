@@ -1,0 +1,741 @@
+"""Issue-scoped ownership and identity checks shared by CLI and external channels."""
+from __future__ import annotations
+
+import json
+import sys
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from ai_evo_skills.conversation_identity import IdentityDirectory
+from ai_evo_skills.agent_environment import agent_subprocess_environment
+from ai_evo_skills.conversation_models import ChannelRef, ConversationError, InboundMessage, OutboundMessage
+from ai_evo_skills.conversation_store import IssueConversationStore
+from ai_evo_skills.conversation_store import redact_text
+from ai_evo_skills.conversation_router import explicit_opposition, explicit_remote_confirmation, parse_command
+from ai_evo_skills.conversation_binding import IssueBinding
+from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
+from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identities
+from ai_evo_skills.discord_channel import DiscordConversationSink, render_parts, normalize_discord_message
+from ai_evo_skills.remote_effects import RemoteEffectGate
+from ai_evo_skills.autopilot import AutopilotDenied
+from ai_evo_skills.service_supervisor import ConversationLifecycle
+from ai_evo_skills.process_tree import _birth
+from ai_evo_skills.supervisor_control import ProjectSupervisorControl
+from ai_evo_skills.conversation_followups import record_followup
+from ai_evo_skills.conversation_router import explicit_followup_request
+from ai_evo_skills.agent_runner import CatalogAgentRunner
+from ai_evo_skills.discord_client import DiscordRestClient
+from ai_evo_skills.discord_gateway import DiscordGatewayBridge
+from ai_evo_skills.issue_creation import IssueCreationService
+import test_cli as fixtures
+
+
+NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+
+
+class ConversationCoreTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "issue-42").mkdir()
+        self.store = IssueConversationStore(self.root, 42)
+
+    def test_owner_persists_and_transfer_requires_request_and_ten_seconds(self) -> None:
+        self.assertEqual("cli", self.store.initialize_owner("cli")["owner_channel"])
+        self.assertEqual("cli", IssueConversationStore(self.root, 42).snapshot()["owner_channel"])
+        request = self.store.request_take("discord", "alice", now=NOW)
+        self.assertEqual("challenge", request["status"])
+        self.assertIsNone(self.store.advance(now=NOW + timedelta(seconds=9)))
+        transferred = self.store.advance(now=NOW + timedelta(seconds=10))
+        self.assertEqual("discord", transferred["owner_channel"])
+        with self.assertRaises(ConversationError):
+            self.store.start_work("cli", "alice", "old")
+
+    def test_opposition_cancels_request_and_next_request_keeps_fifo(self) -> None:
+        self.store.initialize_owner("cli")
+        first = self.store.request_take("discord", "alice", now=NOW)
+        second = self.store.request_take("web", "bob", now=NOW + timedelta(seconds=1))
+        self.assertEqual(2, second["position"])
+        cancelled = self.store.oppose("cli", now=NOW + timedelta(seconds=5))
+        self.assertEqual(first["request_id"], cancelled["request_id"])
+        self.assertEqual(second["request_id"], self.store.snapshot()["challenge"]["request_id"])
+        self.assertIsNone(self.store.advance(now=NOW + timedelta(seconds=14)))
+        self.assertEqual("web", self.store.advance(now=NOW + timedelta(seconds=15))["owner_channel"])
+
+    def test_active_work_delays_challenge_and_blocks_new_work(self) -> None:
+        self.store.initialize_owner("cli")
+        self.store.start_work("cli", "alice", "turn-1", now=NOW)
+        request = self.store.request_take("discord", "bob", now=NOW + timedelta(seconds=1))
+        self.assertEqual("queued", request["status"])
+        self.assertTrue(request["active_work"])
+        self.assertIsNone(self.store.advance(now=NOW + timedelta(seconds=30)))
+        finished = self.store.finish_work("turn-1", now=NOW + timedelta(seconds=30))
+        self.assertTrue(finished["challenge_started"])
+        with self.assertRaises(ConversationError):
+            self.store.start_work("cli", "alice", "turn-2")
+        self.assertIsNone(self.store.advance(now=NOW + timedelta(seconds=39)))
+        self.assertEqual("discord", self.store.advance(now=NOW + timedelta(seconds=40))["owner_channel"])
+
+    def test_handoff_rechecks_authorization_after_wait(self) -> None:
+        self.store.initialize_owner("cli")
+        self.store.request_take("discord", "alice", now=NOW)
+        result = self.store.advance(now=NOW + timedelta(seconds=10),
+                                    authorize=lambda channel, actor: False)
+        self.assertEqual("denied", result["status"])
+        self.assertEqual("cli", self.store.snapshot()["owner_channel"])
+        self.assertEqual("denied", self.store.snapshot()["handoff_events"][-1]["status"])
+
+    def test_transcript_deduplicates_and_does_not_use_untrusted_id_as_path(self) -> None:
+        message = InboundMessage(ChannelRef("discord", "../other"), "message-1", "user-1", "status?",
+                                 "2026-11-30T12:00:00Z")
+        self.assertTrue(self.store.append_inbound(message, "alice"))
+        self.assertFalse(self.store.append_inbound(message, "alice"))
+        paths = list((self.root / "issue-42/conversations/transcripts").glob("*/events.jsonl"))
+        self.assertEqual(1, len(paths))
+        self.assertEqual(1, len(paths[0].read_text().splitlines()))
+        self.assertFalse((self.root / "issue-42/other").exists())
+        self.assertNotIn("ghp_" + "a" * 25, redact_text("token ghp_" + "a" * 25))
+
+    def test_identity_uses_local_assignees_and_denies_legacy_field(self) -> None:
+        directory = self.root / "conversations"
+        directory.mkdir(mode=0o700)
+        path = directory / "identities.json"
+        path.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
+            "git_emails": ["alice@example.test"], "git_names": ["Alice"],
+            "external_accounts": [{"adapter": "discord", "external_user_id": "user-1"}],
+            "role": "developer", "enabled": True, "can_create_issue": True,
+            "repository_allowlist": ["owner/repo"],
+        }]}))
+        path.chmod(0o600)
+        identities = IdentityDirectory.load(path)
+        developer = identities.resolve("discord", "user-1", "owner/repo")
+        self.assertTrue(identities.assignee(developer, {"assignees": ["Alice-GH"]}))
+        self.assertFalse(identities.assignee(developer, {"assignees": []}))
+        self.assertFalse(identities.assignee(developer, {}))
+        with self.assertRaisesRegex(ConversationError, "unknown account"):
+            identities.resolve("discord", "other", "owner/repo")
+
+    def test_conversation_environment_removes_only_transient_codex_state(self) -> None:
+        source = {"CODEX_SESSION_ID": "old", "CODEX_THREAD_ID": "old", "CODEX_CI": "1",
+                  "GH_TOKEN": "retained", "PATH": "/bin"}
+        self.assertEqual({"GH_TOKEN": "retained", "PATH": "/bin"},
+                         agent_subprocess_environment("codex", source))
+        self.assertEqual(source, agent_subprocess_environment("claude", source))
+
+    def test_direct_command_delegates_only_for_conversation_origin(self) -> None:
+        case = fixtures.CliIntegrationTest()
+        temporary, root = case.repository()
+        with temporary:
+            case.initialize(root, "codex")
+            case.add_command(root)
+            args = ("runtime", "command", "plan", "abc-inspect", "--adapter", "codex")
+            ordinary = case.run_cli(root, *args)
+            conversation = case.run_cli(root, *args, "--conversation-origin")
+            self.assertEqual(0, ordinary.returncode, ordinary.stderr)
+            self.assertEqual(0, conversation.returncode, conversation.stderr)
+            self.assertEqual("current", json.loads(ordinary.stdout)["application"]["mode"])
+            self.assertEqual("delegated", json.loads(conversation.stdout)["application"]["mode"])
+            stdin_plan = subprocess.run(
+                fixtures.COMMAND + [*args, "--conversation-origin", "--inputs-json-stdin"],
+                cwd=root, env=fixtures.CLI_ENV, input="{}", text=True, capture_output=True)
+            self.assertEqual(0, stdin_plan.returncode, stdin_plan.stderr)
+            self.assertEqual({}, json.loads(stdin_plan.stdout)["with"])
+        temporary, root = case.repository()
+        with temporary:
+            case.initialize(root, "claude")
+            case.add_command(root)
+            claude = case.run_cli(root, "runtime", "command", "plan", "abc-inspect",
+                                  "--adapter", "claude", "--conversation-origin")
+            self.assertEqual(0, claude.returncode, claude.stderr)
+            self.assertEqual("delegated", json.loads(claude.stdout)["application"]["mode"])
+
+    def test_exact_commands_do_not_guess_natural_intent(self) -> None:
+        self.assertEqual("run", parse_command("/run supervised-local").name)
+        self.assertEqual("take", parse_command("/take").name)
+        self.assertEqual("revoke", parse_command("/revoke request-123").name)
+        self.assertIsNone(parse_command("Puoi fare /take dopo?"))
+        self.assertTrue(explicit_opposition("Mi oppongo al cambio"))
+        self.assertFalse(explicit_opposition("non so se oppormi"))
+        for text in ("/take please", "/run anything", "/approve", "/approve "):
+            with self.subTest(text=text), self.assertRaises(ConversationError):
+                parse_command(text)
+
+    def test_service_authorizes_issue_turn_and_keeps_chat_read_only(self) -> None:
+        class Agent:
+            def __init__(self):
+                self.calls = []
+
+            def run(self, turn_id, command, adapter, inputs, artifacts, *, read_only=False,
+                    on_start=None, on_finish=None):
+                self.calls.append((command, inputs, read_only))
+                if read_only:
+                    return {"status": "answered", "response": "Risposta sulla issue.",
+                            "proposed_action": None}
+                return {"status": ("completed-draft-prs" if inputs["profile"] == "supervised-draft-prs"
+                                   else "completed-local"), "issue": 42,
+                        "profile": inputs["profile"], "reason": "Lavoro concluso."}
+
+        worklog = self.root / "issue-42"
+        (worklog / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        identity_dir = self.root / "conversations"
+        identity_dir.mkdir(mode=0o700)
+        identities_path = identity_dir / "identities.json"
+        identities_path.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
+            "git_emails": [], "git_names": [], "external_accounts": [
+                {"adapter": "discord", "external_user_id": "user-1"},
+                {"adapter": "discord", "external_user_id": "user-2"}],
+            "role": "developer", "enabled": True, "can_create_issue": True,
+            "repository_allowlist": ["owner/repo"]}]}))
+        identities_path.chmod(0o600)
+        agent = Agent()
+        service = ConversationService(self.root, identities_path,
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        binding = IssueBinding(42, worklog, "discord", "thread-1")
+        channel = ChannelRef("discord", "thread-1")
+
+        def send(message_id, text, user="user-1"):
+            return service.handle(binding, InboundMessage(channel, message_id, user, text,
+                                                          "2026-11-30T12:00:00Z"))
+
+        self.assertIn("Canale titolare: discord", send("msg-0", "/status")[0].text)
+        self.assertEqual("Risposta sulla issue.", send("msg-1", "Come siamo messi?")[0].text)
+        self.assertEqual("Risposta sulla issue.", send("msg-1", "Come siamo messi?")[0].text)
+        self.assertEqual("Lavoro concluso.", send("msg-2", "/run")[0].text)
+        self.assertEqual("Lavoro concluso.", send("msg-3", "/run supervised-draft-prs")[0].text)
+        self.assertEqual([True, False, False], [call[2] for call in agent.calls])
+        self.assertIsNone(self.store.snapshot()["active_work"])
+
+    def test_identity_ciphertext_roundtrip_and_tamper_rejection(self) -> None:
+        directory = self.root / "conversations"
+        directory.mkdir(mode=0o700)
+        path = directory / "identities.json"
+        path.write_text(json.dumps({"schema_version": 1, "identities": []}))
+        path.chmod(0o600)
+        encrypted = encrypt_identities(path, "secret-passphrase")
+        path.unlink()
+        self.assertEqual(path, decrypt_identities(encrypted, "secret-passphrase"))
+        self.assertEqual((), IdentityDirectory.load(path).developers)
+        path.unlink()
+        value = json.loads(encrypted.read_text())
+        value["ciphertext"] = value["ciphertext"][:-4] + "AAAA"
+        encrypted.write_text(json.dumps(value))
+        with self.assertRaises(ConversationError):
+            decrypt_identities(encrypted, "secret-passphrase")
+
+    def test_discord_sink_fragments_and_reconciles_lost_receipt(self) -> None:
+        class Client:
+            def __init__(self):
+                self.messages = {}
+                self.posts = 0
+
+            def find_message(self, thread, marker, after):
+                return self.messages.get(marker)
+
+            def send_message(self, thread, content):
+                self.posts += 1
+                marker = content.splitlines()[-1]
+                self.messages[marker] = str(self.posts)
+                return str(self.posts)
+
+        message = OutboundMessage(ChannelRef("discord", "12345678901234567"), "assistant_response",
+                                  "Una risposta lunga. " * 300, "turn-1", "reply-1")
+        self.assertGreater(len(render_parts(message)), 1)
+        client = Client()
+        sink = DiscordConversationSink(client)
+        first = sink.send(message)
+        self.assertEqual(first, sink.send(message))
+        self.assertEqual(len(first.message_ids), client.posts)
+
+    def test_discord_reconciliation_ignores_user_spoofed_marker(self) -> None:
+        client = DiscordRestClient("test-token")
+        thread = "33333333333333333"
+        bot = "66666666666666666"
+        marker = "[ai-evo:conversation:marker:1/1]"
+        user_message = {"id": "44444444444444444", "content": marker,
+                        "author": {"id": "55555555555555555"}}
+        bot_message = {"id": "44444444444444445", "content": marker,
+                       "author": {"id": bot}}
+        with patch.object(client, "_request", return_value=[user_message]):
+            self.assertIsNone(client.find_message(thread, marker, None, expected_author_id=bot))
+        with patch.object(client, "_request", return_value=[user_message, bot_message]):
+            self.assertEqual(bot_message["id"], client.find_message(
+                thread, marker, None, expected_author_id=bot))
+
+    def test_discord_normalizer_ignores_bot_and_parent_channel(self) -> None:
+        raw = {"guild_id": "11111111111111111", "channel_id": "33333333333333333",
+               "id": "44444444444444444", "author": {"id": "55555555555555555", "bot": False},
+               "content": "ciao", "timestamp": "2026-11-30T12:00:00Z"}
+        message = normalize_discord_message(raw, parent_id="22222222222222222",
+                                            guild_id="11111111111111111", bot_user_id="66666666666666666")
+        self.assertEqual("ciao", message.text)
+        self.assertIsNone(normalize_discord_message({**raw, "channel_id": "22222222222222222"},
+                                                    parent_id="22222222222222222",
+                                                    guild_id="11111111111111111", bot_user_id="66666666666666666"))
+
+    def test_remote_effect_confirmation_is_single_use_and_scoped(self) -> None:
+        (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        gate = RemoteEffectGate(self.root.parent, self.root, 42)
+        target = "owner/repo:refs/heads/fix"
+        version = "a" * 64
+        with patch("ai_evo_skills.remote_effects.require_operation", side_effect=AutopilotDenied("disabled")):
+            with self.assertRaisesRegex(ConversationError, "coordinates"):
+                gate.request("attempt-01", "pr_create", "owner/repo:pr/51", version, now=NOW)
+            with self.assertRaisesRegex(ConversationError, "another repository"):
+                gate.request("attempt-01", "push_branch", "other/repo:refs/heads/fix", version, now=NOW)
+            gate._check("attempt-01", "push_branch",
+                        "owner/repo:refs/heads/php8/feature/18.17_#12553_example/00_layer", version)
+            gate._check("attempt-01", "pr_create",
+                        "owner/repo:pr/head/php8/feature/18.17_#12553_example/00_layer/base/main", "b" * 64)
+            request = gate.request("attempt-01", "push_branch", target, version, now=NOW)
+            self.assertEqual("pending", request["status"])
+            self.assertTrue(explicit_remote_confirmation(
+                "Autorizzo il push per issue #42, tentativo attempt-01", request))
+            self.assertFalse(explicit_remote_confirmation("sì, va bene", request))
+            self.assertFalse(explicit_remote_confirmation(
+                "Non autorizzo il push per issue #42, attempt-01", request))
+            self.assertTrue(explicit_remote_confirmation(
+                "Autorizzo aggiornamento PR per issue #42, attempt-01",
+                {**request, "effect": "pr_update"}))
+            self.assertTrue(explicit_remote_confirmation(
+                "Autorizzo la creazione della PR per issue #42, attempt-01",
+                {**request, "effect": "pr_create"}))
+            self.assertTrue(explicit_remote_confirmation(
+                "Autorizzo la conversione in draft della PR per issue #42, attempt-01",
+                {**request, "effect": "pr_draft"}))
+            approved = gate.approve(request["request_id"], "alice", now=NOW + timedelta(minutes=1))
+            self.assertEqual("alice", approved["approved_by"])
+            self.assertEqual(request["request_id"], gate.request(
+                "attempt-01", "push_branch", target, version, now=NOW + timedelta(minutes=1))["request_id"])
+            with self.assertRaises(ConversationError):
+                gate.consume(request["request_id"], "attempt-01", "push_branch",
+                             target, "b" * 64, now=NOW + timedelta(minutes=2))
+            gate.consume(request["request_id"], "attempt-01", "push_branch",
+                         target, version, now=NOW + timedelta(minutes=2))
+            self.assertEqual("consumed", gate.status()["status"])
+            with self.assertRaisesRegex(ConversationError, "uncertain"):
+                gate.request("attempt-01", "pr_create", "owner/repo:pr/head/fix/base/main",
+                             "c" * 64, now=NOW + timedelta(minutes=3))
+            with self.assertRaises(ConversationError):
+                gate.consume(request["request_id"], "attempt-01", "push_branch",
+                             target, version, now=NOW + timedelta(minutes=3))
+            self.assertEqual("completed", gate.complete(
+                request["request_id"], "attempt-01", "push_branch", target, version)["status"])
+            with self.assertRaisesRegex(ConversationError, "already completed"):
+                gate.request("attempt-01", "push_branch", target, version,
+                             now=NOW + timedelta(minutes=4))
+            next_request = gate.request(
+                "attempt-01", "pr_create", "owner/repo:pr/head/fix/base/main",
+                "c" * 64, now=NOW + timedelta(minutes=4))
+            self.assertEqual("pending", next_request["status"])
+            self.assertEqual("revoked", gate.revoke(next_request["request_id"], "alice")["status"])
+            with self.assertRaises(ConversationError):
+                gate.approve(next_request["request_id"], "alice")
+            self.assertNotEqual(next_request["request_id"], gate.request(
+                "attempt-01", "pr_create", "owner/repo:pr/head/fix/base/main",
+                "c" * 64, now=NOW + timedelta(minutes=5))["request_id"])
+
+    def test_creation_requires_distinct_text_and_remote_approval_and_never_replays_write(self) -> None:
+        directory = self.root / "conversations"
+        directory.mkdir(mode=0o700)
+        identities = directory / "identities.json"
+        identities.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
+            "git_emails": [], "git_names": [], "external_accounts": [
+                {"adapter": "discord", "external_user_id": "user-1"}],
+            "role": "developer", "enabled": True, "can_create_issue": True,
+            "repository_allowlist": ["owner/repo"]}]}))
+        identities.chmod(0o600)
+        config = ConversationConfig("chat", "supervise", "codex", creation_step_command="design-step",
+                                    creation_command="create-issue", creation_repository="owner/repo")
+        base = {"schema_version": 1, "facts": [], "title": "Fix parser", "body": "Details",
+                "assignees": ["alice-gh"]}
+        class FakeAgent:
+            def __init__(self):
+                self.steps = [
+                    {"schema_version": 1, "status": "draft-review", "response": "Approve text?",
+                     "draft_context": {**base, "stage": "draft-review", "text_approved": False},
+                     "approved_draft": None},
+                    {"schema_version": 1, "status": "creation-approval", "response": "Create remotely?",
+                     "draft_context": {**base, "stage": "creation-approval", "text_approved": True},
+                     "approved_draft": None},
+                    {"schema_version": 1, "status": "ready", "response": "Creating",
+                     "draft_context": {**base, "stage": "ready", "text_approved": True},
+                     "approved_draft": {"schema_version": 1, "title": "Fix parser", "body": "Details",
+                                        "assignees": ["alice-gh"], "creation_authorized": True}},
+                ]
+                self.writes = 0
+            def run(self, _turn, command, _adapter, inputs, _artifacts, *, read_only=False):
+                if command == "design-step":
+                    self.assert_read_only(read_only)
+                    return self.steps.pop(0)
+                self.writes += 1
+                self.assert_read_only(not read_only)
+                self.draft = json.loads(inputs["issue_draft"])
+                return {"schema_version": 1, "number": 51,
+                        "url": "https://github.com/owner/repo/issues/51",
+                        "title": "Fix parser", "body": "Details"}
+            @staticmethod
+            def assert_read_only(value):
+                if not value:
+                    raise AssertionError("wrong command policy")
+        fake = FakeAgent()
+        service = IssueCreationService(self.root, identities, config, fake)
+        channel = ChannelRef("discord", "12345678901234567", "guild", "12345678901234567")
+        def message(number, content):
+            return InboundMessage(channel, str(number), "user-1", content, "2026-11-30T12:00:00Z")
+        self.assertIn("Approve", service.handle(message(1, "/new-issue fix parser"))[0].text)
+        proposed_approval = fake.steps[0]
+        with self.assertRaisesRegex(ConversationError, "not explicitly approved"):
+            service.handle(message(2, "sì"))
+        fake.steps.insert(0, proposed_approval)
+        self.assertIn("Create", service.handle(message(2, "Approvo il testo della bozza"))[0].text)
+        self.assertIn("issues/51", service.handle(message(3, "Autorizzo la creazione della issue"))[0].text)
+        self.assertEqual(1, fake.writes)
+        unknown = InboundMessage(channel, "4", "unknown", "/new-issue", "2026-11-30T12:00:00Z")
+        self.assertIn("Non sei autorizzato", service.handle(unknown)[0].text)
+        self.assertEqual([], service.handle(InboundMessage(
+            channel, "5", "unknown", "messaggio ordinario", "2026-11-30T12:00:00Z")))
+        self.assertIn("issues/51", service.handle(message(3, "Autorizzo la creazione della issue"))[0].text)
+        self.assertEqual(1, fake.writes)
+
+    def test_autopilot_push_still_has_single_use_resource_guard(self) -> None:
+        (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        gate = RemoteEffectGate(self.root.parent, self.root, 42)
+        target = "owner/repo:refs/heads/fix"
+        version = "a" * 64
+        with patch("ai_evo_skills.remote_effects.require_operation", return_value=None):
+            requested = gate.request("attempt-01", "push_branch", target, version)
+            self.assertEqual("autopilot", requested["status"])
+            self.assertEqual("autopilot", requested["request_id"])
+            self.assertEqual("autopilot", gate.authorize(
+                "autopilot", "attempt-01", "push_branch", target, version)["source"])
+            with self.assertRaisesRegex(ConversationError, "uncertain"):
+                gate.request("attempt-01", "push_branch", "owner/repo:refs/heads/another", "b" * 64)
+            gate.complete("autopilot", "attempt-01", "push_branch", target, version)
+            with self.assertRaisesRegex(ConversationError, "already completed"):
+                gate.request("attempt-01", "push_branch", target, version)
+
+    def test_remote_effect_rejects_stale_attempt_even_with_stale_autopilot_record(self) -> None:
+        (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        (self.root / "issue-42" / "attempt-02").mkdir()
+        gate = RemoteEffectGate(self.root.parent, self.root, 42)
+        with self.assertRaisesRegex(ConversationError, "another attempt"):
+            gate.request("attempt-01", "push_branch", "owner/repo:refs/heads/fix", "a" * 64)
+    def test_lifecycle_stops_only_its_recorded_process(self) -> None:
+        lifecycle = ConversationLifecycle(self.root)
+        self.assertEqual("stopped", lifecycle.status()["status"])
+        started = lifecycle.start((sys.executable, "-c", "import time; time.sleep(30)"), self.root)
+        self.assertEqual("running", started["status"])
+        self.assertEqual("stopped", lifecycle.stop()["status"])
+        self.assertEqual("stopped", lifecycle.status()["status"])
+
+    def test_stop_signals_only_verified_issue_owner_process(self) -> None:
+        worklog = self.root / "issue-42"
+        (worklog / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        directory = self.root / "conversations"
+        directory.mkdir(mode=0o700)
+        identities = directory / "identities.json"
+        identities.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
+            "git_emails": [], "git_names": [], "external_accounts": [
+                {"adapter": "discord", "external_user_id": "user-1"}],
+            "role": "developer", "enabled": True, "can_create_issue": False,
+            "repository_allowlist": ["owner/repo"]}]}))
+        identities.chmod(0o600)
+        service = ConversationService(self.root, identities,
+                                      ConversationConfig("chat", "supervise", "codex"), object())
+        binding = IssueBinding(42, worklog, "discord", "thread-1")
+        message = InboundMessage(ChannelRef("discord", "thread-1"), "stop-1", "user-1", "/stop",
+                                 "2026-11-30T12:00:00Z")
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "turn-1")
+        approval = RemoteEffectGate(self.root.parent, self.root, 42).request(
+            "attempt-01", "pr_create", "owner/repo:pr/head/fix/base/main", "a" * 64)
+        self.assertEqual("pending", approval["status"])
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                                   start_new_session=True)
+        try:
+            self.store.attach_process("turn-1", process.pid, int(_birth(process.pid)))
+            self.assertEqual("cancellation-requested", service.signal_stop(binding, message))
+            self.assertEqual("revoked", RemoteEffectGate(
+                self.root.parent, self.root, 42).status()["status"])
+            process.wait(timeout=5)
+            self.assertIsNotNone(self.store.cancel_request())
+            self.assertIn(42, ConversationLifecycle(self.root).status()["recovery_issues"])
+            with self.assertRaisesRegex(ConversationError, "process tree completion cannot be proven"):
+                service.recover_issue(42)
+            self.assertEqual("interrupted", service.recover_issue(
+                42, process_tree_verified_dead=True)["status"])
+            self.assertIsNone(self.store.snapshot()["active_work"])
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    def test_supervisor_control_rejects_other_owner_and_verifies_interruption(self) -> None:
+        project = self.root / "project"
+        worklog = project / ".ai-evo-work"
+        directory = worklog / "issue-42" / "supervisor"
+        assignment_dir = directory / "runs" / "run-001"
+        assignment_dir.mkdir(parents=True)
+        assignment = {"schema_version": 1, "issue": 42, "assignment_id": "run-001",
+                      "status": "active", "supervisor": "conversation:discord:alice:turn-1",
+                      "owner": "conversation:discord:alice:turn-1", "profile": "supervised-draft-prs",
+                      "turn_id": "turn-1"}
+        state = {"schema_version": 1, "issue": 42, "current_assignment": "run-001",
+                 "status": "active", "supervisor": assignment["supervisor"]}
+        (directory / "state.json").write_text(json.dumps(state))
+        (assignment_dir / "assignment.json").write_text(json.dumps(assignment))
+        scripts = project / "scripts"
+        scripts.mkdir()
+        script = scripts / "fake-supervisor"
+        script.write_text("""#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+base = Path.cwd() / '.ai-evo-work/issue-42/supervisor'
+assignment_path = base / 'runs/run-001/assignment.json'
+assignment = json.loads(assignment_path.read_text())
+if sys.argv[1] == 'inspect':
+    print(json.dumps({key: assignment[key] for key in
+                      ('schema_version', 'issue', 'status', 'assignment_id', 'owner',
+                       'supervisor', 'profile', 'turn_id')}))
+elif sys.argv[1] == 'interrupt-owned':
+    if (sys.argv[5] != assignment['assignment_id'] or sys.argv[7] != assignment['owner']
+            or sys.argv[9] != assignment['turn_id']):
+        raise SystemExit(1)
+    assignment['status'] = 'interrupted'
+    assignment_path.write_text(json.dumps(assignment))
+    print(json.dumps({'schema_version': 1, 'issue': 42, 'status': 'interrupted',
+                      'assignment_id': assignment['assignment_id'], 'owner': assignment['owner'],
+                      'turn_id': assignment['turn_id'], 'interrupted_at': '2026-11-30T12:00:00Z'}))
+""")
+        script.chmod(0o700)
+        control = ProjectSupervisorControl(project, worklog, "scripts/fake-supervisor")
+        with self.assertRaises(ConversationError):
+            control.interrupt_owned(42, "run-001", "other-owner", "turn-1")
+        self.assertEqual("active", control.inspect(42)["status"])
+        self.assertEqual("interrupted", control.interrupt_owned(
+            42, "run-001", assignment["supervisor"], "turn-1")["status"])
+
+    def test_followup_requires_explicit_request_and_is_idempotent(self) -> None:
+        path = self.root / "OPEN-FOLLOWUPS.md"
+        self.assertTrue(explicit_followup_request("Annota nel follow-up questa attività"))
+        self.assertFalse(explicit_followup_request("Che cosa faresti dopo?"))
+        self.assertTrue(record_followup(path, issue=42, actor="alice", source_event="discord:1:2",
+                                        text="Annota nel follow-up un'altra issue sul parser"))
+        self.assertFalse(record_followup(path, issue=42, actor="alice", source_event="discord:1:2",
+                                         text="Annota nel follow-up un'altra issue sul parser"))
+        self.assertIn("da issue #42", path.read_text())
+        self.assertEqual(1, len(path.read_text().splitlines()))
+
+    def test_catalog_runner_rejects_chat_command_without_read_only_policy(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        fake = project / "fake-cli"
+        fake.write_text("""#!/usr/bin/env python3
+import json
+print(json.dumps({'application': {'mode': 'delegated', 'executor': 'codex',
+    'output_contract': {'format': 'json-object', 'schema': {'type': 'object'}},
+    'execution_policy': {'workspace': 'read-write', 'network': 'enabled'}}}))
+""")
+        fake.chmod(0o700)
+        runner = CatalogAgentRunner(project, executable=(str(fake),))
+        with self.assertRaisesRegex(ConversationError, "read-only"):
+            runner.run("turn-1", "chat-command", "codex", {"issue": "42"},
+                       project / "artifacts" / "turn-1", read_only=True)
+
+    def test_catalog_runner_plans_and_executes_a_structured_turn(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        fake = project / "fake-cli"
+        fake.write_text("""#!/usr/bin/env python3
+import json
+import sys
+if sys.argv[1:4] == ['runtime', 'command', 'plan']:
+    assert '--input' not in sys.argv
+    assert json.load(sys.stdin) == {'issue': '42'}
+    print(json.dumps({'application': {'mode': 'delegated', 'executor': 'codex',
+        'output_contract': {'format': 'json-object', 'schema': {'type': 'object'}},
+        'execution_policy': {'workspace': 'read-only', 'network': 'disabled', 'capabilities': []}}}))
+else:
+    plan = json.load(sys.stdin)
+    assert plan['application']['mode'] == 'delegated'
+    assert '--conversation-origin' in sys.argv
+    print(json.dumps({'status': 'answered', 'response': 'ok'}))
+""")
+        fake.chmod(0o700)
+        runner = CatalogAgentRunner(project, executable=(str(fake),))
+        result = runner.run("turn-1", "chat-command", "codex", {"issue": "42"},
+                            project / "artifacts" / "turn-1", read_only=True)
+        self.assertEqual("ok", result.value["response"])
+
+    def test_discord_history_recovers_oldest_first_without_cursor(self) -> None:
+        base = 12345678901234567
+
+        class Rest(DiscordRestClient):
+            def _request(self, method, path, payload=None, query=None):
+                values = [{"id": str(base + n)} for n in range(102)]
+                if "after" in query:
+                    return [item for item in values if int(item["id"]) > int(query["after"])][:query["limit"]]
+                if "before" in query:
+                    values = [item for item in values if int(item["id"]) < int(query["before"])]
+                return list(reversed(values[-query["limit"]:]))
+
+        rest = Rest("fake-token")
+        all_messages = rest.messages_after(str(base + 200), None, max_messages=102)
+        self.assertEqual(102, len(all_messages))
+        self.assertEqual(str(base), all_messages[0]["id"])
+        self.assertEqual(str(base + 101), all_messages[-1]["id"])
+        recent = rest.messages_after(str(base + 200), str(base + 99))
+        self.assertEqual([str(base + 100), str(base + 101)], [item["id"] for item in recent])
+
+    def test_issue_rate_limit_is_persistent_and_windowed(self) -> None:
+        self.assertTrue(self.store.admit_request("alice", now=NOW, limit=2))
+        fresh = IssueConversationStore(self.root, 42)
+        self.assertTrue(fresh.admit_request("alice", now=NOW + timedelta(seconds=1), limit=2))
+        self.assertFalse(fresh.admit_request("alice", now=NOW + timedelta(seconds=2), limit=2))
+        self.assertTrue(fresh.admit_request("alice", now=NOW + timedelta(seconds=61), limit=2))
+
+    def test_gateway_recovers_managed_thread_and_advances_cursor(self) -> None:
+        parent, thread, guild = ("22222222222222222", "33333333333333333", "11111111111111111")
+        discord_dir = self.root / "issue-42" / "discord"
+        discord_dir.mkdir()
+        published = {"schema_version": 1, "issue": 42, "thread": {
+            "id": thread, "channel_id": parent, "name": "issue-42",
+            "archived": False, "locked": False, "confirmed_at": "2026-11-30T12:00:00Z"}}
+        (discord_dir / "state.json").write_text(json.dumps(published))
+        raw = {"id": "44444444444444444", "author": {"id": "55555555555555555", "bot": False},
+               "content": "/status", "timestamp": "2026-11-30T12:00:00Z"}
+        later = {**raw, "id": "44444444444444445"}
+
+        class Rest:
+            def list_threads(self, channel):
+                return [{"id": thread, "parent_id": parent, "archived": False, "locked": False}]
+
+            def messages_after(self, channel, cursor, *, max_messages=1000):
+                return [raw] if cursor is None else [later] if cursor == raw["id"] else []
+
+            def get_thread(self, channel):
+                return {"id": thread, "parent_id": parent, "archived": False, "locked": False}
+
+        class Service:
+            def __init__(self):
+                self.messages = []
+
+            def handle(self, binding, message):
+                self.messages.append(message.message_id)
+                return []
+
+        service = Service()
+        bridge = DiscordGatewayBridge(self.root, parent, guild, Rest(), service)
+        bridge.bot_user_id = "66666666666666666"
+        recovered = bridge.recover()
+        self.assertEqual(0, len(recovered))
+        self.assertEqual(raw["id"], self.store.inbound_cursor("discord", thread))
+        recovered = bridge.recover()
+        self.assertEqual(1, len(recovered))
+        bridge.process_raw(recovered[0])
+        self.assertEqual([later["id"]], service.messages)
+        self.assertEqual(later["id"], self.store.inbound_cursor("discord", thread))
+        self.assertEqual([], bridge.recover())
+
+    def test_gateway_parent_creation_uses_separate_cursor_and_skips_old_history(self) -> None:
+        parent, guild = "22222222222222222", "11111111111111111"
+        (self.root / "conversations").mkdir(mode=0o700)
+        old = {"id": "44444444444444444", "author": {"id": "55555555555555555", "bot": False},
+               "content": "/new-issue old", "timestamp": "2026-11-30T12:00:00Z"}
+        new = {**old, "id": "44444444444444445", "content": "/new-issue new"}
+        class Rest:
+            def list_threads(self, _channel):
+                return []
+            def messages_after(self, _channel, cursor, *, max_messages=1000):
+                return [old] if cursor is None else [new] if cursor == old["id"] else []
+        class Service:
+            config = ConversationConfig("chat", "supervise", "codex",
+                                        creation_step_command="design-step",
+                                        creation_command="create-issue", creation_repository="owner/repo")
+            identities_path = Path("unused")
+            agent = object()
+        bridge = DiscordGatewayBridge(self.root, parent, guild, Rest(), Service())
+        bridge.bot_user_id = "66666666666666666"
+        seen = []
+        class Creation:
+            def handle(self, message):
+                seen.append(message.message_id)
+                return []
+        bridge.creation = Creation()
+        self.assertEqual([], bridge.recover())
+        self.assertEqual(old["id"], bridge._parent_cursor())
+        recovered = bridge.recover()
+        self.assertEqual(1, len(recovered))
+        bridge.process_raw(recovered[0])
+        self.assertEqual([new["id"]], seen)
+        self.assertEqual(new["id"], bridge._parent_cursor())
+        invalid = {**new, "id": "44444444444444446", "attachments": [{"id": "1"}]}
+        bridge.process_raw({**invalid, "guild_id": guild, "channel_id": parent})
+        self.assertEqual([new["id"]], seen)
+        self.assertEqual(invalid["id"], bridge._parent_cursor())
+
+    def test_service_never_runs_other_issue_or_non_assignee_proposal(self) -> None:
+        worklog = self.root / "issue-42"
+        (worklog / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        directory = self.root / "conversations"
+        directory.mkdir(mode=0o700)
+        identities = directory / "identities.json"
+        records = []
+        for name in ("alice", "bob"):
+            records.append({"developer_id": name, "display_name": name.title(),
+                            "github_login": f"{name}-gh", "git_emails": [], "git_names": [],
+                            "external_accounts": [{"adapter": "discord", "external_user_id": f"{name}-id"}],
+                            "role": "developer", "enabled": True, "can_create_issue": False,
+                            "repository_allowlist": ["owner/repo"]})
+        identities.write_text(json.dumps({"schema_version": 1, "identities": records}))
+        identities.chmod(0o600)
+
+        class Agent:
+            def __init__(self):
+                self.supervisor_calls = 0
+
+            def run(self, turn_id, command, adapter, inputs, artifacts, *, read_only=False,
+                    on_start=None, on_finish=None):
+                if read_only:
+                    return {"status": "action-proposed", "response": "Posso procedere.",
+                            "proposed_action": {"kind": "run_supervisor", "profile": "supervised-local",
+                                                "issue": 42}}
+                self.supervisor_calls += 1
+                return {"status": "completed-local", "issue": 42, "profile": "supervised-local",
+                        "reason": "Lavoro eseguito", "missing_inputs": []}
+
+        agent = Agent()
+        service = ConversationService(self.root, identities,
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        binding = IssueBinding(42, worklog, "discord", "thread")
+
+        def send(who, message_id, content):
+            value = InboundMessage(ChannelRef("discord", "thread"), message_id, f"{who}-id", content,
+                                   datetime.now(timezone.utc).isoformat())
+            return service.handle(binding, value)[0].text
+
+        self.assertIn("non risulti tra gli Assignee", send("bob", "m1", "Implementa la issue"))
+        self.assertIn("/run", send("alice", "m2", "Implementa issue 99"))
+        self.assertEqual(0, agent.supervisor_calls)
+        self.assertEqual("Lavoro eseguito", send("alice", "m3", "Implementa la issue"))
+        self.assertEqual(1, agent.supervisor_calls)
+
+
+if __name__ == "__main__":
+    unittest.main()
