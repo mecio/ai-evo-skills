@@ -96,14 +96,20 @@ class ExecutionTest(unittest.TestCase):
         with temporary:
             self.initialize(root, 'codex')
             self.add_command(root)
-            launcher_guard = subprocess.run(
-                [str(fixtures.ENGINE / 'bin/ai-evo-skills'),
-                 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex'],
-                cwd=root, env={**fixtures.CLI_ENV, 'AI_EVO_EXECUTION_HANDOFF': 'resolved'},
-                text=True, capture_output=True,
-            )
-            self.assertNotEqual(0, launcher_guard.returncode)
-            self.assertIn('handoff is already resolved', launcher_guard.stderr)
+            launcher = str(root / '.ai-evo/bin/ai-evo-skills')
+            for operation in (['command', 'plan', 'abc-inspect', '--adapter', 'codex'],
+                              ['recipe', 'plan', 'abc-missing', '--adapter', 'codex'],
+                              ['recipe', 'advance'],
+                              ['recipe', 'recover', '--source-state', 'missing', '--plan', 'missing', '--inspect'],
+                              ['command', 'execute']):
+                with self.subTest(operation=operation):
+                    launcher_guard = subprocess.run(
+                        [launcher, 'runtime', *operation], cwd=root,
+                        env={**fixtures.CLI_ENV, 'AI_EVO_EXECUTION_HANDOFF': 'resolved'},
+                        text=True, capture_output=True,
+                    )
+                    self.assertNotEqual(0, launcher_guard.returncode)
+                    self.assertIn('handoff is already resolved', launcher_guard.stderr)
             step = self.command_plan(root)
             forged = copy.deepcopy(step)
             forged['handoff']['recipe_coordinator'] = True
@@ -157,7 +163,7 @@ payload = json.load(sys.stdin)
 assert payload['execution_scope'] == 'recipe-coordinator'
 assert os.environ['AI_EVO_EXECUTION_HANDOFF'] == 'resolved'
 assert os.environ['AI_EVO_EXECUTION_SCOPE'] == 'recipe-coordinator'
-base = [sys.executable, '-m', 'ai_evo_skills.cli', 'runtime']
+base = ['.ai-evo/bin/ai-evo-skills', 'runtime']
 for operation in (['recipe', 'plan', 'abc-missing', '--adapter', 'codex'],
                   ['recipe', 'advance'],
                   ['recipe', 'recover', '--source-state', 'missing', '--plan', 'missing', '--inspect'],
@@ -176,7 +182,7 @@ assert os.environ['AI_EVO_EXECUTION_HANDOFF'] == 'resolved'
 assert 'AI_EVO_EXECUTION_SCOPE' not in os.environ
 for operation in (['recipe', 'plan', 'abc-missing', '--adapter', 'codex'],
                   ['recipe', 'advance'], ['command', 'execute']):
-    result = subprocess.run([sys.executable, '-m', 'ai_evo_skills.cli', 'runtime', *operation],
+    result = subprocess.run(['.ai-evo/bin/ai-evo-skills', 'runtime', *operation],
                             capture_output=True, text=True, input='{}')
     assert 'handoff is already resolved' in result.stderr, result.stderr
 print('child isolated')''') + ''']
@@ -187,7 +193,11 @@ assert 'child isolated' in result.stdout
 print('coordinator allowed')
 '''
             step['application']['command'] = [sys.executable, '-c', probe]
-            result = self.execute(root, step)
+            result = subprocess.run(
+                [str(root / '.ai-evo/bin/ai-evo-skills'), 'runtime', 'command', 'execute'],
+                cwd=root, env=fixtures.CLI_ENV, input=json.dumps(step),
+                text=True, capture_output=True,
+            )
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn('coordinator allowed', result.stdout)
 
