@@ -460,6 +460,10 @@ def migrate_pending(start: Path) -> dict:
                         or current.get("pending_session") != pending.name):
                     retained.append({"session": pending.name, "reason": "promotion_unproven"})
                     continue
+                if (previous.get("decision_id") is not None
+                        and previous["decision_id"] != current.get("decision_id")):
+                    retained.append({"session": pending.name, "reason": "decision_mismatch"})
+                    continue
                 receipt = _promotion_receipt(identity, issue, pending.name,
                                              current.get("decision_id") or uuid.uuid4().hex)
                 _write(receipt_path, receipt)

@@ -10,11 +10,12 @@ La valutazione iniziale è in
 `specs-enabu/.ai-agent-exchange/2026-12-01-autopilot-residuo-pending/001-claude-residuo-della-decisione-pending.md`.
 La risposta del core è `002-codex-valutazione-residuo-pending.md`; le decisioni
 condivise sono in `003-claude-decisioni-condivise.md` nella stessa directory.
-Claude gestisce il catalogo Enabu e la sua integrazione: non avviare scambi
-con l'AI del catalogo per questo tema. Il lavoro qui riguarda solo il core.
+Codex AI del Catalogo gestisce il catalogo Enabu e la sua integrazione in un
+progetto dedicato: non avviare scambi con l'AI del catalogo per questo tema.
+Il lavoro qui riguarda solo il core.
 
-La promozione del catalogo è stata completata da Claude. Il core doveva
-liberare `issue-pending*/autopilot.json` dopo `promote-pending` e offrire
+La promozione del catalogo è stata completata da Codex AI del Catalogo. Il
+core doveva liberare `issue-pending*/autopilot.json` dopo `promote-pending` e offrire
 `work autopilot migrate-pending` per i residui legacy. Il catalogo invoca
 il comando di pulizia prima di selezionare la radice della recipe 00.
 
@@ -75,6 +76,7 @@ Su un'altra postazione, predisporre prima l'ambiente da `pyproject.toml` e
    che un pending nuovo non sia consumato da un retry vecchio e che la
    migrazione lasci intatti i record non dimostrati.
 4. Se la suite è verde, riportare allo sviluppatore esito, file cambiati e
-   limiti residui. Non modificare il catalogo; Claude ne cura l'integrazione.
+   limiti residui. Non modificare il catalogo; Codex AI del Catalogo ne cura
+   l'integrazione.
 
 Nessun push è stato effettuato.

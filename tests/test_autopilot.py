@@ -219,6 +219,29 @@ class AutopilotTest(unittest.TestCase):
                                   "migrate-pending"], cwd=root, text=True, capture_output=True, check=True)
             self.assertEqual([], json.loads(cli.stdout)["cleaned"])
 
+    def test_migrate_pending_retains_mismatched_decision_without_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            work.mkdir()
+            decision = set_pending_decision(root, "issue-pending", "yes")
+            promote_pending(root, "issue-pending", 42)
+            receipt = work / "issue-42/autopilot-pending.json"
+            receipt.unlink()
+            pending = work / "issue-pending/autopilot.json"
+            pending.write_text(json.dumps({**decision, "promoted_issue": 42,
+                                           "decision_id": "0" * 32}))
+
+            result = migrate_pending(root)
+
+            self.assertEqual([], result["cleaned"])
+            self.assertEqual([{"session": "issue-pending", "reason": "decision_mismatch"}],
+                             result["retained"])
+            self.assertTrue(pending.exists())
+            self.assertFalse(receipt.exists())
+
     def test_negative_pending_answer_cannot_authorize(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
