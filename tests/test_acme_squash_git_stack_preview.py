@@ -119,7 +119,7 @@ class SquashGitStackPreviewTest(unittest.TestCase):
         self.assertEqual(0, self.command("git", "diff", "--quiet", self.layer1, preview, check=False).returncode)
         self.assertEqual("", self.git_text("for-each-ref", "--format=%(upstream:short)", f"refs/heads/{preview}"))
         message = self.git_text("log", "-1", "--format=%B", preview)
-        self.assertTrue(message.startswith(f"#{self.issue} squash temporaneo dello stack"))
+        self.assertTrue(message.startswith(f"#{self.issue} temporary stack squash"))
         self.assertNotIn("Co-Authored-By", message)
         self.assertEqual(before_branch, self.git_text("branch", "--show-current"))
         self.assertEqual(before_head, self.git_text("rev-parse", "HEAD"))

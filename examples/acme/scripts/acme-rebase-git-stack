@@ -261,13 +261,13 @@ def main() -> int:
         return 0
     remotes = {layer["remote"] for layer in ordered}
     if len(remotes) != 1:
-        write_json(blocked(issue, "local-remote-divergence", "I layer pubblicati non usano un solo remote.",
+        write_json(blocked(issue, "local-remote-divergence", "The published layers do not use a single remote.",
                            {"remotes": sorted(remotes)}))
         return 0
     remote = next(iter(remotes))
     fetch_error = fetch_stack(root, remote, [trunk, *(layer["branch"] for layer in ordered)])
     if fetch_error:
-        write_json(blocked(issue, "fetch-failed", "Impossibile aggiornare i ref remoti dello stack.",
+        write_json(blocked(issue, "fetch-failed", "The stack's remote refs cannot be updated.",
                            {"remote": remote, "error": fetch_error}))
         return 0
 
@@ -277,7 +277,7 @@ def main() -> int:
         return 0
     resolved = workflow_report.get("resolved_inputs")
     if not isinstance(resolved, dict):
-        write_json(blocked(issue, "non-linear-stack", "Il report non contiene coordinate di rebase valide."))
+        write_json(blocked(issue, "non-linear-stack", "The report does not contain valid rebase coordinates."))
         return 0
     remote_trunk = f"refs/remotes/{remote}/{trunk}"
     trunk_oid = ref_oid(root, remote_trunk)
@@ -288,7 +288,7 @@ def main() -> int:
         start = next((index for index, layer in enumerate(ordered) if layer["branch"] == branch), -1)
         if (start < 1 or parent_branch != ordered[start - 1]["branch"]
                 or not isinstance(branch, str) or not isinstance(parent_branch, str)):
-            write_json(blocked(issue, "non-linear-stack", "Il report e il worklog descrivono figli differenti.",
+            write_json(blocked(issue, "non-linear-stack", "The report and worklog describe different child branches.",
                                {"report": resolved, "branches": [layer["branch"] for layer in ordered]}))
             return 0
         rebase_layers = ordered[start:]
@@ -304,39 +304,39 @@ def main() -> int:
                         else common)
     else:
         if resolved.get("trunk") != trunk or resolved.get("branch") != ordered[0]["branch"]:
-            write_json(blocked(issue, "non-linear-stack", "Il report e il worklog descrivono stack differenti.",
+            write_json(blocked(issue, "non-linear-stack", "The report and worklog describe different stacks.",
                                {"report": resolved, "trunk": trunk, "first_layer": ordered[0]["branch"]}))
             return 0
         old_base = resolved.get("layer_base_oid")
         reported_trunk_oid = resolved.get("trunk_oid")
         if reported_trunk_oid != trunk_oid:
-            write_json(blocked(issue, "local-state-changed", "Il trunk remoto non coincide con il report aggiornato.",
+            write_json(blocked(issue, "local-state-changed", "The remote trunk does not match the updated report.",
                                {"expected_oid": reported_trunk_oid, "actual_oid": trunk_oid}))
             return 0
         rebase_layers = ordered
         new_parent_oid = trunk_oid
     if not isinstance(old_base, str) or not old_base or not trunk_oid:
-        write_json(blocked(issue, "non-linear-stack", "Il report non contiene gli OID richiesti per il rebase."))
+        write_json(blocked(issue, "non-linear-stack", "The report does not contain the OIDs required for the rebase."))
         return 0
 
     expected_heads: dict[str, str] = {trunk: ref_oid(root, f"refs/heads/{trunk}")}
     if not expected_heads[trunk]:
-        write_json(blocked(issue, "trunk-not-fast-forward", "Il branch locale del trunk non esiste.", {"trunk": trunk}))
+        write_json(blocked(issue, "trunk-not-fast-forward", "The local trunk branch does not exist.", {"trunk": trunk}))
         return 0
     for layer in ordered:
         expected_heads[layer["branch"]] = ref_oid(root, f"refs/heads/{layer['branch']}")
         if expected_heads[layer["branch"]] != layer["remote_oid"]:
-            write_json(blocked(issue, "local-remote-divergence", "Un branch locale non coincide con l'OID pubblicato.",
+            write_json(blocked(issue, "local-remote-divergence", "A local branch does not match the published OID.",
                                {"branch": layer["branch"], "local_oid": expected_heads[layer["branch"]],
                                 "published_oid": layer["remote_oid"]}))
             return 0
     if child_rebase and expected_heads[trunk] != trunk_oid:
-        write_json(blocked(issue, "local-state-changed", "Il trunk locale non è allineato durante il rebase dei figli.",
+        write_json(blocked(issue, "local-state-changed", "The local trunk became misaligned while rebasing child branches.",
                            {"trunk": trunk, "local_oid": expected_heads[trunk], "remote_oid": trunk_oid}))
         return 0
     if not child_rebase and expected_heads[trunk] != trunk_oid and not ancestor(root, expected_heads[trunk], trunk_oid):
         own = git(root, "log", "--format=%H %s", f"{trunk_oid}..{expected_heads[trunk]}").stdout.splitlines()
-        write_json(blocked(issue, "trunk-not-fast-forward", "Il trunk locale non può avanzare con fast-forward.",
+        write_json(blocked(issue, "trunk-not-fast-forward", "The local trunk cannot be fast-forwarded.",
                            {"trunk": trunk, "local_oid": expected_heads[trunk], "remote_oid": trunk_oid,
                             "local_commits": own}))
         return 0
@@ -348,22 +348,22 @@ def main() -> int:
     initial_state = validate_local_state(root, remote, trunk, trunk_oid, ordered, expected_heads, initial_worktrees)
     if initial_state:
         code, details = initial_state
-        write_json(blocked(issue, code, "Le precondizioni locali dello stack non sono soddisfatte.", details))
+        write_json(blocked(issue, code, "The local stack prerequisites are not met.", details))
         return 0
     if not ancestor(root, old_base, rebase_layers[0]["remote_oid"]):
-        write_json(blocked(issue, "non-linear-stack", "La vecchia base non è antenata del primo layer.",
+        write_json(blocked(issue, "non-linear-stack", "The old base is not an ancestor of the first layer.",
                            {"base": old_base, "branch": rebase_layers[0]["branch"]}))
         return 0
     for index in range(1, len(rebase_layers)):
         if not ancestor(root, rebase_layers[index - 1]["remote_oid"], rebase_layers[index]["remote_oid"]):
-            write_json(blocked(issue, "non-linear-stack", "Lo stack pubblicato non è lineare.",
+            write_json(blocked(issue, "non-linear-stack", "The published stack is not linear.",
                                {"parent": rebase_layers[index - 1]["branch"], "child": rebase_layers[index]["branch"]}))
             return 0
 
     warnings: list[str] = []
     comment = git(root, "config", "--get", "core.commentChar")
     if comment.returncode or comment.stdout.strip() != ";":
-        warnings.append("git config core.commentChar non vale ';'; la configurazione non è stata modificata.")
+        warnings.append("git config core.commentChar is not ';'; the configuration was not changed.")
 
     temporary_root: Path | None = Path(tempfile.mkdtemp(prefix="acme-rebase-stack-"))
     temporary_worktree: Path | None = temporary_root / "worktree"
@@ -373,7 +373,7 @@ def main() -> int:
     try:
         added = git(root, "worktree", "add", "--detach", str(temporary_worktree), rebase_layers[0]["remote_oid"])
         if added.returncode:
-            outcome = blocked(issue, "rebase-failed", "Impossibile creare la worktree temporanea.",
+            outcome = blocked(issue, "rebase-failed", "The temporary worktree cannot be created.",
                               {"error": added.stderr.strip() or added.stdout.strip()}, warnings)
         new_parent = new_parent_oid
         old_parent = old_base
@@ -381,7 +381,7 @@ def main() -> int:
             old_tip = layer["remote_oid"]
             checked = git(temporary_worktree, "checkout", "--detach", "--force", old_tip)
             if checked.returncode:
-                outcome = blocked(issue, "rebase-failed", "Impossibile selezionare il vecchio OID del layer.",
+                outcome = blocked(issue, "rebase-failed", "The layer's old OID cannot be selected.",
                                   {"branch": layer["branch"], "error": checked.stderr.strip() or checked.stdout.strip()}, warnings)
                 break
             rebased = git(temporary_worktree, "-c", "rebase.autoStash=false", "rebase", "--no-autostash",
@@ -400,7 +400,7 @@ def main() -> int:
                         "details": {"abort_error": "" if abort.returncode == 0 else abort.stderr.strip()},
                     }
                 else:
-                    outcome = blocked(issue, "rebase-failed", "Il rebase è fallito senza conflitti classificabili.",
+                    outcome = blocked(issue, "rebase-failed", "The rebase failed without classifiable conflicts.",
                                       {"branch": layer["branch"], "error": error,
                                        "abort_error": "" if abort.returncode == 0 else abort.stderr.strip()}, warnings)
                 break
@@ -409,18 +409,18 @@ def main() -> int:
             new_commits, new_patches = patch_sequence(temporary_worktree, new_parent, new_tip)
             if old_patches != new_patches:
                 missing = [commit for commit, patch in zip(old_commits, old_patches) if patch not in new_patches]
-                outcome = blocked(issue, "patch-id-mismatch", "Il rebase ha cambiato o scartato patch del layer.",
+                outcome = blocked(issue, "patch-id-mismatch", "The rebase changed or dropped layer patches.",
                                   {"branch": layer["branch"], "old_commits": old_commits,
                                    "new_commits": new_commits, "missing_commits": missing}, warnings)
                 break
             if not ancestor(temporary_worktree, new_parent, new_tip):
-                outcome = blocked(issue, "non-linear-stack", "La nuova catena non è lineare.",
+                outcome = blocked(issue, "non-linear-stack", "The new chain is not linear.",
                                   {"branch": layer["branch"], "parent_oid": new_parent, "new_oid": new_tip}, warnings)
                 break
             invalid = [{"oid": oid, "subject": subject} for oid, subject in commit_titles(
                 temporary_worktree, new_parent, new_tip) if not subject.startswith(f"#{issue} ")]
             if invalid:
-                outcome = blocked(issue, "invalid-commit-title", "Un titolo di commit non conserva il prefisso della issue.",
+                outcome = blocked(issue, "invalid-commit-title", "A commit title does not retain the issue prefix.",
                                   {"branch": layer["branch"], "commits": invalid}, warnings)
                 break
             new_layers.append({"branch": layer["branch"], "old_oid": old_tip, "new_oid": new_tip,
@@ -434,20 +434,20 @@ def main() -> int:
                 "trunk": {"branch": trunk, "old_oid": expected_heads[trunk], "new_oid": trunk_oid,
                           "fast_forward": not child_rebase and expected_heads[trunk] != trunk_oid},
                 "layers": new_layers, "warnings": warnings,
-                "reason": "Il rebase è applicabile senza conflitti e conserva tutti i patch-id; nessun branch o ref remoto è stato modificato.",
+                "reason": "The rebase can be applied without conflicts and preserves all patch IDs; no branch or remote ref was changed.",
             }
 
         if outcome is None:
             changed = validate_local_state(root, remote, trunk, trunk_oid, ordered, expected_heads, initial_worktrees)
             if changed:
                 code, details = changed
-                outcome = blocked(issue, code, "Lo stato locale è cambiato durante la simulazione; il push non è stato eseguito.", details, warnings)
+                outcome = blocked(issue, code, "The local state changed during the simulation; the push was not performed.", details, warnings)
         if outcome is None:
             names = [trunk, *(layer["branch"] for layer in ordered)]
             observed, remote_error = remote_oids(root, remote, names)
             expected_remote = {trunk: trunk_oid, **{layer["branch"]: layer["remote_oid"] for layer in ordered}}
             if remote_error or observed != expected_remote:
-                outcome = blocked(issue, "remote-ref-changed", "I ref remoti sono cambiati dopo il fetch.",
+                outcome = blocked(issue, "remote-ref-changed", "The remote refs changed after fetch.",
                                   {"expected": expected_remote, "observed": observed, "error": remote_error}, warnings)
         if outcome is None:
             arguments = ["push", "--atomic"]
@@ -465,7 +465,7 @@ def main() -> int:
                     code = "remote-ref-changed"
                 else:
                     code = "push-rejected"
-                outcome = blocked(issue, code, "Il push atomico dello stack è stato rifiutato.", {"error": error}, warnings)
+                outcome = blocked(issue, code, "The atomic stack push was rejected.", {"error": error}, warnings)
             else:
                 pushed = True
         if outcome is None:
@@ -475,7 +475,7 @@ def main() -> int:
                 layer["branch"]: new_by_branch.get(layer["branch"], layer["remote_oid"]) for layer in ordered
             }}
             if remote_error or observed != expected_remote:
-                outcome = blocked(issue, "post-push-verification-failed", "Il push è stato accettato ma i ref remoti non sono verificabili.",
+                outcome = blocked(issue, "post-push-verification-failed", "The push was accepted, but the remote refs cannot be verified.",
                                   {"expected": expected_remote, "observed": observed, "error": remote_error}, warnings)
         if outcome is None:
             alignment_errors: list[dict[str, Any]] = []
@@ -546,14 +546,14 @@ def main() -> int:
                     recovery.append({"branch": layer["branch"], "expected_oid": new["new_oid"],
                                      "command": (f"git -C {path} reset --keep {new['new_oid']}" if path else
                                                  f"git update-ref refs/heads/{layer['branch']} {new['new_oid']} {layer['remote_oid']}")})
-                outcome = blocked(issue, "post-push-local-alignment-failed", "Il push è riuscito ma l'allineamento locale non è completo.",
+                outcome = blocked(issue, "post-push-local-alignment-failed", "The push succeeded, but local alignment is incomplete.",
                                   {"errors": alignment_errors, "recovery_after_verification": recovery}, warnings)
     except (RuntimeError, OSError) as exc:
         outcome = blocked(issue, "rebase-failed" if not pushed else "post-push-local-alignment-failed",
-                          "L'operazione Git non è stata completata.", {"error": str(exc)}, warnings)
+                          "The Git operation was not completed.", {"error": str(exc)}, warnings)
     cleanup_error = cleanup_worktree(root, temporary_root, temporary_worktree)
     if cleanup_error:
-        outcome = blocked(issue, "temporary-worktree-cleanup-failed", "La worktree temporanea non è stata rimossa completamente.",
+        outcome = blocked(issue, "temporary-worktree-cleanup-failed", "The temporary worktree was not completely removed.",
                           {"temporary_root": str(temporary_root), "error": cleanup_error, "primary_outcome": outcome}, warnings)
     if outcome is not None:
         write_json(outcome)

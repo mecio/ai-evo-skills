@@ -232,7 +232,7 @@ def create_preview(coordinator: Path, request: dict[str, Any]) -> dict[str, Any]
     preview_ref = f"refs/heads/{preview}"
     existing = git(workspace, "show-ref", "--verify", "--quiet", preview_ref, check=False).returncode == 0
     old_oid = git_text(workspace, "rev-parse", f"{preview_ref}^{{commit}}") if existing else ""
-    prefix = f"#{issue} squash temporaneo dello stack (solo per revisione locale)"
+    prefix = f"#{issue} temporary stack squash (local review only)"
     if existing:
         if not request["replace_existing"]:
             fail(f"preview branch already exists: {preview}")
@@ -249,7 +249,7 @@ def create_preview(coordinator: Path, request: dict[str, Any]) -> dict[str, Any]
     short_base = base_oid[:10]
     message_detail = (
         f"Contenuto di {short_source} sopra {trunk} {short_base}. "
-        "Branch locale da eliminare dopo la revisione."
+        "Local branch to delete after review."
     )
     commit = git_text(
         workspace, "commit-tree", f"{source_oid}^{{tree}}", "-p", base_oid,

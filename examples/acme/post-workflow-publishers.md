@@ -1,31 +1,23 @@
-# Publisher successivi al workflow
+# Publishers after a workflow
 
-Un progetto può eseguire un report, aggiornare un indice o avviare un'integrazione dopo che il workflow ha
-raggiunto un esito verificato. Questo effetto è accessorio: non fa parte della transazione che determina l'esito
-della recipe o del supervisor e un suo fallimento non può trasformare un workflow riuscito in fallito.
+A project may generate a report, update an index, or start an integration after the workflow reaches a verified outcome. This effect is accessory: it is outside the transaction determining the recipe or supervisor outcome, and its failure cannot turn a successful workflow into a failed one.
 
-## Contratto consigliato
+## Recommended contract
 
-- Ricevere come input soltanto evidenze persistite: issue, outcome, path del riepilogo e identificatori Git o PR.
-- Essere idempotente rispetto a una chiave stabile, per esempio `issue + workflow attempt + outcome`.
-- Usare un lock limitato al singolo artefatto di destinazione, non il lock del supervisor o dell'intero worklog.
-- Leggere lo stato corrente, costruire il nuovo contenuto fuori dal lock e verificare nuovamente la versione prima
-  della scrittura; aggiornare file locali con sostituzione atomica.
-- Registrare separatamente `created`, `updated`, `unchanged` o `pending`, senza modificare checkpoint e riepilogo
-  immutabili del workflow primario.
-- Rendere sicuro il retry: lo stesso input non deve duplicare righe, notifiche, deploy o altri effetti remoti.
+- Accept only persisted evidence as input: issue, outcome, summary path, and Git or PR identifiers.
+- Be idempotent on a stable key, for example `issue + workflow attempt + outcome`.
+- Use a lock for the individual destination artifact, not the supervisor or entire worklog lock.
+- Read current state, build new content outside the lock, and recheck the version before writing; update local files by atomic replacement.
+- Record `created`, `updated`, `unchanged`, or `pending` separately without changing immutable checkpoints or the primary workflow summary.
+- Make retries safe: the same input must not duplicate rows, notifications, deployments, or other remote effects.
 
-Il coordinatore seriale decide quando invocare il publisher, ma non ne incorpora la logica. Ogni progetto dichiara
-una capability dedicata e limita esplicitamente filesystem, rete ed effetti remoti. Operazioni irreversibili o con
-impatto operativo, come un deploy, richiedono inoltre un'autorizzazione propria: il completamento del workflow non
-la implica.
+The serial coordinator decides when to invoke the publisher but does not embed its logic. Each project declares a dedicated capability and explicitly bounds filesystem, network, and remote effects. Irreversible or operationally significant actions such as deployment need separate authorization; workflow completion does not imply it.
 
-## Sequenza
+## Sequence
 
-1. Concludere e persistere il workflow primario.
-2. Rilasciare l'assegnazione esclusiva del supervisor.
-3. Invocare il publisher con riferimenti alle evidenze immutabili.
-4. Registrare l'esito accessorio separatamente; in caso di errore lasciare uno stato `pending` recuperabile.
+1. Complete and persist the primary workflow.
+2. Release the supervisor's exclusive assignment.
+3. Invoke the publisher with references to immutable evidence.
+4. Record the accessory outcome separately; on error leave a recoverable `pending` state.
 
-Questa separazione permette di aggiungere integrazioni specifiche senza rendere il catalogo `acme` dipendente da
-formati di report, ambienti di deploy o servizi appartenenti a un singolo progetto.
+This separation permits project-specific integrations without making the `acme` catalog depend on a particular project's report formats, deployment environments, or services.

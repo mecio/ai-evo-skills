@@ -1,6 +1,6 @@
 version: "1.0"
 name: supervised-draft-prs
-description: Porta una issue fino alla pubblicazione dei branch e alla creazione delle stacked PR in draft.
+description: Bring an issue through branch publication and creation of draft stacked PRs.
 
 start:
   requested_recipe: acme-recipe-02-analyze-github-issue-code
@@ -30,7 +30,7 @@ remote_authorization:
 recipes:
   default:
     action: handoff
-    reason: La recipe non è inclusa nell'elenco consentito dal profilo draft PR.
+    reason: The recipe is not in the draft PR profile allowlist.
 
   acme-recipe-01-refine-github-issue:
     action: execute-recommended-recipe
@@ -110,4 +110,4 @@ recipes:
 
   acme-recipe-rebase-and-republish-github-stack:
     action: handoff
-    reason: Il profilo non autorizza force push o riscritture remote dello stack.
+    reason: The profile does not authorize force pushes or remote stack rewrites.

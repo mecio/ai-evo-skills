@@ -1,48 +1,36 @@
 ---
 name: acme-recipe-08-submit-github-stack
-description: Crea o aggiorna in draft le pull request collegate di uno stack pubblicato e ne sincronizza i metadati.
+description: Create or update linked draft pull requests for a published stack and synchronize their metadata.
 metadata: { ai-evo-kind: recipe, ai-evo-version: "1.0" }
 ---
 
-# Submit delle pull request di uno stack GitHub
+# Submit GitHub stack pull requests
 
 ## Purpose
 
-Creare o aggiornare le pull request collegate dopo la pubblicazione e l'agganciamento degli upstream, mantenendole
-in draft e aggiornandone titolo e descrizione in base al lavoro effettivamente svolto.
+Create or update linked pull requests after publication and upstream configuration, keep all in draft, and update titles and descriptions from work actually performed.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). Per gli attributi e il passaggio tra le fasi
-consultare la [guida alle recipe](../../../acme-recipes.md).
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). See the [recipe guide](../../../acme-recipes.md) for attributes and phase transitions.
 
 ## Procedure
 
-Usarla soltanto dopo la recipe 07 riuscita. L'invocazione esplicita della recipe e `submit_authorized: "true"`
-autorizzano la sola creazione o aggiornamento delle pull request dello stack attivo. Lo step esegue
-`gh stack submit --auto`: le nuove PR nascono draft senza editor interattivo; le PR già aperte sono convertite in
-draft se necessario. Prima di submit, conversione a draft o modifica di una PR, mostra una tabella di riepilogo e
-attende una conferma valida per quel solo comando remoto. Per ciascun layer, titolo e descrizione vengono aggiornati
-dal diff incrementale e dalle evidenze di verifica, senza cambiare altri metadati GitHub.
+Use only after successful recipe 07. Explicit recipe invocation with `submit_authorized: "true"` authorizes only creation or updates of pull requests for the active stack. The step runs `gh stack submit --auto`: new PRs are created as drafts without an interactive editor, and already open PRs are converted to draft if needed. Before submit, draft conversion, or a PR edit, show a summary table and await confirmation for that remote command alone. Update each layer's title and description from its incremental diff and verification evidence without changing other GitHub metadata.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-08-submit-github-stack --adapter <adapter-corrente>` e gli input
-ricevuti. Seguire il protocollo di `.ai-evo/docs/recipe-runtime.md`: avanzare con `runtime recipe advance`, eseguire
-soltanto lo step risolto e conservare integralmente ogni risultato. Fermarsi al primo errore; al completamento
-restituire l’output invariato.
+Plan with `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-08-submit-github-stack --adapter <current-adapter>` and the received inputs. Follow `.ai-evo/docs/recipe-runtime.md`: advance with `runtime recipe advance`, execute only the resolved step, and preserve each result in full. Stop at the first error; on completion return the output unchanged.
 
 ## Expected output
 
-Il valore `outputs.result` definito in `recipe.yaml`, conservato integralmente nel worklog della sessione.
+The `outputs.result` value defined in `recipe.yaml`, preserved in full in the session worklog.
 
 ## Constraints
 
-Non aprire PR ready for review, non aggiungere reviewer o commenti e non eseguire merge, rebase, sync o force
-push. Non creare o aggiornare pull request quando manca l'autorizzazione esplicita.
+Do not open PRs as ready for review, add reviewers or comments, or merge, rebase, sync, or force push. Do not create or update PRs without explicit authorization.
 
 ## Success criteria
 
-Ogni branch dello stack ha una pull request collegata in draft, con titolo e descrizione che rappresentano il
-relativo lavoro verificato.
+Each stack branch has a linked draft pull request whose title and description reflect its verified work.
 
 ## Examples
 

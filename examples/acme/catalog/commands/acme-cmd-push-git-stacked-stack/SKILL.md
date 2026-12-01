@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-push-git-stacked-stack
-description: Pubblica i branch di uno stack locale verificato con gh stack push, senza creare o aggiornare pull request.
+description: Publish branches of a verified local stack with gh stack push without creating or updating pull requests.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Pubblicazione di uno stack Git
+# Publish a Git stack
 
 ## Purpose
 
-Pubblica i branch di uno stack locale verificato con gh stack push, senza creare o aggiornare pull request.
+Publish branches of a verified local stack with `gh stack push` without creating or updating pull requests.
 
 ## Interface
 
@@ -22,25 +22,25 @@ execution-policy:
   capabilities: [git.remote-write]
   deny-capabilities: [github.remote-write]
 inputs:
-  verification_report: { required: true, description: "Report `verified` della recipe 05 o `accepted` della recipe 06 per lo stack da pubblicare." }
-  publication_authorized: { required: true, description: "Deve essere letteralmente true; conferma il push remoto richiesto dallo sviluppatore." }
+  verification_report: { required: true, description: "`verified` report from recipe 05 or `accepted` report from recipe 06 for the stack to publish." }
+  publication_authorized: { required: true, description: "Must be literally true; confirms the developer-requested remote push." }
 ```
 
 ## Procedure
 
-Accettare `publication_authorized` soltanto se è letteralmente `true`; altrimenti fermarsi senza operazioni remote. Verifica che `verification_report` attesti `verified` oppure `accepted`, che la worktree sia pulita e che il branch corrente appartenga allo stack verificato. Prima di `gh stack push`, mostrare la tabella prescritta dalle direttive con remote, branch dello stack, comando, effetto e ripristino possibile, quindi attendere la conferma esplicita per quel solo push. Esegui soltanto `gh stack push`; non usare `gh stack submit`, `gh pr`, `git push`, `sync`, `rebase` o altri comandi remoti. Riporta i branch pubblicati. La configurazione degli upstream appartiene al comando successivo. Se il push fallisce, conserva la diagnostica senza ripetere automaticamente e senza affermare che esistano PR.
+Accept `publication_authorized` only when it is literally `true`; otherwise stop without remote operations. Check that `verification_report` attests `verified` or `accepted`, the worktree is clean, and the current branch belongs to the verified stack. Before `gh stack push`, display the directive-required table with remote, stack branches, command, effect, and possible recovery, then await explicit confirmation for this push alone. Run only `gh stack push`; do not run `gh stack submit`, `gh pr`, `git push`, `sync`, `rebase`, or other remote commands. Report published branches. The next command configures upstreams. If the push fails, retain diagnostics without automatic retry or claiming PRs exist.
 
 ## Expected output
 
-Rapporto con branch pubblicati, oppure diagnostica del push fallito.
+A report of published branches, or diagnostics for a failed push.
 
 ## Constraints
 
-Usare soltanto gh stack push per pubblicare; non creare PR, non configurare upstream e non ritentare automaticamente.
+Use only `gh stack push` to publish. Do not create PRs, configure upstreams, or retry automatically.
 
 ## Success criteria
 
-Lo stack verificato è pubblicato senza dichiarare PR inesistenti.
+The verified stack is published without claiming nonexistent PRs.
 
 ## Examples
 

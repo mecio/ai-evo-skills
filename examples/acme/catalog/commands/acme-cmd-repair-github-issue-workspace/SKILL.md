@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-repair-github-issue-workspace
-description: Ripristina tooling e runtime di una worktree isolata già assegnata a una issue.
+description: Restore tooling and runtime links in an isolated worktree already assigned to an issue.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Riparazione workspace issue
+# Repair an issue workspace
 
 ## Purpose
 
-Ripristinare i collegamenti AI Evo gestiti quando il coordinator è cambiato.
+Restore managed AI Evo links after the coordinator changes.
 
 ## Interface
 
@@ -23,29 +23,25 @@ execution-policy:
   capabilities: [acme.issue-workspace-repair]
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
-  issue: { required: true, description: "Numero della issue." }
-  worklog_session_name: { required: true, description: "Una sessione canonica del tentativo assegnato." }
+  issue: { required: true, description: "Issue number." }
+  worklog_session_name: { required: true, description: "Canonical session of the assigned attempt." }
 ```
 
 ## Procedure
 
-Dalla checkout coordinatrice eseguire la capability con `issue` e `worklog_session_name`. L'helper legge il
-manifesto immutabile del tentativo, verifica coordinator e worktree registrati, poi riallinea `.ai-evo`,
-`.ai-evo-prj`, `.ai-evo-skills.yaml`, `.ai-evo-work` e i target delle skill disponibili. Non gestisce runtime,
-dipendenze o tooling applicativi.
+From the coordinator checkout, run the capability with `issue` and `worklog_session_name`. The helper reads the attempt's immutable manifest, verifies the recorded coordinator and worktree, then realigns `.ai-evo`, `.ai-evo-prj`, `.ai-evo-skills.yaml`, `.ai-evo-work`, and available skill targets. It does not manage application runtimes, dependencies, or tooling.
 
 ## Expected output
 
-Il manifesto aggiornato con provisioning e data UTC della riparazione. Per `workspace_mode: current` restituisce
-`repair: not-required` senza modificare il checkout.
+An updated manifest with provisioning and a UTC repair timestamp. For `workspace_mode: current`, return `repair: not-required` without changing the checkout.
 
 ## Constraints
 
-Non cambia branch, commit, worklog o riferimenti remoti e non sostituisce risorse locali non gestite.
+Do not change branches, commits, worklogs, or remote references or replace unmanaged local resources.
 
 ## Success criteria
 
-La worktree assegnata usa di nuovo tooling e dipendenze coerenti con il coordinator registrato.
+The assigned worktree again uses tooling and dependencies consistent with the recorded coordinator.
 
 ## Examples
 

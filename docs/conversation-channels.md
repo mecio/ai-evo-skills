@@ -1,26 +1,26 @@
-# Dialogo sulle issue da CLI e Discord
+# Issue conversations through CLI and Discord
 
-Il servizio conversazionale usa gli stessi worklog delle recipe. Ogni thread Discord gestito è associato a una sola issue attiva. Il canale che avvia il primo dialogo conserva il bastone della issue; un altro canale usa `/take` e il titolare ha 10 secondi per rispondere `/oppose`. I lavori attivi terminano prima che inizi il conto alla rovescia.
+The conversation service uses the same worklogs as recipes. Each managed Discord thread is bound to one active issue. The channel that starts the first conversation owns the issue. Another channel can use `!take` on Discord or `/take` in the CLI; the owner has 10 seconds to oppose with the matching prefix. Active work finishes before the handoff timer starts.
 
-## Preparazione
+## Setup
 
-Il progetto deve avere `.ai-evo-work/` e comandi catalogo espliciti per la chat in sola lettura e per il supervisor. Dal worktree del progetto:
+The project needs `.ai-evo-work/` and explicit catalog commands for read-only chat and the supervisor. From the project worktree:
 
 ```bash
 ai-evo-skills work conversations init \
-  --chat-command enabu-cmd-discuss-github-issue \
-  --supervisor-command enabu-cmd-supervise-github-issue-workflow \
+  --chat-command CHAT_COMMAND_FROM_PROJECT_CATALOG \
+  --supervisor-command acme-cmd-supervise-github-issue-workflow \
   --ai-adapter codex \
-  --supervisor-control-script scripts/enabu-supervisor-github-issue-workflow \
+  --supervisor-control-script scripts/acme-supervisor-github-issue-workflow \
   --followups-path .ai-evo-work/OPEN-FOLLOWUPS.md \
-  --creation-step-command enabu-cmd-design-github-issue-step \
-  --creation-command enabu-cmd-create-github-issue \
+  --creation-step-command CREATION_STEP_COMMAND_FROM_PROJECT_CATALOG \
+  --creation-command acme-cmd-create-github-issue \
   --creation-repository owner/repository
 ```
 
-Il comando crea `.ai-evo-work/conversations/config.json` e `identities.json` con directory `0700` e file `0600`. Adattare i nomi dei comandi e i percorsi al catalogo reale. Il comando chat deve applicare `workspace: read-only`, `network: disabled`, senza capability remote e restituire un oggetto JSON conforme al proprio output schema.
+This creates `.ai-evo-work/conversations/config.json` and `identities.json` with directory mode `0700` and file mode `0600`. Adapt command names and paths to the actual catalog. The chat command must enforce `workspace: read-only` and `network: disabled`, have no remote capabilities, and return a JSON object matching its output schema. The conversation runner adds `response_language` (`en` or `it`) to the resolved handoff after catalog planning and instructs the agent to use it for user-facing fields such as `response` and `reason`. English is the default.
 
-Compilare manualmente `identities.json`:
+Fill in `identities.json` manually:
 
 ```json
 {
@@ -44,16 +44,16 @@ Compilare manualmente `identities.json`:
 }
 ```
 
-`github_login` deve coincidere con un Assignee in `issue-metadata.json` per pilotare quella issue. Il metadata locale è la fonte operativa: il catalogo lo inizializza leggendo GitHub una volta, poi l'elenco degli Assignee cambia soltanto con una modifica manuale. Un account mappato non Assignee può leggere lo stato e chiedere informazioni, senza avviare lavori o approvare effetti.
+`github_login` must match an Assignee in `issue-metadata.json` to control that issue. Local metadata is the operational source: the catalog initializes it from GitHub once; afterward the Assignee list changes only through a manual edit. A mapped account that is not an Assignee may read status and ask questions, but may not start work or approve effects.
 
-Il file delle identità può essere cifrato per il trasferimento:
+The identity file can be encrypted for transfer:
 
 ```bash
 ai-evo-skills work conversations identities encrypt
 ai-evo-skills work conversations identities decrypt
 ```
 
-La password viene chiesta sul terminale. La copia `.enc` usa AES-GCM con AAD specifico per `identities.json`; il testo in chiaro rimane locale e privato. La cifratura non modifica il formato dei file Discord esistenti.
+The password is requested in the terminal. The `.enc` copy uses AES-GCM with AAD specific to `identities.json`; plaintext remains local and private. Encryption does not change the format of existing Discord files.
 
 ## CLI
 
@@ -62,13 +62,15 @@ ai-evo-skills work conversations cli --issue 42
 ai-evo-skills work conversations cli --issue 42 --text '/status'
 ```
 
-La CLI risolve l'identità da `git user.email` e usa il mapping privato. Il turno interattivo si chiude con `/exit`. La chiusura del terminale non trasferisce il bastone. Per richiederlo dall'altro canale usare `/take`; il titolare riceve la richiesta e può opporsi con `/oppose` entro 10 secondi.
+The CLI resolves identity from `git user.email` and the private mapping. Exit an interactive turn with `/exit`. Closing the terminal does not transfer ownership. To request ownership from another channel, use `/take`; the owner can oppose with `/oppose` within 10 seconds.
 
-Comandi disponibili nel dialogo: `/status`, `/run supervised-local`, `/run supervised-draft-prs`, `/take`, `/oppose`, `/stop`, `/approve <riferimento>`, `/revoke <riferimento>`, `/help`. Il testo libero passa prima da un comando catalogo in sola lettura. Una proposta di lavoro sulla issue può avviare il supervisor solo se il messaggio è chiaramente operativo e l'attore è Assignee; il profilo remoto deve essere nominato esplicitamente. Un lavoro distinto può essere annotato nel file di follow-up configurato su richiesta esplicita, senza eseguirlo.
+CLI commands are `/status`, `/run supervised-local`, `/run supervised-draft-prs`, `/take`, `/oppose`, `/stop`, `/approve <reference>`, `/revoke <reference>`, `/language en|it`, and `/help`. In Discord, use the same names with `!` instead of `/`, such as `!status` and `!language it`; the bridge reads these as text messages, not native Discord application commands. The Discord thread starter, `!help`, and the interactive CLI prompt advertise the language command. Changing the language affects only the current conversation thread; the choice persists, and other threads keep their own choice. A new thread starts in English. Italian phrases remain accepted for explicit requests and confirmations.
+
+Free text first goes through a read-only catalog command. A work proposal for the issue can start the supervisor only when the message clearly requests action and the actor is an Assignee; the remote profile must be named explicitly. Separate work can be recorded in the configured follow-up file on explicit request, without executing it.
 
 ## Discord
 
-Configurare prima il publisher Discord come descritto in [discord-publisher.md](discord-publisher.md). Il bot richiede l'intent Gateway `message_content` abilitato anche nelle impostazioni dell'app Discord. Installare l'extra `discord` del pacchetto (`pip install '.[discord]'`) nell'ambiente del bridge, quindi avviare:
+First configure the Discord publisher as described in [discord-publisher.md](discord-publisher.md). The bot needs the `message_content` Gateway intent enabled in the Discord application settings. Install the package's `discord` extra (`pip install '.[discord]'`) in the bridge environment, then run:
 
 ```bash
 ai-evo-skills work conversations run --adapter discord
@@ -77,22 +79,19 @@ ai-evo-skills work conversations status --adapter discord
 ai-evo-skills work conversations stop --adapter discord
 ```
 
-`run` resta in foreground; `start` avvia un processo separato. Il bridge riceve dialoghi sulle issue solo nei thread gestiti dal publisher. Nel canale padre, `/new-issue` avvia la progettazione di una nuova issue per uno sviluppatore mappato con `can_create_issue`. Il core conserva la bozza per attore, verifica l'approvazione del testo e chiede in un turno successivo l'autorizzazione alla creazione remota. Se la chiamata remota ha esito incerto, la creazione resta ferma per riconciliazione manuale. Alla connessione il bridge rilegge i messaggi REST dal cursore locale; al primo avvio stabilisce il cursore del canale padre senza riprocessarne la cronologia precedente. I messaggi del bot, webhook, DM, thread archiviati e attachment non avviano turni AI. Le risposte lunghe vengono suddivise in parti con marker di consegna; il client Discord disabilita le mention.
+`run` stays in the foreground; `start` launches a separate process. The bridge receives issue dialogue only in managed publisher threads. In the parent channel, `!new-issue` starts issue design for a mapped developer with `can_create_issue`. The core stores a draft per actor, verifies text approval, and requests remote creation authorization in a later turn. If the remote call has an uncertain outcome, creation stops for manual reconciliation. On connection, the bridge rereads REST messages from its local cursor. On first startup it sets the parent channel cursor without replaying older history. Bot messages, webhooks, DMs, archived threads, and attachments do not start AI turns. Long replies are split into parts with delivery markers; the Discord client disables mentions.
 
-## Conferme remote e recovery
+## Remote confirmations and recovery
 
-Un helper del catalogo richiede una conferma prima di ciascun effetto remoto con `work conversations effect request`; quando lo stesso effetto sta per avvenire, richiama `effect authorize` usando una versione della risorsa riletta. Dopo la verifica remota richiama `effect complete`. La richiesta è legata a issue, tentativo, effetto (`push_branch`, `pr_create`, `pr_update`, `pr_draft`), target e digest SHA-256 della versione, scade dopo 30 minuti ed è consumabile una sola volta. `effect status` mostra anche una conferma già approvata o consumata. Un consumo senza esito verificato blocca gli effetti successivi della issue finché un operatore non riconcilia il risultato. `/approve <riferimento>` e una frase esplicita che nomina effetto, issue e tentativo usano lo stesso stato. `/revoke <riferimento>` annulla una richiesta pendente o già approvata; `/stop` revoca la conferma corrente prima di terminare il turno. L'autopilot può autorizzare soltanto `push_branch` quando il relativo controllo è attivo; PR e altri effetti richiedono una conferma distinta.
+A catalog helper requests confirmation before each remote effect with `work conversations effect request`. When the same effect is about to occur, it calls `effect authorize` with a freshly read resource version. After remote verification, it calls `effect complete`. The request is tied to issue, attempt, effect (`push_branch`, `pr_create`, `pr_update`, `pr_draft`), target, and a SHA-256 digest of the version. It expires after 30 minutes and can be consumed only once. `effect status` also shows confirmations that are already approved or consumed. Consumption without a verified outcome blocks later effects for the issue until an operator reconciles the result. `!approve <reference>` on Discord, `/approve <reference>` in the CLI, and an explicit sentence naming the effect, issue, and attempt use the same state. The matching `revoke` command cancels a pending or approved request; `stop` revokes the current confirmation before ending the turn. Autopilot may authorize only `push_branch` when its control is active. PRs and other effects require separate confirmation.
 
-Nei job paralleli Enabu i checkpoint restano nella sessione dell'epic; prima di un push o di una PR il catalogo registra una provenance nell'attempt della sub-issue. Il gate usa issue, Assignee, repository e attempt della sub-issue. Se metadata o provenance non sono coerenti, l'effetto si ferma per riconciliazione.
+In parallel project jobs, checkpoints remain in the epic session. Before a push or PR, the catalog records provenance in the sub-issue attempt. The gate uses the sub-issue's issue, Assignee, repository, and attempt. Inconsistent metadata or provenance stops the effect for reconciliation.
 
-`/stop` segnala il processo del turno soltanto dopo avere verificato PID e identità dell'Assignee. Il core verifica l'assegnazione del supervisor con lo script configurato prima di interromperla. Se non può provare la titolarità, lascia la issue in `recovery-required`:
+`!stop` on Discord or `/stop` in the CLI signals the turn process only after verifying the PID and Assignee identity. The core verifies the supervisor assignment with the configured script before interrupting it. If ownership cannot be proven, it leaves the issue in `recovery-required`:
 
 ```bash
 ai-evo-skills work conversations status --adapter discord
 ai-evo-skills work conversations recover --issue 42
 ```
 
-Il recovery rifiuta un processo ancora vivo o un'assegnazione di un altro owner. Il log del bridge è `.ai-evo-work/conversations/runtime/discord.log`; la trascrizione e lo stato del bastone sono nella cartella della issue.
-Se il wrapper è morto senza lasciare prova della pulizia del suo process tree, dopo una verifica manuale dei figli
-si può usare `recover --issue 42 --process-tree-verified-dead`. L'opzione non supera il controllo dell'owner
-dell'assegnazione.
+Recovery rejects a still-running process or an assignment belonging to another owner. The bridge log is `.ai-evo-work/conversations/runtime/discord.log`; the transcript and ownership state are in the issue directory. If the wrapper died without proof that its process tree was cleaned up, use `recover --issue 42 --process-tree-verified-dead` after manually checking its children. The option does not bypass assignment owner verification.

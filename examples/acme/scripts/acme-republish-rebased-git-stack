@@ -157,7 +157,7 @@ def main() -> int:
         if not exists(old_tip):
             fail(f"previous published OID is not reachable locally: {old_tip}")
         if index == 0 and layer.get("parent_branch") != layer.get("base_branch"):
-            # primo layer pubblicato sopra un layer non registrato (per esempio adottato): la base vecchia è il parent
+            # First layer published on an unregistered layer (for example, an adopted one): the old base is the parent.
             old_base = layer.get("parent_oid")
         else:
             old_base = (layer.get("base_oid") or layer.get("parent_oid") if index == 0 else layer.get("parent_oid"))

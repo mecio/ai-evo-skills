@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-supervise-github-issue-workflow
-description: Coordina una issue fino al target del profilo applicando report, recipe, assegnazione esclusiva e checkpoint persistenti.
+description: Coordinate an issue to a profile target using reports, recipes, exclusive assignment, and persistent checkpoints.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Supervisione di un workflow issue
+# Supervise an issue workflow
 
 ## Purpose
 
-Sostituire lo sviluppatore nel ciclo report, decisione, recipe e verifica fino a una conclusione locale oppure a
-un punto di attesa esplicito e recuperabile.
+Take over the report, decision, recipe, and verification loop from the developer until a local conclusion or an explicit recoverable pause.
 
 ## Interface
 
@@ -23,75 +22,41 @@ execution-policy:
   network: enabled
   capabilities: [acme.workflow-report, acme.workflow-supervisor-claim, acme.workflow-supervisor-release, acme.workflow-supervisor-decide, acme.workflow-supervisor-record, acme.workflow-summary]
 inputs:
-  issue: { required: true, description: "Numero della issue da portare al target del profilo." }
-  profile: { default: "supervised-local", description: "Profilo sotto skills/supervisors/profiles/; un profilo remoto deve essere selezionato esplicitamente." }
-  owner: { default: "current-ai", description: "Nome dell'AI registrato nell'assegnazione; non identifica da solo una specifica esecuzione." }
-  developer_instructions: { default: "", description: "Vincoli iniziali da passare al report e alle recipe." }
-  input_overrides: { default: "{}", description: "Oggetto JSON con soli input richiesti in una precedente pausa." }
+  issue: { required: true, description: "Issue number to bring to the profile target." }
+  profile: { default: "supervised-local", description: "Profile under skills/supervisors/profiles/; remote profiles require explicit selection." }
+  owner: { default: "current-ai", description: "AI name recorded in the assignment; not a unique execution identifier." }
+  developer_instructions: { default: "", description: "Initial constraints passed to reports and recipes." }
+  input_overrides: { default: "{}", description: "JSON object containing only inputs requested at an earlier pause." }
 ```
 
 ## Procedure
 
-1. Leggi integralmente `.ai-evo-prj/skills/supervisors/README.md`, `config.yaml` e il profilo selezionato. Valida
-   la policy con `acme-supervisor-github-issue-workflow validate`, poi acquisisci l'assegnazione con `claim`.
-   Conserva l'`assignment_id` restituito e passalo a ogni successivo `record`, `release` e `summarize --record`.
-   Se esiste qualsiasi assegnazione `active`, fermati senza modificare il workflow: anche la stessa AI in una
-   ripresa successiva deve attendere il rilascio e creare un nuovo run.
-2. Leggi `input_overrides` come oggetto JSON. Non accettare chiavi non elencate nel `missing_inputs` del report
-   corrente. Non accettare mai `publication_authorized=true` o `submit_authorized=true` con un profilo che nega
-   scritture remote. La selezione esplicita di `supervised-draft-prs` autorizza soltanto gli input remoti elencati
-   nel relativo `remote_authorization`; il profilo predefinito resta `supervised-local`.
-3. Fino a `runtime.max_transitions`, esegui il report dalla root della checkout. Alla prima iterazione senza
-   worklog passa la `start.requested_recipe` del profilo; passa sempre `developer_instructions` e il
-   `start.workspace_mode`. Nelle iterazioni successive rileggi lo stato reale senza dedurlo dalla conversazione.
-4. Salva il JSON del report in un file temporaneo privato e invoca `decide` con issue, profilo e path. Registra
-   report e decisione con `record`; non analizzare `suggested_invocation`.
-5. Per `execute-recipe`, verifica che l'assegnazione sia ancora attiva registrando la decisione, poi pianifica esclusivamente `decision.recipe` con
-   `.ai-evo/bin/ai-evo-skills runtime recipe plan <recipe> --adapter <adapter-corrente>` e passa gli input strutturati della
-   decisione più gli override ammessi. Guida il piano con `runtime recipe advance`, esegui soltanto lo step risolto e
-   conserva gli output invariati. Applica gli effetti del profilo senza ampliarli: `supervised-local` imposta
-   `publish_branch=false` e conclude prima delle recipe 07 e 08; `supervised-draft-prs` consente i push dichiarati,
-   esegue le recipe 07 e 08 e non autorizza force push, ready-for-review, merge o altre scritture remote.
-6. Dopo ogni recipe riuscita applica `outcomes.succeeded` della relativa policy. Con `reread-report` registra
-   l'esito e torna al report. Con `evaluate-review`, leggi il checkpoint indicato da
-   `result_handling.checkpoint_step`: se la review verificata non contiene finding azionabili, torna al report;
-   se contiene finding confermati, trasformali in istruzioni di correzione puntuali e rilancia il report
-   richiedendo `acme-recipe-04-implement-github-issue-correction`, senza chiedere allo sviluppatore decisioni
-   tecniche già risolte dalla review. Se il risultato è ambiguo o richiede una scelta di prodotto, applica
-   `on_ambiguous_result` e passa il controllo. Dopo un fallimento registra diagnostica ed esito, rilascia l'assegnazione
-   con una motivazione e restituisci `blocked`; non ripetere effetti né superare `max_attempts`.
-7. Per `request-input` o `handoff`, registra lo stato, rilascia l'assegnazione e restituisci gli input mancanti,
-   il motivo e `daily_activity: null`. Usa `daily_activity: null` anche per ogni altra uscita
-   (`blocked`, `incomplete` o `policy-violation`). Una nuova invocazione riparte dal worklog e può ricevere i
-   valori tramite `input_overrides`.
-8. Per `finalize`, invoca `summarize --record` con issue, profilo, owner e `assignment_id` e usa il riepilogo come
-   unica fonte del messaggio conclusivo. Il boilerplate non impone publisher giornalieri di progetto: restituisci
-   sempre `daily_activity: null`; un progetto può aggiungere un publisher accessorio idempotente senza cambiare
-   l'esito del supervisor. Se l'esito non è uno dei due stati
-   conclusivi, restituisci lo stato rilevato senza trasformarlo in successo. `summarize --record` conclude anche
-   l'assegnazione.
-9. Se si raggiunge `max_transitions`, registra e rilascia l'assegnazione, quindi restituisci `blocked` con motivo
-   `transition-limit-reached`.
+1. Read `.ai-evo-prj/skills/supervisors/README.md`, `config.yaml`, and the selected profile in full. Validate policy with `acme-supervisor-github-issue-workflow validate`, then acquire an assignment with `claim`. Keep the returned `assignment_id` and pass it to every later `record`, `release`, and `summarize --record`. If any `active` assignment exists, stop without changing the workflow. Even the same AI on a later resumption must wait for release and create a new run.
+2. Parse `input_overrides` as a JSON object. Accept only keys in the current report's `missing_inputs`. Never accept `publication_authorized=true` or `submit_authorized=true` under a profile denying remote writes. Explicit selection of `supervised-draft-prs` authorizes only remote inputs listed in its `remote_authorization`; the default remains `supervised-local`.
+3. Up to `runtime.max_transitions`, run the report from the checkout root. On the first iteration without a worklog pass the profile's `start.requested_recipe`; always pass `developer_instructions` and `start.workspace_mode`. On later iterations reread real state instead of inferring it from conversation.
+4. Save report JSON in a private temporary file and invoke `decide` with issue, profile, and path. Record report and decision with `record`; do not interpret `suggested_invocation`.
+5. For `execute-recipe`, confirm assignment is still active by recording the decision, then plan only `decision.recipe` with `.ai-evo/bin/ai-evo-skills runtime recipe plan <recipe> --adapter <current-adapter>`. Pass structured decision inputs and allowed overrides. Drive the plan with `runtime recipe advance`, execute only the resolved step, and preserve outputs unchanged. Apply profile effects without broadening them: `supervised-local` sets `publish_branch=false` and finishes before recipes 07 and 08. `supervised-draft-prs` permits declared pushes and runs recipes 07 and 08, but does not authorize force push, ready-for-review, merge, or other remote writes.
+6. After each successful recipe, apply its policy's `outcomes.succeeded`. For `reread-report`, record the outcome and return to the report. For `evaluate-review`, read the checkpoint named by `result_handling.checkpoint_step`. If the verified review has no actionable findings, return to the report. For confirmed findings, turn them into specific correction instructions and rerun the report requesting `acme-recipe-04-implement-github-issue-correction` without asking the developer for technical decisions already resolved by review. If the result is ambiguous or needs a product choice, apply `on_ambiguous_result` and hand off. After failure, record diagnostics and outcome, release assignment with a reason, and return `blocked`; do not repeat effects or exceed `max_attempts`.
+7. For `request-input` or `handoff`, record state, release assignment, and return missing inputs, reason, and `daily_activity: null`. Use `daily_activity: null` for every other exit too (`blocked`, `incomplete`, or `policy-violation`). A new invocation starts from the worklog and may receive values through `input_overrides`.
+8. For `finalize`, invoke `summarize --record` with issue, profile, owner, and `assignment_id`, and use the summary as the sole source of the final message. Boilerplate requires no project daily publisher: always return `daily_activity: null`. A project may attach an idempotent accessory publisher without changing supervisor outcome. If the outcome is neither final state, return the observed state rather than treating it as success. `summarize --record` also finishes the assignment.
+9. On `max_transitions`, record and release the assignment, then return `blocked` with reason `transition-limit-reached`.
 
 ## Expected output
 
-JSON conforme a [references/output.schema.json](references/output.schema.json). In caso di completamento include
-integralmente il riepilogo prodotto dal comando di report; in pausa include gli input mancanti e le coordinate di
-ripresa. Il campo di compatibilità `daily_activity` resta `null`: eventuali publisher sono estensioni di progetto.
+JSON matching [references/output.schema.json](references/output.schema.json). Completion includes the full summary from the report command; a pause includes missing inputs and resumption coordinates. Compatibility field `daily_activity` stays `null`; publishers are project extensions.
 
 ## Constraints
 
-- Non inferire autorizzazioni, decisioni o input mancanti.
-- Non eseguire scritture remote negate dal profilo selezionato né effetti diversi da quelli delle recipe ammesse.
-- Con `supervised-draft-prs`, fermarsi dopo avere verificato tutte le PR in stato draft.
-- Non cambiare recipe rispetto alla decisione strutturata del profilo.
-- Non mantenere un'assegnazione attiva quando restituisci il controllo allo sviluppatore.
-- Non impostare autonomamente `interrupted`: è una transizione manuale riservata al recupero dopo un crash.
+- Do not infer authorization, decisions, or missing inputs.
+- Do not perform remote writes denied by the selected profile or effects outside allowed recipes.
+- Under `supervised-draft-prs`, stop after verifying every PR is draft.
+- Do not change the recipe from the profile's structured decision.
+- Do not retain an active assignment when returning control to the developer.
+- Do not set `interrupted` automatically; that manual transition is reserved for crash recovery.
 
 ## Success criteria
 
-Il supervisor termina con l'outcome dichiarato dal profilo e un consuntivo persistito, oppure con uno stato di
-pausa che può essere ripreso senza memoria della conversazione.
+The supervisor ends with the profile's outcome and a persisted summary, or a pause state resumable without conversation memory.
 
 ## Examples
 

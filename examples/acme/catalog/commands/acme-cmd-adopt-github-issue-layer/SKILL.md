@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-adopt-github-issue-layer
-description: Verifica e adotta nel worklog un layer stacked già implementato localmente.
+description: Verify and adopt an already implemented local stacked layer into the worklog.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Adozione di un layer GitHub già implementato
+# Adopt an existing GitHub issue layer
 
 ## Purpose
 
-Verifica un layer stacked già implementato e produce l'evidenza da registrare come checkpoint 04.
+Verify an already implemented stacked layer and produce evidence for a phase 04 checkpoint.
 
 ## Interface
 
@@ -22,26 +22,26 @@ execution-policy:
   network: disabled
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
-  issue: { required: true, description: "Numero della issue principale." }
-  layer: { required: true, description: "JSON del layer stacked da adottare." }
-  branch: { required: true, description: "Branch locale già implementato." }
+  issue: { required: true, description: "Main issue number." }
+  layer: { required: true, description: "JSON of the stacked layer to adopt." }
+  branch: { required: true, description: "Already implemented local branch." }
 ```
 
 ## Procedure
 
-Richiedi una conferma esplicita dello sviluppatore prima di eseguire l'adozione. Da worktree pulita verifica in sola lettura che il branch e il suo parent esistano nello stack locale, che il trunk sia coerente, e che nell'intervallo `parent..branch` esista almeno un commit con soggetto `#<issue> `. Non creare branch, commit, push o risorse GitHub. Restituisci un JSON con `origin: "pre-existing"`, `layer_id`, `branch`, `parent_branch`, `base_branch` e i commit verificati. La recipe chiamante registra tale risultato come checkpoint 04 completo.
+Require explicit developer confirmation before adoption. From a clean worktree, verify without writing that the branch and its parent exist in the local stack, the trunk is consistent, and `parent..branch` contains at least one commit whose subject begins `#<issue> `. Do not create branches, commits, pushes, or GitHub resources. Return JSON with `origin: "pre-existing"`, `layer_id`, `branch`, `parent_branch`, `base_branch`, and the verified commits. The calling recipe records the result as a complete phase 04 checkpoint.
 
 ## Expected output
 
-Un JSON conforme a [references/output.schema.json](references/output.schema.json), con le coordinate del layer e tutti i commit verificati.
+JSON matching [references/output.schema.json](references/output.schema.json), with layer coordinates and all verified commits.
 
 ## Constraints
 
-Non modificare Git o GitHub. L'adozione richiede l'approvazione esplicita dello sviluppatore e una worktree pulita.
+Do not modify Git or GitHub. Adoption requires explicit developer approval and a clean worktree.
 
 ## Success criteria
 
-Il branch, il parent, il trunk e almeno un commit della issue sono verificati, così la recipe può salvare il checkpoint 04 completo.
+The branch, parent, trunk, and at least one issue commit are verified so the recipe can save the complete phase 04 checkpoint.
 
 ## Examples
 

@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .conversation_models import ConversationError, InboundMessage
+from .conversation_models import ChannelRef, ConversationError, InboundMessage
 from .worklog_paths import locate_issue_worklog
 
 
@@ -216,6 +216,47 @@ class IssueConversationStore:
     def snapshot(self) -> dict[str, Any]:
         with self.locked():
             return self._read_control()
+
+    @staticmethod
+    def _language_key(channel: ChannelRef) -> str:
+        if not isinstance(channel, ChannelRef) or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", channel.adapter):
+            raise ConversationError("invalid conversation channel")
+        return f"{channel.adapter}:{hashlib.sha256(channel.conversation_id.encode('utf-8')).hexdigest()}"
+
+    def language(self, channel: ChannelRef) -> str:
+        """Return the language selected for this issue's conversation thread."""
+        key = self._language_key(channel)
+        with self.locked():
+            path = self.state_dir / "languages.json"
+            value = _read_json(path)
+            if value is None:
+                return "en"
+            if (set(value) != {"schema_version", "channels"} or type(value["schema_version"]) is not int
+                    or value["schema_version"] != 1
+                    or not isinstance(value["channels"], dict)
+                    or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}:[0-9a-f]{64}", key)
+                           or language not in {"en", "it"}
+                           for key, language in value["channels"].items())):
+                raise ConversationError("invalid conversation languages")
+            return value["channels"].get(key, "en")
+
+    def set_language(self, channel: ChannelRef, language: str) -> None:
+        if language not in {"en", "it"}:
+            raise ConversationError("invalid conversation language")
+        key = self._language_key(channel)
+        with self.locked():
+            _private_directory(self.state_dir)
+            path = self.state_dir / "languages.json"
+            value = _read_json(path) or {"schema_version": 1, "channels": {}}
+            if (set(value) != {"schema_version", "channels"} or type(value["schema_version"]) is not int
+                    or value["schema_version"] != 1
+                    or not isinstance(value["channels"], dict)
+                    or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}:[0-9a-f]{64}", item)
+                           or selected not in {"en", "it"}
+                           for item, selected in value["channels"].items())):
+                raise ConversationError("invalid conversation languages")
+            value["channels"][key] = language
+            _write_json(path, value)
 
     def initialize_owner(self, channel: str) -> dict[str, Any]:
         if not isinstance(channel, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", channel):

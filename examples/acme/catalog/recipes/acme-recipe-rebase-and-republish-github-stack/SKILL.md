@@ -1,48 +1,38 @@
 ---
 name: acme-recipe-rebase-and-republish-github-stack
-description: Simula oppure completa rebase, push atomico e registrazione 04r quando il trunk o un layer parent è avanzato.
+description: Simulate or complete rebase, atomic push, and 04r recording when trunk or a parent layer advances.
 metadata: { ai-evo-kind: recipe, ai-evo-version: "1.0" }
 ---
 
-# Rebase e ripubblicazione di uno stack GitHub
+# Rebase and republish a GitHub stack
 
 ## Purpose
 
-Gestire il raccordo 04r causato dall'avanzamento del trunk remoto o dalla correzione di un layer intermedio,
-mantenendo nello stesso flusso la simulazione, il push esplicitamente autorizzato e la registrazione dei nuovi OID.
+Handle the 04r bridge caused by remote trunk advancement or correction of an intermediate layer, keeping simulation, explicitly authorized push, and new-OID recording in one flow.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). `publication_authorized` è obbligatorio: false
-richiede la sola simulazione, mentre solo true autorizza il push atomico e la successiva registrazione 04r.
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). `publication_authorized` is required: false requests simulation only; true authorizes the atomic push and subsequent 04r recording.
 
 ## Procedure
 
-Usare la recipe per lo stato `stack-rebase-required`. Quando il report indica `parent_branch`, il comando ribasa
-e ripubblica soltanto il figlio indicato e i suoi discendenti.
+Use this recipe for `stack-rebase-required`. When the report names `parent_branch`, rebase and republish only that child and its descendants.
 
-Con `publication_authorized=false`, restituisce `stack-rebase-simulated` senza modificare branch, worktree o ref
-remoti. Con `publication_authorized=true`, esegue rebase e push atomico verificati, allinea trunk e layer locali,
-registra la ripubblicazione tramite il comando 04r esistente e restituisce il report successivo.
+With `publication_authorized=false`, return `stack-rebase-simulated` without changing branches, worktrees, or remote refs. With `publication_authorized=true`, perform verified rebase and atomic push, align local trunk and layers, record republication through the existing 04r command, and return the next report.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-rebase-and-republish-github-stack --adapter <adapter-corrente>`
-e gli input ricevuti. Seguire il protocollo di `.ai-evo/docs/recipe-runtime.md`: avanzare con `runtime recipe advance`,
-eseguire soltanto lo step risolto e conservare integralmente il risultato.
+Plan with `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-rebase-and-republish-github-stack --adapter <current-adapter>` and the received inputs. Follow `.ai-evo/docs/recipe-runtime.md`: advance with `runtime recipe advance`, execute only the resolved step, and preserve the result in full.
 
 ## Expected output
 
-Il valore `outputs.result`: simulazione, conflitto, blocco oppure report aggiornato dopo la registrazione 04r.
+`outputs.result`: simulation, conflict, block, or updated report after 04r recording.
 
 ## Constraints
 
-Non dedurre l'autorizzazione da richieste precedenti. Non eseguire il push se `publication_authorized` non è
-letteralmente true. Non creare o modificare pull request e non eseguire
-submit, sync o merge remoto.
+Do not infer authorization from earlier requests. Do not push unless `publication_authorized` is literally true. Do not create or change pull requests or run submit, sync, or remote merge.
 
 ## Success criteria
 
-La simulazione lascia invariati i ref; l'esecuzione autorizzata termina con stack remoto e locale allineati,
-checkpoint 04r registrati e un report che indica il prossimo passo del workflow.
+Simulation leaves refs unchanged. Authorized execution ends with aligned remote and local stacks, recorded 04r checkpoints, and a report indicating the next workflow step.
 
 ## Examples
 

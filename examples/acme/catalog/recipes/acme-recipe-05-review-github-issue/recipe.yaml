@@ -4,23 +4,23 @@ input-resolver:
   uses: acme-cmd-report-github-issue-workflow
   with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-05-review-github-issue" }
 inputs:
-  command_executor: { default: "current", description: "AI che esegue tutti i comandi della recipe; current mantiene l'AI che ha avviato la recipe." }
-  issue: { required: true, description: "Numero o URL della issue implementata." }
-  base: { default: "", description: "Parent stacked esplicito; se vuoto risolvere il parent del branch corrente." }
-  focus: { default: "general", description: "Focus della review." }
-  branch: { required: true, description: "Branch stacked già pubblicato e registrato dal checkpoint di implementazione." }
-  stack_layer: { required: true, description: "Coordinate base, parent, branch e sequenza create dalla recipe 03." }
-  work_specification: { default: "", description: "JSON del layer stacked da usare per verificarne obiettivo e perimetro." }
-  implementation_instructions: { default: "", description: "Istruzioni con cui la stessa implementazione è stata autorizzata." }
-  previous_review: { default: "", description: "Percorso della review superata; se presente verificare che i finding aperti siano stati chiusi." }
-  review_artifact_name: { default: "", description: "Nome dell'artefatto Markdown stabile della review." }
-  worklog_session_name: { required: true, description: "Percorso canonico; per una sub-issue l'agente deriva il percorso sotto issue-<epic>/attempt-<nn>/subissues/." }
-  worklog_session_input: { required: true, description: "JSON immutabile degli input funzionali; se omesso l'agente lo costruisce prima del piano." }
+  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
+  issue: { required: true, description: "Implemented issue number or URL." }
+  base: { default: "", description: "Explicit stacked parent; if empty, resolve the current branch parent." }
+  focus: { default: "general", description: "Review focus." }
+  branch: { required: true, description: "Stacked branch already published and recorded by the implementation checkpoint." }
+  stack_layer: { required: true, description: "Base, parent, branch, and sequence coordinates created by recipe 03." }
+  work_specification: { default: "", description: "Stacked layer JSON for checking its objective and scope." }
+  implementation_instructions: { default: "", description: "Instructions authorizing this implementation." }
+  previous_review: { default: "", description: "Path to the passed review; if present, verify that open findings were resolved." }
+  review_artifact_name: { default: "", description: "Name of the stable Markdown review artifact." }
+  worklog_session_name: { required: true, description: "Canonical path; for a sub-issue the agent derives the path under issue-<epic>/attempt-<nn>/subissues/." }
+  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
 steps:
   - id: review_issue
     uses: acme-cmd-review
     executor: "${{ inputs.command_executor }}"
-    with: { target: current, base: "${{ inputs.base }}", focus: "${{ inputs.focus }}", issue: "${{ inputs.issue }}", work_specification: "${{ inputs.work_specification }}", implementation_instructions: "${{ inputs.implementation_instructions }}", previous_review: "${{ inputs.previous_review }}", constraints: "Review della sola issue indicata rispetto al parent stacked." }
+    with: { target: current, base: "${{ inputs.base }}", focus: "${{ inputs.focus }}", issue: "${{ inputs.issue }}", work_specification: "${{ inputs.work_specification }}", implementation_instructions: "${{ inputs.implementation_instructions }}", previous_review: "${{ inputs.previous_review }}", constraints: "Review only the specified issue against its stacked parent." }
   - id: verify_review
     uses: acme-cmd-verify-review
     executor: "${{ inputs.command_executor }}"

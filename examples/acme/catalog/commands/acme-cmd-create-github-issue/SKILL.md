@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-create-github-issue
-description: Crea una issue GitHub esattamente dalla bozza approvata e autorizzata dallo sviluppatore.
+description: Create a GitHub issue exactly from the draft approved and authorized by the developer.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Creazione di una issue GitHub
+# Create a GitHub issue
 
 ## Purpose
 
-Crea una issue GitHub esattamente dalla bozza approvata e autorizzata dallo sviluppatore.
+Create a GitHub issue exactly from the draft approved and authorized by the developer.
 
 ## Interface
 
@@ -23,33 +23,30 @@ execution-policy:
   capabilities: [github.remote-write]
 inputs:
   issue_draft:
-    description: JSON prodotto da acme-cmd-design-github-issue con creation_authorized true.
+    description: JSON produced by acme-cmd-design-github-issue with creation_authorized true.
     required: true
 ```
 
 ## Procedure
 
-1. Valida `issue_draft` rispetto allo schema della progettazione. Richiedi `creation_authorized: true`; non
-   completare campi assenti e non cambiare titolo o corpo.
-2. Dalla root del repository esegui una sola volta `gh issue create`, passando letteralmente il titolo e il corpo
-   approvati mediante argomenti dati, senza editor, prompt, template, assegnatari, label o altri metadati.
-3. Conserva l’URL restituito da GitHub e ricavane il numero. Se la chiamata fallisce, riporta diagnostica e URL
-   eventualmente restituito; non ripetere automaticamente la creazione.
-4. Restituisci esclusivamente il JSON conforme allo schema.
+1. Validate `issue_draft` against the design schema. Require `creation_authorized: true`; do not fill missing fields or change the title or body.
+2. From the repository root, run `gh issue create` exactly once, passing the approved title and body literally as data arguments, without an editor, prompt, template, assignees, labels, or other metadata.
+3. Keep the URL returned by GitHub and derive the issue number. If the call fails, report diagnostics and any URL returned; do not retry creation automatically.
+4. Return only schema-valid JSON.
 
 ## Expected output
 
-JSON con numero e URL della issue creata, conforme allo schema. Restituire solo JSON conforme a `references/output.schema.json`.
+JSON with the created issue number and URL, matching `references/output.schema.json` exactly.
 
 ## Constraints
 
-- Crea una sola issue nella repository corrente.
-- Non modificare issue esistenti, pull request, branch, file o configurazione Git.
-- L’autorizzazione è valida soltanto per titolo e descrizione presenti nella bozza ricevuta.
+- Create only one issue in the current repository.
+- Do not change existing issues, pull requests, branches, files, or Git configuration.
+- Authorization applies only to the title and description in the received draft.
 
 ## Success criteria
 
-È creata una sola issue con titolo e corpo approvati; numero e URL derivano dalla risposta GitHub.
+Exactly one issue is created with the approved title and body; its number and URL come from GitHub's response.
 
 ## Examples
 

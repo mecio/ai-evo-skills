@@ -1,19 +1,19 @@
 ---
 name: acme-cmd-verify-git-stacked-branch
 description: >-
-  Verifica dopo i commit un singolo layer locale gh stack: branch corrente, parent, sequenza di commit, worktree
-  pulita e struttura dello stack. Non modifica Git e non verifica i requisiti funzionali.
+  After commits, verify one local gh stack layer: current branch, parent, commit sequence, clean worktree,
+  and stack structure. Do not change Git or verify functional requirements.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Verifica strutturale di un layer stacked
+# Verify a stacked layer's structure
 
 ## Purpose
 
-Bloccare la creazione del layer successivo quando il branch non coincide con manifest e stack.
+Block creation of the next layer when the branch differs from the manifest or stack.
 
 ## Interface
 
@@ -26,46 +26,35 @@ execution-policy:
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
   work_specification:
-    description: Specifica ready del work item con base, parent, branch e sequenza approvati.
+    description: Ready work-item specification with approved base, parent, branch, and sequence.
     required: true
 ```
 
 ## Procedure
 
-1. Con un handoff risolto eseguire direttamente dal passaggio 2; altrimenti pianificare il comando e applicare
-   modalità, policy e profilo ricevuti.
-2. Richiedere la specifica ready e ricavarne letteralmente `base_branch`, `parent_branch`, `branch`, `sequence`.
-3. Dalla root applicativa eseguire `.ai-evo-prj/scripts/acme-git-local verify-branch '<JSON>'` con questi
-   quattro campi come un solo argomento JSON quotato come dato. L'helper invoca `acme-git-stack-state`
-   richiedendo base, parent, posizione, sequenza di commit, branch corrente in punta e worktree pulita.
-4. Restituire il JSON invariato dell'helper: `status: verified`, `stack_state` integrale e la sequenza `commits`
-   dal parent alla punta. Ogni commit contiene `oid`, `subject` e `files`. Non sovrascrivere
-   `stack_state.status`, che descrive la worktree.
-   Se `stack_state.rebase_required` è vero, l'helper fallisce con una diagnostica esplicita: un layer da ribasare
-   sul trunk corrente non può essere verificato né usato per creare un layer figlio.
-   Se l'output dell'helper non è conforme allo schema, fallire senza modificarlo. Propagare il primo errore senza correggere Git né rieseguire controlli alternativi.
+1. With a resolved handoff, perform step 2 onward directly. Otherwise plan the command and apply the received mode, policy, and profile.
+2. Require a ready specification and take `base_branch`, `parent_branch`, `branch`, and `sequence` literally from it.
+3. From the application root, run `.ai-evo-prj/scripts/acme-git-local verify-branch '<JSON>'` with those four fields as one quoted JSON data argument. The helper invokes `acme-git-stack-state` and checks base, parent, position, commit sequence, current branch at the tip, and a clean worktree.
+4. Return the helper's JSON unchanged: `status: verified`, full `stack_state`, and `commits` from parent to tip. Each commit has `oid`, `subject`, and `files`. Do not overwrite `stack_state.status`, which describes the worktree. If `stack_state.rebase_required` is true, the helper fails explicitly: a layer needing rebase onto the current trunk cannot be verified or used to create a child layer. If the helper output does not match the schema, fail without changing it. Propagate the first error without fixing Git or running alternative checks.
 
 ## Expected output
 
-Output conforme a [references/output.schema.json](references/output.schema.json), incluso `commit` come punta e `commits` come sequenza completa. Il motore estrae un solo
-documento JSON e lo valida prima della consegna; testo accessorio attorno a un unico blocco fenced è
-accettato, mentre candidati multipli, JSON malformato o violazioni dello schema fanno fallire lo step.
-Gli artefatti nativi e la diagnostica devono essere conservati.
+Output matching [references/output.schema.json](references/output.schema.json), with `commit` as tip and `commits` as the full sequence. The engine extracts and validates one JSON document before delivery. Surrounding prose around one fenced block is accepted; multiple candidates, malformed JSON, or schema violations fail the step. Preserve native artifacts and diagnostics.
 
-Un report JSON autosufficiente con stato `verified`, tutti i commit del layer e prove dello stack corrente.
+A self-contained JSON report with `verified` status, all layer commits, and evidence of the current stack.
 
 ## Constraints
 
-- Sola lettura e nessuna rete.
-- Almeno un commit nel layer; tutti devono essere successivi al parent dichiarato.
-- Nessuna correzione, checkout, restack o pubblicazione.
+- Read only and make no network calls.
+- Require at least one layer commit, all after the declared parent.
+- Do not correct, check out, restack, or publish.
 
 ## Success criteria
 
-- Branch, parent, sequenza, commit, punta dello stack e worktree coincidono con gli input.
+Branch, parent, sequence, commits, stack tip, and worktree match the inputs.
 
 ## Examples
 
 ```text
-$acme-cmd-verify-git-stacked-branch work_specification="<ready con base, parent, branch e sequenza>"
+$acme-cmd-verify-git-stacked-branch work_specification="<ready with base, parent, branch, and sequence>"
 ```

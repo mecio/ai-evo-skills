@@ -1,20 +1,19 @@
 ---
 name: acme-cmd-prepare-git-stacked-branch
 description: >-
-  Materializza un singolo branch locale già definito da un manifest stacked approvato. Non genera nomi, modifica
-  codice, crea commit o pubblica lo stack.
+  Materialize one local branch already defined by an approved stacked manifest. Do not generate names, change
+  code, create commits, or publish the stack.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Preparazione di un branch stacked pianificato
+# Prepare a planned stacked branch
 
 ## Purpose
 
-Creare un solo branch locale usando letteralmente nome, parent e posizione già stabiliti dal comando che ha
-preparato il manifest dello stack.
+Create one local branch using exactly the name, parent, and position established by the stack manifest command.
 
 ## Interface
 
@@ -26,43 +25,35 @@ execution-policy:
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
   work_specification:
-    description: Specifica ready del work item con base, branch, parent e sequenza approvati.
+    description: Ready work-item specification with approved base, branch, parent, and sequence.
     required: true
 ```
 
 ## Procedure
 
-1. Con un handoff risolto eseguire direttamente dal passaggio 2; altrimenti pianificare il comando e applicare
-   modalità, policy, input e profilo ricevuti.
-2. Richiedere una specifica ready e ricavarne letteralmente `base_branch`, `parent_branch`, `branch` e
-   `sequence`. Non generare o normalizzare i nomi e non installare `gh stack`.
-3. Dalla root applicativa eseguire `.ai-evo-prj/scripts/acme-git-local prepare-branch '<JSON>'`, passando
-   esattamente questi quattro campi in un solo argomento JSON quotato come dato, mai come codice shell.
-   L'helper verifica nomi, base e parent locali, worktree pulita, branch corrente e assenza del nuovo branch.
-   Per il primo layer esegue soltanto `gh stack init --base <base> <branch>`; per i successivi verifica
-   lo stack del parent e chiama soltanto `gh stack add <branch>`.
-4. L'helper richiede che il branch creato sia quello dichiarato e che l'OID iniziale coincida col parent.
-   Propagare il primo errore e conservarne la diagnostica: non ripetere una scrittura senza verificarne
-   gli eventuali effetti parziali. Non eseguire direttamente altri comandi Git o gh.
-5. Restituire esclusivamente il nome completo del branch prodotto dall'helper. Nessun push, submit o sync.
+1. With a resolved handoff, perform step 2 onward directly. Otherwise plan the command and apply the received mode, policy, inputs, and profile.
+2. Require a ready specification and take `base_branch`, `parent_branch`, `branch`, and `sequence` literally from it. Do not generate or normalize names or install `gh stack`.
+3. From the application root, run `.ai-evo-prj/scripts/acme-git-local prepare-branch '<JSON>'`, passing exactly these four fields as one quoted JSON data argument, never as shell code. The helper checks names, local base and parent, clean worktree, current branch, and absence of the new branch. For the first layer it runs only `gh stack init --base <base> <branch>`; for later layers it verifies the parent's stack and runs only `gh stack add <branch>`.
+4. The helper requires the created branch to match the declared one and its initial OID to match the parent. Propagate the first error and retain diagnostics; do not repeat a write without checking for partial effects. Do not directly run other Git or `gh` commands.
+5. Return only the full branch name from the helper. No push, submit, or sync.
 
 ## Expected output
 
-Il solo nome completo del branch creato, utilizzabile direttamente dagli step successivi.
+Only the full name of the created branch, usable by later steps.
 
 ## Constraints
 
-- Creare esclusivamente un branch locale per invocazione.
-- Usare soltanto i valori già presenti nel manifest approvato.
-- Richiedere una worktree pulita e non modificare base o parent.
-- Non eseguire alcuna operazione remota.
+- Create exactly one local branch per invocation.
+- Use only values in the approved manifest.
+- Require a clean worktree and do not change base or parent.
+- Perform no remote operations.
 
 ## Success criteria
 
-- `HEAD` è sul branch restituito e il suo OID iniziale coincide con il parent dichiarato.
+`HEAD` is on the returned branch and its initial OID matches the declared parent.
 
 ## Examples
 
 ```text
-$acme-cmd-prepare-git-stacked-branch work_specification="<ready con base, parent, branch e sequenza>"
+$acme-cmd-prepare-git-stacked-branch work_specification="<ready with base, parent, branch, and sequence>"
 ```

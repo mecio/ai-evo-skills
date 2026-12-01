@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-verify-github-issue-stack
-description: Verifica in sola lettura uno stack locale rispetto a specifica, piano tecnico ed evidenze disponibili.
+description: Verify a local stack against its specification, technical plan, and available evidence without writing.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Verifica finale di una issue GitHub
+# Final verification of a GitHub issue
 
 ## Purpose
 
-Verifica in sola lettura uno stack locale rispetto a specifica, piano tecnico ed evidenze disponibili.
+Verify a local stack against its specification, technical plan, and available evidence without writing.
 
 ## Interface
 
@@ -20,29 +20,29 @@ execution-policy:
   workspace: read-only
   network: auto
 inputs:
-  issue_analysis: { required: true, description: "Analisi tecnica approvata della issue." }
-  technical_plan: { required: true, description: "Piano tecnico ready con work item ordinati per dipendenze." }
-  base_branch: { required: true, description: "Branch base dello stack indicato dallo sviluppatore." }
-  verification_evidence: { default: "", description: "Report di test e verifiche già eseguite sui layer." }
+  issue_analysis: { required: true, description: "Approved technical issue analysis." }
+  technical_plan: { required: true, description: "Ready technical plan with work items in dependency order." }
+  base_branch: { required: true, description: "Stack base branch specified by the developer." }
+  verification_evidence: { default: "", description: "Reports of tests and checks already run on the layers." }
 ```
 
 ## Procedure
 
-Confronta specifica, piano tecnico, commit e diff locali dal branch base. Verifica che ogni work item abbia evidenze di test e che nessun requisito sia privo di copertura. Restituisci `accepted`, `correction-required` oppure `user-decision-required`, con evidenze puntuali e limiti residui. Non modifica codice, Git o servizi remoti e non ripete test già documentati se il codice non è cambiato.
+Compare the specification, technical plan, local commits, and diff from the base branch. Verify that every work item has test evidence and every requirement has coverage. Return `accepted`, `correction-required`, or `user-decision-required` with specific evidence and remaining limits. Do not change code, Git, or remote services. Do not repeat documented tests when code is unchanged.
 
-Input: `issue_analysis` e `technical_plan` sono richiesti; `base_branch` è richiesto; `verification_evidence` è opzionale.
+`issue_analysis`, `technical_plan`, and `base_branch` are required; `verification_evidence` is optional.
 
 ## Expected output
 
-Report accepted, correction-required oppure user-decision-required con evidenze e limiti.
+An `accepted`, `correction-required`, or `user-decision-required` report with evidence and limits.
 
 ## Constraints
 
-Non modificare codice, Git o servizi remoti; non ripetere test documentati a codice invariato.
+Do not change code, Git, or remote services or repeat documented tests on unchanged code.
 
 ## Success criteria
 
-Il report collega requisiti e work item a commit, diff ed evidenze, segnalando ogni lacuna.
+The report links requirements and work items to commits, diffs, and evidence, identifying every gap.
 
 ## Examples
 

@@ -1,40 +1,34 @@
 ---
 name: acme-recipe-03-breakdown-github-issue-local
-description: Scompone e registra localmente una issue senza creare sub-issue o modificare GitHub.
+description: Break down and record an issue locally without creating sub-issues or changing GitHub.
 metadata: { ai-evo-kind: recipe, ai-evo-version: "1.0" }
 ---
 
-# Scomposizione locale di una issue GitHub
+# Local breakdown of a GitHub issue
 
 ## Purpose
 
-Produrre e registrare un breakdown `single` o `stacked` per un workflow che vieta effetti remoti.
+Produce and record a `single` or `stacked` breakdown for a workflow that prohibits remote effects.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). Il supervisor riceve gli input canonici dal
-report della recipe 03 e aggiunge `allowed_modes` dalla propria policy.
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). The supervisor receives canonical inputs from the recipe 03 report and adds `allowed_modes` from its policy.
 
 ## Procedure
 
-Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-03-breakdown-github-issue-local --adapter <adapter-corrente>`
-e gli input strutturati forniti dal supervisor. Guidare il piano con `runtime recipe advance` e conservare integralmente
-gli output. Il comando di breakdown può scegliere soltanto i modi elencati in `allowed_modes`; se l'analisi
-richiede una epic con sub-issue autonome deve fermarsi, così il supervisor produce un handoff. Il piano approvato
-viene registrato direttamente nel worklog senza invocare il comando di creazione GitHub.
+Plan with `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-03-breakdown-github-issue-local --adapter <current-adapter>` and structured inputs from the supervisor. Drive the plan with `runtime recipe advance` and preserve outputs in full. The breakdown command may choose only modes in `allowed_modes`; if analysis requires an epic with independent sub-issues, it must stop so the supervisor produces a handoff. Record the approved plan directly in the worklog without invoking the GitHub creation command.
 
 ## Expected output
 
-La ricevuta del breakdown locale persistito sotto la sessione 03.
+The receipt for the local breakdown persisted in the phase 03 session.
 
 ## Constraints
 
-Non creare issue, label, branch o altri artefatti remoti. Non trasformare una epic necessaria in una struttura
-single o stacked per evitare l'handoff.
+Do not create issues, labels, branches, or other remote artifacts. Do not turn a necessary epic into `single` or `stacked` to avoid the handoff.
 
 ## Success criteria
 
-Il worklog contiene una scomposizione `single` o `stacked` valida e il report può proporre la fase locale seguente.
+The worklog contains a valid `single` or `stacked` breakdown and the report can propose the next local phase.
 
 ## Examples
 

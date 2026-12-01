@@ -1,6 +1,6 @@
 version: "1.0"
 name: supervised-local
-description: Porta una issue a una soluzione verificata e committata localmente senza scritture remote.
+description: Bring an issue to a verified, locally committed solution without remote writes.
 
 start:
   requested_recipe: acme-recipe-02-analyze-github-issue-code
@@ -26,7 +26,7 @@ remote_authorization:
 recipes:
   default:
     action: handoff
-    reason: La recipe non è inclusa nell'elenco locale consentito dal profilo.
+    reason: The recipe is not in the local profile allowlist.
 
   acme-recipe-01-refine-github-issue:
     action: execute-recommended-recipe
@@ -88,12 +88,12 @@ recipes:
 
   acme-recipe-07-push-github-stack:
     action: finalize
-    reason: Il target locale termina prima della pubblicazione dello stack.
+    reason: The local target ends before stack publication.
 
   acme-recipe-08-submit-github-stack:
     action: finalize
-    reason: Il target locale non crea o aggiorna pull request.
+    reason: The local target does not create or update pull requests.
 
   acme-recipe-rebase-and-republish-github-stack:
     action: handoff
-    reason: Rebase e ripubblicazione richiedono una policy diversa dal profilo locale.
+    reason: Rebase and republication require a policy outside the local profile.

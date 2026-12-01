@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-cleanup-github-issue-workspace
-description: Rimuove esplicitamente una worktree isolata della issue dopo averne verificato lo stato locale.
+description: Explicitly remove an isolated issue worktree after checking its local state.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Pulizia workspace issue
+# Clean up an issue workspace
 
 ## Purpose
 
-Rimuovere la worktree isolata registrata per un tentativo concluso, conservando branch e worklog.
+Remove the isolated worktree recorded for a completed attempt while retaining its branch and worklog.
 
 ## Interface
 
@@ -23,27 +23,25 @@ execution-policy:
   capabilities: [acme.issue-workspace-cleanup]
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
-  issue: { required: true, description: "Numero della issue." }
-  worklog_session_name: { required: true, description: "Una sessione canonica del tentativo da pulire." }
+  issue: { required: true, description: "Issue number." }
+  worklog_session_name: { required: true, description: "Canonical session of the attempt to clean up." }
 ```
 
 ## Procedure
 
-Dalla checkout coordinatrice eseguire la capability con `issue` e il `worklog_session_name` della recipe 08
-completata. L'helper verifica il checkpoint conclusivo, accetta solo il percorso deterministico registrato,
-richiede una worktree pulita e la rimuove con `git worktree remove`.
+From the coordinator checkout, run the capability with `issue` and the `worklog_session_name` of completed recipe 08. The helper checks the final checkpoint, accepts only the recorded deterministic path, requires a clean worktree, and removes it with `git worktree remove`.
 
 ## Expected output
 
-Il manifesto con `status: cleaned` e data UTC di pulizia.
+A manifest with `status: cleaned` and a UTC cleanup timestamp.
 
 ## Constraints
 
-Non eliminare il branch locale, il worklog o riferimenti remoti. Non forzare la rimozione di modifiche locali.
+Do not delete the local branch, worklog, or remote references. Do not force removal of local changes.
 
 ## Success criteria
 
-La worktree è rimossa e il manifesto conserva l'assegnazione storica.
+The worktree is removed and the manifest retains its historical assignment.
 
 ## Examples
 

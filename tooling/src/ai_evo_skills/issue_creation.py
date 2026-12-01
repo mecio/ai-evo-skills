@@ -15,6 +15,7 @@ from .conversation_models import ConversationError, InboundMessage, OutboundMess
 from .conversation_store import _private_directory, _read_json, _write_json, redact_text
 from .conversation_store import IssueConversationStore
 from .worklog_paths import locate_issue_worklog
+from .conversation_language import translate
 
 
 _APPROVE_TEXT = re.compile(r"\b(?:approvo|confermo|approve)\b.{0,80}\b(?:bozza|testo|titolo|descrizione|contenuto|draft)\b", re.IGNORECASE)
@@ -36,7 +37,8 @@ class IssueCreationService:
 
     def _reply(self, message: InboundMessage, text: str) -> OutboundMessage:
         key = hashlib.sha256(message.event_id.encode()).hexdigest()
-        return OutboundMessage(message.channel, "assistant_response", redact_text(text),
+        return OutboundMessage(message.channel, "assistant_response",
+                               redact_text(translate(text, message.language)),
                                f"creation:{key}", f"creation-reply:{key}")
 
     def _validate_context(self, value: Any, stage: str) -> None:
@@ -148,7 +150,8 @@ class IssueCreationService:
                            "last_event": None, "last_response": None, "result": None}
             turn_id = uuid.uuid4().hex
             inputs = {"developer_message": message.text,
-                      "draft_context": json.dumps(current["context"] or {}, ensure_ascii=False)}
+                      "draft_context": json.dumps(current["context"] or {}, ensure_ascii=False),
+                      "response_language": message.language}
             artifacts = self.root / "artifacts" / key / turn_id
             result = self.agent.run(turn_id, self.config.creation_step_command, self.config.ai_adapter,
                                     inputs, artifacts, read_only=True)

@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-prepare-github-issue-stack
-description: Converte un piano tecnico ready in un manifest locale ordinato di layer Git stacked, senza creare branch o modificare codice.
+description: Convert a ready technical plan into an ordered local stacked Git layer manifest without creating branches or changing code.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Preparazione dello stack di una issue GitHub
+# Prepare a GitHub issue stack
 
 ## Purpose
 
-Converte un piano tecnico ready in un manifest locale ordinato di layer Git stacked, senza creare branch o modificare codice.
+Convert a ready technical plan into an ordered local stacked Git layer manifest without creating branches or changing code.
 
 ## Interface
 
@@ -22,29 +22,29 @@ execution-policy:
   network: disabled
   capabilities: [acme.git-stack-plan]
 inputs:
-  technical_plan: { required: true, description: "Piano tecnico ready con work item ordinati per dipendenze." }
-  issue_number: { required: true, description: "Numero della issue GitHub associata allo stack." }
-  issue_title: { required: true, description: "Titolo della issue usato per i nomi dei branch." }
-  base_branch: { required: true, description: "Branch base dello stack indicato dallo sviluppatore." }
+  technical_plan: { required: true, description: "Ready technical plan with work items in dependency order." }
+  issue_number: { required: true, description: "GitHub issue number associated with the stack." }
+  issue_title: { required: true, description: "Issue title used for branch names." }
+  base_branch: { required: true, description: "Stack base branch specified by the developer." }
 ```
 
 ## Procedure
 
-Ricevi un piano tecnico `ready`, il numero e il titolo della issue e il branch base. Verifica che i work item siano ordinati per dipendenze e usa `.ai-evo-prj/scripts/acme-git-stack-plan plan` con il contesto della worktree per produrre nomi e parent deterministici. Associa ogni work item a una sola entry con `base_branch`, `parent_branch`, `branch` e `sequence`; non creare branch, commit, push o PR.
+Receive a `ready` technical plan, issue number and title, and base branch. Verify that work items follow dependency order, then use `.ai-evo-prj/scripts/acme-git-stack-plan plan` with the worktree context to produce deterministic branch names and parents. Map each work item to one entry with `base_branch`, `parent_branch`, `branch`, and `sequence`. Do not create branches, commits, pushes, or PRs.
 
-Restituisci solo il JSON conforme allo schema. Se il piano non è `ready`, le dipendenze sono cicliche o non puoi associare un layer a ogni work item, fallisci senza inventare coordinate Git.
+Return only schema-valid JSON. If the plan is not `ready`, dependencies form a cycle, or a work item cannot be mapped to a layer, fail without inventing Git coordinates.
 
 ## Expected output
 
-Manifest JSON ordinato con base_branch, parent_branch, branch e sequence per ogni work item. Restituire solo JSON conforme a `references/output.schema.json`.
+An ordered JSON manifest with `base_branch`, `parent_branch`, `branch`, and `sequence` for each work item, matching `references/output.schema.json` exactly.
 
 ## Constraints
 
-Non creare branch, commit, push o PR; non inventare coordinate Git.
+Do not create branches, commits, pushes, or PRs or invent Git coordinates.
 
 ## Success criteria
 
-Ogni work item del piano ready ha esattamente un layer con dipendenze coerenti.
+Every work item in the ready plan has exactly one layer with consistent dependencies.
 
 ## Examples
 

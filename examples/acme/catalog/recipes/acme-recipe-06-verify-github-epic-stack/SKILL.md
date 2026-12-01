@@ -1,38 +1,38 @@
 ---
 name: acme-recipe-06-verify-github-epic-stack
-description: Verifica uno stack di sub-issue completate rispetto alla relativa epic.
+description: Verify a stack of completed sub-issues against its epic.
 metadata: { ai-evo-kind: recipe, ai-evo-version: "1.0" }
 ---
 
-# Verifica dello stack di una epic
+# Verify an epic stack
 
 ## Purpose
 
-Verifica uno stack di sub-issue completate rispetto alla relativa epic.
+Verify a stack of completed sub-issues against its epic.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). Per gli attributi e il passaggio tra le fasi consultare la [guida alle recipe](../../../acme-recipes.md).
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). See the [recipe guide](../../../acme-recipes.md) for attributes and phase transitions.
 
 ## Procedure
 
-Usala soltanto quando la recipe 03 ha creato un’epic con sub-issue. Confronta analisi della principale, mappa delle sub-issue ed evidenze dei layer; un’issue non scomposta termina invece con la recipe 05.
+Use this only when recipe 03 created an epic with sub-issues. Compare the parent analysis, sub-issue map, and layer evidence. An unsplit issue ends with recipe 05 instead.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-06-verify-github-epic-stack --adapter <adapter-corrente>` e gli input ricevuti. Seguire il protocollo di `.ai-evo/docs/recipe-runtime.md`: avanzare con `runtime recipe advance`, eseguire soltanto lo step risolto e conservare integralmente ogni risultato. Fermarsi al primo errore; al completamento restituire l’output invariato.
+Plan with `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-06-verify-github-epic-stack --adapter <current-adapter>` and the received inputs. Follow `.ai-evo/docs/recipe-runtime.md`: advance with `runtime recipe advance`, execute only the resolved step, and preserve each result in full. Stop at the first error; on completion return the output unchanged.
 
-Se `worklog_session_name` o `worklog_session_input` non sono ricevuti, risolverli prima del piano secondo la convenzione nella [guida alle recipe](../../../acme-recipes.md); non richiederli allo sviluppatore quando sono deducibili dal contesto della fase.
+If `worklog_session_name` or `worklog_session_input` is absent, resolve it before planning using the convention in the [recipe guide](../../../acme-recipes.md). Do not ask the developer for values deducible from phase context.
 
 ## Expected output
 
-Il valore `outputs.result` definito in `recipe.yaml`, conservato integralmente nel worklog della sessione.
+The `outputs.result` value defined in `recipe.yaml`, preserved in full in the session worklog.
 
 ## Constraints
 
-Rispettare input, ordine e policy degli step dichiarati. Non avviare automaticamente la fase successiva e non ripetere scritture remote fallite.
+Follow declared step inputs, order, and policy. Do not start the next phase automatically or retry failed remote writes.
 
 ## Success criteria
 
-Gli step previsti terminano senza errori e il checkpoint finale conserva il risultato nella sessione richiesta.
+Planned steps finish without errors and the final checkpoint preserves the result in the requested session.
 
 ## Examples
 

@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-push-git-stacked-branch
-description: Pubblica e collega al remote il branch stacked appena implementato, senza creare pull request.
+description: Publish and link a newly implemented stacked branch to the remote without creating pull requests.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Pubblicazione immediata di un branch stacked
+# Immediately publish a stacked branch
 
 ## Purpose
 
-Conservare sul remote il primo stato commitato di un singolo layer, così il lavoro può essere ripreso da un'altra
-worktree senza dipendere dai soli metadati locali o dal worklog.
+Preserve the first committed state of one layer remotely so work can resume from another worktree without relying solely on local metadata or the worklog.
 
 ## Interface
 
@@ -24,47 +23,33 @@ execution-policy:
   capabilities: [git.remote-write]
   deny-capabilities: [github.remote-write]
 inputs:
-  implementation_report: { required: true, description: "Output riuscito di acme-cmd-implement-github-issue con branch e commit del layer." }
+  implementation_report: { required: true, description: "Successful acme-cmd-implement-github-issue output with layer branch and commits." }
 ```
 
 ## Procedure
 
-1. Verificare che `implementation_report` sia riuscito, identifichi un solo `branch` locale e contenga almeno un
-   commit. Da worktree pulita, verificare che `HEAD` sia quel branch e che il suo OID coincida con l'ultimo commit
-   riportato.
-2. Dalla root Git eseguire `.ai-evo-prj/scripts/acme-git-local push-branch '<JSON>'`, con il solo campo
-   `implementation_report`. L'helper risolve `stack_remote` dal percorso canonico
-   `.ai-evo-prj/skills/config/acme-git-branches.yaml`; non dedurre il remote dal branch corrente.
-   Verificare che il remote esista e che il parent dichiarato dal report sia disponibile localmente.
-3. L'helper esegue una sola pubblicazione non forzata del branch corrente sul ref remoto omonimo e imposta il suo
-   upstream. Non usare comandi Git o gh aggiuntivi.
-4. Prima del push registrare come `parent_oid` il merge-base tra branch e parent diretto e come `base_oid` il
-   merge-base tra branch e trunk dichiarato: per il primo layer i due valori coincidono anche se il trunk è
-   avanzato dopo la creazione del branch. Rifiutare storie senza antenato comune. Leggere il ref remoto e
-   verificarne l'OID rispetto a `HEAD`; se non coincidono, segnalare l'errore senza ritentare. Restituire branch, `parent_branch`,
-   `base_branch`, `sequence`, remote, OID locale/remoto, `parent_oid`, `base_oid` e upstream configurato.
-   `base_branch` e `sequence` descrivono la posizione del layer già contenuta nel report di implementazione; per
-   un solo layer `sequence` è `0`.
+1. Verify that `implementation_report` succeeded, identifies one local `branch`, and contains at least one commit. From a clean worktree, verify that `HEAD` is that branch and its OID matches the last reported commit.
+2. From the Git root run `.ai-evo-prj/scripts/acme-git-local push-branch '<JSON>'` with only `implementation_report`. The helper resolves `stack_remote` from `.ai-evo-prj/skills/config/acme-git-branches.yaml`; do not infer remote from the current branch. Verify the remote exists and the report's parent is locally available.
+3. The helper performs one non-forced publication of the current branch to the matching remote ref and sets its upstream. Do not run additional Git or `gh` commands.
+4. Before push, record `parent_oid` as the merge base of branch and direct parent, and `base_oid` as the merge base of branch and declared trunk. For the first layer these are equal even if trunk advanced after branch creation. Reject histories with no common ancestor. Read the remote ref and verify its OID against `HEAD`; on mismatch report the error without retry. Return branch, `parent_branch`, `base_branch`, `sequence`, remote, local and remote OIDs, `parent_oid`, `base_oid`, and configured upstream. `base_branch` and `sequence` describe the layer position already in the implementation report; a single layer has `sequence: 0`.
 
 ## Expected output
 
-Rapporto con branch pubblicato, remote, OID verificati e upstream locale. Il rapporto costituisce l'evidenza di
-recuperabilità della worktree.
+A report of the published branch, remote, verified OIDs, and local upstream. It is evidence that the worktree can be recovered.
 
 ## Constraints
 
-- È consentito solo dopo un'implementazione riuscita con almeno un commit.
-- Pubblica un solo branch per invocazione e non crea né aggiorna pull request.
-- Non modificare nomi, parent, metadati dello stack o altri branch remoti.
-- Se il push fallisce, conservare la diagnostica e non ritentare automaticamente.
+- Only after a successful implementation with at least one commit.
+- Publish one branch per invocation and do not create or update pull requests.
+- Do not change names, parents, stack metadata, or other remote branches.
+- If push fails, retain diagnostics and do not retry automatically.
 
 ## Success criteria
 
-Il branch locale appena implementato ha un ref omonimo sul remote configurato, con lo stesso OID, e lo traccia come
-upstream.
+The newly implemented local branch has a matching ref with the same OID on the configured remote and tracks it as upstream.
 
 ## Examples
 
 ```text
-$acme-cmd-push-git-stacked-branch implementation_report="<implementazione riuscita>"
+$acme-cmd-push-git-stacked-branch implementation_report="<successful implementation>"
 ```

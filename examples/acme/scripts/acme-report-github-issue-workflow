@@ -285,7 +285,7 @@ def promote_pending_creation(workspace: Path, issue: int, creation: dict[str, An
     source = creation["path"]
     session = creation["session"]
     if not isinstance(source, Path) or creation_checkpoint(source, session, issue) is None:
-        fail("la sessione 00 pending non è completa o non contiene il checkpoint create_issue richiesto")
+        fail("the pending 00 session is incomplete or lacks the required create_issue checkpoint")
     destination = workspace / ".ai-evo-work" / f"issue-{issue}" / "attempt-01" / source.name
     roots = roots or worklog_root(workspace)
     if roots is None:
@@ -298,18 +298,18 @@ def promote_pending_creation(workspace: Path, issue: int, creation: dict[str, An
         destination_checkpoint = creation_checkpoint(destination, existing, issue)
         if (destination_checkpoint is None or source_checkpoint is None
                 or destination_checkpoint.get("output") != source_checkpoint.get("output")):
-            fail(f"la destinazione esiste con una sessione 00 diversa: {destination}")
+            fail(f"the destination already contains a different 00 session: {destination}")
         return {"path": destination, "session": existing}
     destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     if source.stat().st_dev != destination.parent.stat().st_dev:
-        fail("la promozione richiede source e destinazione sullo stesso filesystem")
+        fail("promotion requires source and destination on the same filesystem")
     # Normalize before the single directory rename.  No checkpoint output changes;
     # should the rename fail, the original directory is still present and valid.
     normalize_moved_creation(source, issue)
     try:
         os.rename(source, destination)
     except OSError as exc:
-        fail(f"impossibile spostare atomicamente la sessione pending: {exc}")
+        fail(f"the pending session cannot be moved atomically: {exc}")
     pending_attempt = source.parent
     pending_root = pending_attempt.parent
     if pending_attempt.is_dir() and not any(pending_attempt.iterdir()):
@@ -428,19 +428,19 @@ def backward_attempt_safety(issue: int, workflow: list[dict[str, Any]],
                             supersede_published: bool = False) -> str | None:
     """Reject a rewind once the current attempt may have remote consequences."""
     if any(item["session"].get("status") not in {"completed", "abandoned"} for item in workflow):
-        return "L'attempt corrente contiene sessioni incomplete da recuperare prima di tornare a una fase precedente."
+        return "The current attempt contains incomplete sessions to recover before returning to an earlier phase."
     for item in workflow:
         if item["phase"] == "03" and item["layer_id"] is None:
             path = artifact(item["path"], f"issue-{issue}-breakdown.json")
             if path:
                 breakdown = read_json(Path(path))
                 if breakdown.get("mode") == "epic" and isinstance(breakdown.get("sub_issues"), list) and breakdown["sub_issues"]:
-                    return "L'attempt corrente ha creato sub-issue: non è sicuro tornare a una fase precedente."
+                    return "The current attempt created sub-issues; returning to an earlier phase is unsafe."
         if not supersede_published and has_successful_entry(item, "publish_branch", "configure_upstreams"):
-            return "L'attempt corrente ha branch pubblicati: non è sicuro tornare a una fase precedente."
+            return "The current attempt has published branches; returning to an earlier phase is unsafe."
         if (not supersede_published
                 and (item["phase"] == "08" or has_successful_entry(item, "submit_stack"))):
-            return "L'attempt corrente ha creato pull request: non è sicuro tornare a una fase precedente."
+            return "The current attempt created pull requests; returning to an earlier phase is unsafe."
     return None
 
 
@@ -722,7 +722,7 @@ def repeat_review(issue: int, current: dict[str, Any], verification: dict[str, A
     return recommendation(issue, current, "acme-recipe-05-review-github-issue",
         session_name,
         inputs, [],
-        f"Il branch è avanzato da {verification['commit']['oid']} a {head}; ripetere la review. Commit non revisionati: {'; '.join(commits) or 'nessun dettaglio disponibile'}.",
+        f"The branch advanced from {verification['commit']['oid']} to {head}; repeat the review. Unreviewed commits: {'; '.join(commits) or 'no details available'}.",
         lineage)
 
 
@@ -738,7 +738,7 @@ def propose_push(issue: int, current: dict[str, Any], verification: dict[str, An
                      next_top_level_phase_attempt(workflow, "07")),
         {"issue": str(issue), "verification_report": json.dumps(verification, ensure_ascii=False, sort_keys=True)},
         ["publication_authorized"],
-        "La recipe 07 pubblica sul remote lo stack verificato; richiede una conferma esplicita per il push.")
+        "Recipe 07 publishes the verified stack to the remote; it requires explicit confirmation for the push.")
 
 
 def superseded_by_layer_sessions(publication: dict[str, Any], workflow: list[dict[str, Any]]) -> bool:
@@ -777,13 +777,13 @@ def submit_verification_problem(issue: int, current: dict[str, Any], publication
     try:
         verification = json.loads(verification_report)
     except (TypeError, json.JSONDecodeError):
-        return "Il verification_report della recipe 08 non è un oggetto JSON valido."
+        return "The recipe 08 verification_report is not a valid JSON object."
     commit = verification.get("commit") if isinstance(verification, dict) else None
     state = verification.get("stack_state") if isinstance(verification, dict) else None
     oid = commit.get("oid") if isinstance(commit, dict) else None
     branch = state.get("current_branch") if isinstance(state, dict) else None
     if not isinstance(oid, str) or not oid or not isinstance(branch, str) or not branch:
-        return "Il verification_report della recipe 08 non identifica commit e branch verificati."
+        return "The recipe 08 verification_report does not identify verified commits and branches."
     remote_oid = publication_remote_oid(publication, branch)
     published = next((item for item in published_layers(workspace, issue)
                       if item.get("branch") == branch), None)
@@ -796,11 +796,11 @@ def submit_verification_problem(issue: int, current: dict[str, Any], publication
                                   and session_updated_at(publication_session) > session_updated_at(current)):
             remote_oid = published.get("remote_oid")
     if not isinstance(remote_oid, str) or not remote_oid:
-        return (f"Non è possibile determinare l'OID remoto corrente del branch {branch}: "
-                "la recipe 08 resta bloccata finché la pubblicazione non fornisce questa evidenza.")
+        return (f"The current remote OID for branch {branch} cannot be determined: "
+                "recipe 08 remains blocked until publication provides this evidence.")
     if remote_oid != oid:
-        return (f"Il verification_report della recipe 08 verifica {oid}, ma il branch remoto corrente "
-                f"{branch} è a {remote_oid}: ripetere review e pubblicazione prima del submit.")
+        return (f"The recipe 08 verification_report verifies {oid}, but the current remote branch "
+                f"{branch} is at {remote_oid}: repeat review and publication before submission.")
     return None
 
 
@@ -815,7 +815,7 @@ def propose_submit(issue: int, current: dict[str, Any], publication: dict[str, A
                      next_top_level_phase_attempt(workflow, "08")),
         {"issue": str(issue), "publication_report": json.dumps(publication, ensure_ascii=False, sort_keys=True),
          "verification_report": verification_report}, ["submit_authorized"],
-        "La recipe 08 crea o aggiorna pull request remote; richiede una conferma esplicita per il submit.")
+        "Recipe 08 creates or updates remote pull requests; it requires explicit confirmation for submission.")
 
 
 def has_unpublished_correction_checkpoint(session: dict[str, Any]) -> bool:
@@ -849,7 +849,7 @@ def new_breakdown_attempt(issue: int, current_workflow: list[dict[str, Any]], al
     current = latest_phase(current_workflow)
     unfinished = [item for item in current_workflow if item["session"].get("status") != "completed"]
     if unfinished:
-        return blocked(issue, current, "L'attempt corrente contiene sessioni attive o fallite da recuperare prima di aprirne uno nuovo.")
+        return blocked(issue, current, "The current attempt contains active or failed sessions to recover before opening a new one.")
     breakdowns = [item for item in current_workflow if item["phase"] == "03" and item["layer_id"] is None]
     for breakdown_session in breakdowns:
         path = artifact(breakdown_session["path"], f"issue-{issue}-breakdown.json")
@@ -857,7 +857,7 @@ def new_breakdown_attempt(issue: int, current_workflow: list[dict[str, Any]], al
             continue
         breakdown = read_json(Path(path))
         if breakdown.get("mode") == "epic" and isinstance(breakdown.get("sub_issues"), list) and breakdown["sub_issues"]:
-            return blocked(issue, current, "L'attempt corrente ha creato sub-issue dell'epic: non è sicuro invalidarne gli effetti remoti.")
+            return blocked(issue, current, "The current attempt created epic sub-issues; invalidating those remote effects is unsafe.")
     analyses = [item for item in current_workflow if item["phase"] == "02" and item["layer_id"] is None
                 and item["session"].get("status") == "completed"]
     ready: list[tuple[dict[str, Any], str]] = []
@@ -866,7 +866,7 @@ def new_breakdown_attempt(issue: int, current_workflow: list[dict[str, Any]], al
         if path:
             ready.append((analysis_session, path))
     if not ready:
-        return blocked(issue, current, "Manca una fase 02 conclusa con l'artefatto di analisi nell'attempt corrente.")
+        return blocked(issue, current, "The current attempt lacks a completed phase 02 with an analysis artifact.")
     analysis_session, analysis_path = max(ready, key=lambda item: item[0]["phase_attempt"])
     next_attempt = max(workflow_attempts(all_sessions)) + 1
     name = next_session(issue, next_attempt, "03", "breakdown")
@@ -883,7 +883,7 @@ def new_breakdown_attempt(issue: int, current_workflow: list[dict[str, Any]], al
             "recommended_recipe": "acme-recipe-03-breakdown-github-issue",
             "worklog_session_name": name, "resolved_inputs": inputs, "missing_inputs": [],
             "suggested_invocation": invocation,
-            "reason": "Si apre un nuovo attempt di scomposizione con l'analisi conclusa dell'attempt precedente."}
+            "reason": "A new breakdown attempt opens with the previous attempt's completed analysis."}
 
 
 def backward_workflow_attempt(issue: int, issue_root: Path, current_workflow: list[dict[str, Any]],
@@ -897,7 +897,7 @@ def backward_workflow_attempt(issue: int, issue_root: Path, current_workflow: li
         return blocked(issue, current, problem)
     previous = latest_completed_session(current_workflow)
     if previous is None:
-        return blocked(issue, current, "Manca una sessione conclusa da segnare come superata.")
+        return blocked(issue, current, "A completed session to mark as superseded is missing.")
 
     refinements = [item for item in current_workflow if item["phase"] == "01" and item["layer_id"] is None
                    and item["session"].get("status") == "completed"]
@@ -908,7 +908,7 @@ def backward_workflow_attempt(issue: int, issue_root: Path, current_workflow: li
         return recommendation(issue, last_refinement, requested_recipe,
                               next_session(issue, last_refinement["workflow_attempt"], "02", "analyze"),
                               {"issue": str(issue), "issue_number": str(issue)}, [],
-                              "La fase 01 aperta per il cambio di piano è conclusa: la 02 prosegue nello stesso attempt.")
+                              "Phase 01 opened for the plan change is complete; phase 02 continues in the same attempt.")
 
     next_attempt = max(workflow_attempts(all_sessions)) + 1
     phase, action = NEW_WORKFLOW_RECIPES[requested_recipe]
@@ -937,7 +937,7 @@ def backward_workflow_attempt(issue: int, issue_root: Path, current_workflow: li
             "current_session": current["session"]["session_name"], "recommended_recipe": requested_recipe,
             "worklog_session_name": name, "resolved_inputs": inputs, "missing_inputs": [],
             "suggested_invocation": invocation,
-            "reason": "Il cambio di piano apre un nuovo attempt e conserva immutati sessioni e artefatti precedenti."}
+            "reason": "The plan change opens a new attempt and preserves previous sessions and artifacts."}
 
 
 def implementation_evidence(workspace: Path, issue: int, trunk: str) -> tuple[str | None, str | None]:
@@ -947,15 +947,15 @@ def implementation_evidence(workspace: Path, issue: int, trunk: str) -> tuple[st
             capture_output=True, text=True, check=False,
         )
     except OSError as exc:
-        return None, f"Impossibile verificare il repository Git locale: {exc}."
+        return None, f"The local Git repository cannot be verified: {exc}."
     if repository.returncode != 0 or repository.stdout.strip() != "true":
-        return None, "La worktree non è un repository Git: non è sicuro suggerire una nuova implementazione."
+        return None, "The worktree is not a Git repository; suggesting a new implementation is unsafe."
     branches = subprocess.run(
         ["git", "-C", str(workspace), "for-each-ref", "--format=%(refname:short)", "refs/heads"],
         capture_output=True, text=True, check=False,
     )
     if branches.returncode != 0:
-        return None, "Impossibile leggere i branch locali: non è sicuro suggerire una nuova implementazione."
+        return None, "Local branches cannot be read; suggesting a new implementation is unsafe."
     marker = f"#{issue}_"
     for branch in (line for line in branches.stdout.splitlines() if marker in line):
         commits = subprocess.run(
@@ -963,7 +963,7 @@ def implementation_evidence(workspace: Path, issue: int, trunk: str) -> tuple[st
             capture_output=True, text=True, check=False,
         )
         if commits.returncode != 0:
-            return None, f"Impossibile confrontare i commit locali con {trunk}: non è sicuro suggerire una nuova implementazione."
+            return None, f"Local commits cannot be compared with {trunk}; suggesting a new implementation is unsafe."
         for line in commits.stdout.splitlines():
             sha, separator, subject = line.partition("\x00")
             if separator and subject.startswith(f"#{issue} "):
@@ -996,19 +996,19 @@ def implementation_stack_layer(workspace: Path, issue: int, expected_branch: str
             capture_output=True, text=True, check=False,
         )
     except OSError as exc:
-        return None, f"Impossibile leggere i metadati dello stack locale: {exc}.", []
+        return None, f"The local stack metadata cannot be read: {exc}.", []
     if metadata.returncode:
-        return None, "Impossibile localizzare i metadati dello stack locale.", []
+        return None, "The local stack metadata cannot be located.", []
     metadata_path = Path(metadata.stdout.strip())
     if not metadata_path.is_absolute():
         metadata_path = workspace / metadata_path
     try:
         document = json.loads(metadata_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        return None, f"Impossibile leggere lo stack locale: {exc}.", []
+        return None, f"The local stack cannot be read: {exc}.", []
     stacks = document.get("stacks")
     if not isinstance(stacks, list):
-        return None, "I metadati dello stack locale non contengono una lista di stack.", []
+        return None, "The local stack metadata does not contain a list of stacks.", []
     matches: list[dict[str, Any]] = []
     warnings: list[str] = []
     configured_trunk, _, _ = trunk_branch(workspace)
@@ -1028,20 +1028,20 @@ def implementation_stack_layer(workspace: Path, issue: int, expected_branch: str
         if not isinstance(trunk, str) or not trunk or not isinstance(branches, list):
             continue
         if configured_trunk and trunk != configured_trunk:
-            warnings.append(f"Stack dichiara il trunk {trunk}, diverso dal trunk configurato {configured_trunk}.")
+            warnings.append(f"Stack declares trunk {trunk}, different from configured trunk {configured_trunk}.")
         if not local_branch_exists(trunk):
-            warnings.append(f"Stack ignorato: il trunk locale {trunk} non esiste.")
+            warnings.append(f"Stack ignored: local trunk {trunk} does not exist.")
             continue
         parent = trunk
         for sequence, entry in enumerate(branches):
             branch = entry.get("branch") if isinstance(entry, dict) else None
             if not isinstance(branch, str) or not branch:
-                warnings.append("Stack ignorato: contiene un layer senza un branch valido.")
+                warnings.append("Stack ignored: it contains a layer without a valid branch.")
                 break
             missing = [name for name in (parent, branch) if not local_branch_exists(name)]
             if missing:
                 warnings.append(
-                    f"Stack ignorato dal layer {branch}: manca il branch locale {missing[0]}."
+                    f"Stack ignored from layer {branch}: local branch {missing[0]} is missing."
                 )
                 break
             commits = subprocess.run(
@@ -1049,7 +1049,7 @@ def implementation_stack_layer(workspace: Path, issue: int, expected_branch: str
                 capture_output=True, text=True, check=False,
             )
             if commits.returncode:
-                warnings.append(f"Stack ignorato dal layer {branch}: impossibile leggere i commit.")
+                warnings.append(f"Stack ignored from layer {branch}: commits cannot be read.")
                 break
             if expected_branch == branch or (expected_branch is None and any(subject.startswith(f"#{issue} ") for subject in commits.stdout.splitlines())):
                 matches.append({
@@ -1063,9 +1063,9 @@ def implementation_stack_layer(workspace: Path, issue: int, expected_branch: str
         return matches[0], None, warnings
     if not matches:
         if expected_branch:
-            return None, f"Il branch atteso {expected_branch} non è un layer leggibile dello stack locale.", warnings
-        return None, "Nessun layer dello stack locale contiene commit dell'issue.", warnings
-    return None, "Più layer dello stack locale contengono commit dell'issue; selezionare il layer manualmente.", warnings
+            return None, f"The expected branch {expected_branch} is not a readable layer of the local stack.", warnings
+        return None, "No local stack layer contains issue commits.", warnings
+    return None, "Multiple local stack layers contain issue commits; select the layer manually.", warnings
 
 
 def legacy_child_stack_layer(workspace: Path, issue: int, parent_branch: str) -> tuple[dict[str, Any] | None, str | None, list[str]]:
@@ -1074,16 +1074,16 @@ def legacy_child_stack_layer(workspace: Path, issue: int, parent_branch: str) ->
         metadata = subprocess.run(["git", "-C", str(workspace), "rev-parse", "--git-path", "gh-stack"],
                                   capture_output=True, text=True, check=False)
     except OSError as exc:
-        return None, f"Impossibile leggere i metadati dello stack locale: {exc}.", []
+        return None, f"The local stack metadata cannot be read: {exc}.", []
     if metadata.returncode:
-        return None, "Impossibile localizzare i metadati dello stack locale.", []
+        return None, "The local stack metadata cannot be located.", []
     metadata_path = Path(metadata.stdout.strip())
     if not metadata_path.is_absolute():
         metadata_path = workspace / metadata_path
     try:
         document = json.loads(metadata_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        return None, f"Impossibile leggere lo stack locale: {exc}.", []
+        return None, f"The local stack cannot be read: {exc}.", []
     candidates: list[dict[str, Any]] = []
     for stack in document.get("stacks", []):
         if not isinstance(stack, dict):
@@ -1102,11 +1102,11 @@ def legacy_child_stack_layer(workspace: Path, issue: int, parent_branch: str) ->
             parent = branch
     if len(candidates) == 1:
         return candidates[0], None, [
-            f"Checkpoint 04 legacy senza output JSON: individuato il figlio diretto {candidates[0]['branch']} del parent {parent_branch}."
+            f"Legacy 04 checkpoint without JSON output: found direct child {candidates[0]['branch']} of parent {parent_branch}."
         ]
     if not candidates:
-        return None, f"Il checkpoint 04 legacy non ha un figlio diretto univoco con commit dell'issue dal parent {parent_branch}.", []
-    return None, f"Il checkpoint 04 legacy ha più figli diretti con commit dell'issue dal parent {parent_branch}; selezionare il layer manualmente.", []
+        return None, f"The legacy 04 checkpoint has no unique direct child with issue commits from parent {parent_branch}.", []
+    return None, f"The legacy 04 checkpoint has multiple direct children with issue commits from parent {parent_branch}; select the layer manually.", []
 
 
 def recorded_branch(session: dict[str, Any] | None) -> str | None:
@@ -1160,15 +1160,15 @@ def correction_recommendation(issue: int, source: dict[str, Any], workspace: Pat
     step_name = "correct_implementation" if source.get("action") == "correction" else "implement_issue"
     implementation = implementation_report or successful_step_output(source, step_name)
     if implementation is None:
-        return blocked(issue, source, f"Il checkpoint {step_name} della recipe 04 non contiene un output JSON riutilizzabile.")
+        return blocked(issue, source, f"The recipe 04 checkpoint {step_name} does not contain reusable JSON output.")
     branch = implementation.get("branch")
     parent = implementation.get("parent_branch")
     if not isinstance(branch, str) or not branch or not isinstance(parent, str) or not parent:
-        return blocked(issue, source, "L'output registrato della recipe 04 non contiene branch e parent_branch validi.")
+        return blocked(issue, source, "The recorded recipe 04 output does not contain valid branch and parent_branch values.")
     if current_branch(workspace) != branch:
-        return blocked(issue, source, f"Il branch corrente non corrisponde al branch registrato dalla recipe 04 ({branch}).")
+        return blocked(issue, source, f"The current branch does not match the branch recorded by recipe 04 ({branch}).")
     if not branch_has_issue_commit(workspace, issue, branch, parent):
-        return blocked(issue, source, "Il branch registrato dalla recipe 04 non contiene i commit dell'issue rispetto al parent registrato.")
+        return blocked(issue, source, "The branch recorded by recipe 04 does not contain the issue commits relative to the recorded parent.")
     session_name = correction_session_name(issue, source)
     combined = source["session"].get("session_input")
     source_original = combined.get("developer_instructions", "") if isinstance(combined, dict) else ""
@@ -1202,9 +1202,9 @@ def correction_recommendation(issue: int, source: dict[str, Any], workspace: Pat
         lineage["source_review_session"] = source_review["session"]["session_name"]
     return recommendation(
         issue, source_review or source, CORRECTION_RECIPE, session_name, inputs, missing,
-        ("La review corrente ha finding da correggere: si apre una sessione 04 aggiuntiva sul branch pubblicato."
+        ("The current review has findings to fix; an additional 04 session opens on the published branch."
          if source_review else
-         "Il checkpoint di implementazione è riuscito ma il branch non è ancora pubblicato: si apre una sessione di correzione separata."),
+         "The implementation checkpoint succeeded, but the branch is not yet published; a separate correction session is opened."),
         lineage,
     )
 
@@ -1322,7 +1322,7 @@ def published_correction_review_recommendation(issue: int, workflow: list[dict[s
         return None
     verification = successful_step_output(review, "verify_layer")
     if not isinstance(verification, dict):
-        return blocked(issue, review, "Manca l'output verificato della review precedente alla correzione pubblicata.")
+        return blocked(issue, review, "The verified review output before the published correction is missing.")
     state, branch, head, commits = review_state(workspace, verification)
     if state == "advanced":
         remote_oid = publication[1]["remote_oid"]
@@ -1337,8 +1337,8 @@ def published_correction_review_recommendation(issue: int, workflow: list[dict[s
             )
     return blocked(
         issue, publication[0],
-        "La correzione pubblicata non coincide con un avanzamento verificabile del branch locale: "
-        "recuperare il branch prima di ripetere la review.",
+        "The published correction does not match a verifiable advance of the local branch: "
+        "recover the branch before repeating the review.",
     )
 
 
@@ -1352,7 +1352,7 @@ def reviewed_correction_recommendation(issue: int, workflow: list[dict[str, Any]
     source = latest_implementation(workflow, layer_id)
     report = refreshed_implementation_report(workspace, issue, source) if source else None
     if source is None or report is None:
-        return blocked(issue, review, "Non è disponibile un report di implementazione aggiornabile per la correzione richiesta.")
+        return blocked(issue, review, "No updatable implementation report is available for the requested correction.")
     branch = report.get("branch")
     if not isinstance(branch, str) or current_branch(workspace) != branch:
         return None
@@ -1367,7 +1367,7 @@ def reviewed_correction_recommendation(issue: int, workflow: list[dict[str, Any]
                     if item.get("branch") == branch and item.get("remote_oid") == oid]
     locally_unpublished = not has_successful_entry(source, "publish_branch")
     if not publications and not locally_unpublished:
-        return blocked(issue, review, "La review corrente non corrisponde a una pubblicazione registrata del branch.")
+        return blocked(issue, review, "The current review does not match a recorded publication of the branch.")
     prior = inherited_implementation_instructions(review, workflow)
     return correction_recommendation(
         issue, source, workspace, correction_instructions, layer, review, report,
@@ -1386,7 +1386,7 @@ def stale_stacked_children(issue: int, current: dict[str, Any], workspace: Path,
         return None
     child, problem, _ = layer_branch(workspace, issue, workflow, ordered, sequence + 1)
     if problem or not child:
-        return blocked(issue, current, problem or "Il branch figlio del layer corretto non è risolvibile.")
+        return blocked(issue, current, problem or "The corrected layer's child branch cannot be resolved.")
     if subprocess.run(
         ["git", "-C", str(workspace), "merge-base", "--is-ancestor", branch, child],
         capture_output=True, text=True, check=False,
@@ -1403,8 +1403,8 @@ def stale_stacked_children(issue: int, current: dict[str, Any], workspace: Path,
             f'$acme-recipe-rebase-and-republish-github-stack issue="{issue}" '
             'publication_authorized="<true|false>"'
         ),
-        "reason": (f"Il layer {branch} è avanzato dopo una correzione pubblicata, ma il figlio {child} "
-                   "non contiene il nuovo OID. Ribasare e ripubblicare la catena con la procedura 04r prima delle review."),
+        "reason": (f"Layer {branch} advanced after a published correction, but child {child} "
+                   "does not contain the new OID. Rebase and republish the chain with procedure 04r before reviews."),
     }
 
 
@@ -1422,13 +1422,13 @@ def trunk_branch(workspace: Path) -> tuple[str | None, list[str], str | None]:
         result = subprocess.run(["git", "-C", str(workspace), "show-ref", "--verify", "--quiet",
                                  f"refs/heads/{trunk}"], check=False)
         if result.returncode != 0:
-            return None, [], f"Il trunk configurato per il contesto {data.get('context', '')} ({trunk}) non esiste come branch locale."
+            return None, [], f"The trunk configured for context {data.get('context', '')} ({trunk}) does not exist as a local branch."
         return trunk, [], None
     for candidate in ("master", "main"):
         result = subprocess.run(["git", "-C", str(workspace), "show-ref", "--verify", "--quiet", f"refs/heads/{candidate}"], check=False)
         if result.returncode == 0:
-            return candidate, [f"Contesto worktree non risolvibile: usato il fallback legacy {candidate}."], None
-    return "master", ["Contesto worktree non risolvibile: usato il fallback legacy master, che non esiste localmente."], None
+            return candidate, [f"Worktree context cannot be resolved: using legacy fallback {candidate}."], None
+    return "master", ["Worktree context cannot be resolved: using legacy fallback master, which does not exist locally."], None
 
 
 def stacked_sessions(workflow: list[dict[str, Any]], layer_id: str, phase: str) -> list[dict[str, Any]]:
@@ -1451,12 +1451,12 @@ def layer_branch(workspace: Path, issue: int, workflow: list[dict[str, Any]], or
     layer = ordered[sequence]
     implementation = latest_layer_session(workflow, str(layer["id"]).upper(), "04")
     if implementation is None:
-        return None, f"Manca il checkpoint 04 del layer {layer['id']}.", []
+        return None, f"The 04 checkpoint for layer {layer['id']} is missing.", []
     branch = recorded_branch(implementation)
     if branch:
         return branch, None, []
     if sequence == 0:
-        return None, f"Il checkpoint 04 del layer {layer['id']} non registra il branch implementato.", []
+        return None, f"The 04 checkpoint for layer {layer['id']} does not record the implemented branch.", []
     parent, problem, inherited_warnings = layer_branch(workspace, issue, workflow, ordered, sequence - 1)
     if problem or not parent:
         return None, problem, inherited_warnings
@@ -1518,7 +1518,7 @@ def retry_interrupted_stacked_review(issue: int, breakdown_session: dict[str, An
          "work_specification": json.dumps({**layer, "id": layer_id}, ensure_ascii=False, sort_keys=True),
          "review_artifact_name": f"issue-{issue}-review.md", "previous_review": previous_review,
          "implementation_instructions": instructions}, [],
-        "La review precedente è stata salvata ma non finalizzata; ripeterla in una nuova sessione.", lineage)
+        "The previous review was saved but not finalized; repeat it in a new session.", lineage)
 
 
 def republish_review_recommendation(issue: int, breakdown_session: dict[str, Any], workflow: list[dict[str, Any]],
@@ -1560,10 +1560,10 @@ def republish_review_recommendation(issue: int, breakdown_session: dict[str, Any
             continue
         branch, problem, warnings = layer_branch(workspace, issue, workflow, ordered, sequence)
         if problem or not branch:
-            return blocked(issue, republish, with_stack_warnings(problem or "Il branch ripubblicato non è risolvibile.", warnings))
+            return blocked(issue, republish, with_stack_warnings(problem or "The republished branch cannot be resolved.", warnings))
         stack, problem, stack_warnings = implementation_stack_layer(workspace, issue, branch)
         if problem or not stack:
-            return blocked(issue, republish, with_stack_warnings(problem or "Lo stack ripubblicato non è verificabile.", warnings + stack_warnings))
+            return blocked(issue, republish, with_stack_warnings(problem or "The republished stack cannot be verified.", warnings + stack_warnings))
         instructions = inherited_implementation_instructions(review, workflow) if review else ""
         if not instructions:
             implementation = latest_layer_session(workflow, layer_id, "04")
@@ -1587,7 +1587,7 @@ def republish_review_recommendation(issue: int, breakdown_session: dict[str, Any
             lineage["analysis_session"] = analysis
         return recommendation(issue, republish, "acme-recipe-05-review-github-issue",
             layer_session_name(issue, breakdown_session["workflow_attempt"], layer_id, "05", "review", attempt), inputs, [],
-            "Il layer è stato ripubblicato dopo un rebase; ripetere la review sul nuovo OID.", lineage)
+            "The layer was republished after a rebase; repeat the review on the new OID.", lineage)
     return None
 
 
@@ -1607,7 +1607,7 @@ def single_republish_review_recommendation(issue: int, workflow: list[dict[str, 
         return None
     branch, remote_oid = receipt.get("branch"), receipt.get("remote_oid")
     if not isinstance(branch, str) or not branch or not isinstance(remote_oid, str) or not remote_oid:
-        return blocked(issue, republish, "Il checkpoint 04r non identifica branch e OID ripubblicato.")
+        return blocked(issue, republish, "The 04r checkpoint does not identify a branch and republished OID.")
     current_publication = next(
         (item for item in published_layers(workspace, issue) if item.get("branch") == branch), None,
     )
@@ -1633,12 +1633,12 @@ def single_republish_review_recommendation(issue: int, workflow: list[dict[str, 
     if head.returncode or head.stdout.strip() != remote_oid:
         return branch_recovery_required(
             issue, republish, workspace, branch,
-            "Il branch locale non coincide con l'OID ripubblicato registrato dal checkpoint 04r.",
+            "The local branch does not match the republished OID recorded by checkpoint 04r.",
         )
     stack, problem, warnings = implementation_stack_layer(workspace, issue, branch)
     if problem or not stack:
         return blocked(issue, republish, with_stack_warnings(
-            problem or "Lo stack ripubblicato non è verificabile.", warnings))
+            problem or "The republished stack cannot be verified.", warnings))
     implementation = max(
         (item for item in workflow if item["layer_id"] is None and item["phase"] == "04"),
         key=lambda item: (item["phase_attempt"], item.get("action") == "correction"),
@@ -1663,7 +1663,7 @@ def single_republish_review_recommendation(issue: int, workflow: list[dict[str, 
         next_session(issue, republish["workflow_attempt"], "05", "review", attempt),
         inputs, [],
         with_stack_warnings(
-            "Il branch single è stato ripubblicato dopo un rebase; ripetere la review sul nuovo OID.",
+            "The single branch was republished after a rebase; repeat the review on the new OID.",
             warnings,
         ),
         {"implementation_instructions": instructions},
@@ -1675,7 +1675,7 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
                    requested_recipe: str | None = None, correction_instructions: str = "") -> dict[str, Any]:
     layers = breakdown.get("layers", breakdown.get("items"))
     if not isinstance(layers, list) or len(layers) < 2:
-        return blocked(issue, breakdown_session, "La scomposizione stacked non contiene almeno due layer validi.")
+        return blocked(issue, breakdown_session, "The stacked breakdown does not contain at least two valid layers.")
     ordered = sorted((item for item in layers if isinstance(item, dict)), key=lambda item: item.get("sequence", -1))
     analysis = next((item["session"].get("session_name") for item in workflow
                      if item["phase"] == "02" and item["layer_id"] is None and item["session"].get("status") == "completed"), None)
@@ -1694,27 +1694,27 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
         publication_current = None
     if publication_current is not None:
         if publication_current["session"].get("status") != "completed":
-            return blocked(issue, publication_current, "La pubblicazione o il submit dello stack è attivo: recuperare prima la stessa sessione.")
+            return blocked(issue, publication_current, "Stack publication or submission is active; recover the same session first.")
         if publication_current["phase"] == "08":
             result = {
                 "schema_version": 1, "status": "workflow-completed", "issue": issue,
                 "current_session": publication_current["session"]["session_name"],
                 "recommended_recipe": None, "worklog_session_name": None,
                 "resolved_inputs": {}, "missing_inputs": [], "suggested_invocation": None,
-                "reason": "Il submit dello stack è concluso.",
+                "reason": "Stack submission is complete.",
             }
             if any(item["phase"] == "04r" for item in workflow):
-                result["warnings"] = ["Le pull request esistenti possono citare OID o misure superate dopo il rebase; aggiornarne eventualmente titolo e descrizione con la recipe 08."]
+                result["warnings"] = ["Existing pull requests may cite outdated OIDs or measurements after the rebase; update their titles and descriptions with recipe 08 if needed."]
             return result
         publication = successful_step_output(publication_current, "configure_upstreams")
         verification = verification_from_lineage(publication_current, workflow) or report_input(publication_current, "verification_report")
         return propose_submit(issue, publication_current, publication, verification, workspace, workflow) if publication and verification else blocked(
-            issue, publication_current, "Mancano publication_report o verification_report della recipe 07.")
+            issue, publication_current, "Recipe 07 publication_report or verification_report is missing.")
     for layer in ordered:
         layer_id = layer.get("id")
         sequence = layer.get("sequence")
         if not isinstance(layer_id, str) or not LAYER_RE.fullmatch(layer_id) or not isinstance(sequence, int):
-            return blocked(issue, breakdown_session, "La scomposizione stacked contiene un layer non valido.")
+            return blocked(issue, breakdown_session, "The stacked breakdown contains an invalid layer.")
         layer_id = layer_id.upper()
         implementation = latest_layer_session(workflow, layer_id, "04")
         if (implementation and implementation.get("action") == "correction"
@@ -1724,7 +1724,7 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
                 return unpublished_correction_recommendation(
                     issue, workflow, implementation, workspace, correction_instructions,
                     {**layer, "id": layer_id})
-            return blocked(issue, implementation, "La correzione del layer è attiva: recuperare prima la stessa sessione.")
+            return blocked(issue, implementation, "Layer correction is active; recover the same session first.")
         review = latest_layer_session(workflow, layer_id, "05")
         if review:
             if review["session"].get("status") == "completed":
@@ -1763,7 +1763,7 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
                                                       {**layer, "id": layer_id}, analysis)
             if retry:
                 return retry
-            return blocked(issue, review, "La review del layer è attiva: recuperare prima la stessa sessione.")
+            return blocked(issue, review, "Layer review is active; recover the same session first.")
         if implementation:
             if implementation["session"].get("status") != "completed":
                 if (requested_recipe == CORRECTION_RECIPE and implementation.get("action") in {"implement", "correction"}
@@ -1771,10 +1771,10 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
                     return unpublished_correction_recommendation(
                         issue, workflow, implementation, workspace, correction_instructions,
                         {**layer, "id": layer_id})
-                return blocked(issue, implementation, "L'implementazione del layer è attiva: recuperare prima la stessa sessione.")
+                return blocked(issue, implementation, "Layer implementation is active; recover the same session first.")
             branch, problem, recovery_warnings = layer_branch(workspace, issue, workflow, ordered, sequence)
             if problem or not branch:
-                return blocked(issue, implementation, with_stack_warnings(problem or "Il branch del layer non è risolvibile.", recovery_warnings))
+                return blocked(issue, implementation, with_stack_warnings(problem or "The layer branch cannot be resolved.", recovery_warnings))
             stack, problem, warnings = implementation_stack_layer(workspace, issue, branch)
             if problem and not local_branch_exists(workspace, branch):
                 return branch_recovery_required(
@@ -1799,20 +1799,20 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
                  "stack_layer": json.dumps(stack, ensure_ascii=False, sort_keys=True),
                  "work_specification": json.dumps({**layer, "id": layer_id}, ensure_ascii=False, sort_keys=True),
                  "review_artifact_name": f"issue-{issue}-review.md", "implementation_instructions": instructions},
-                {**layer, "id": layer_id}, with_stack_warnings("Il checkpoint 04 del layer è concluso.", recovery_warnings + warnings), analysis)
+                {**layer, "id": layer_id}, with_stack_warnings("The layer 04 checkpoint is complete.", recovery_warnings + warnings), analysis)
         expected = layer.get("existing_branch")
         if not isinstance(expected, str) or not expected:
             completed_branches: set[str] = set()
             for previous_sequence in range(sequence):
                 previous_branch, problem, _ = layer_branch(workspace, issue, workflow, ordered, previous_sequence)
                 if problem or not previous_branch:
-                    return blocked(issue, breakdown_session, problem or "Il branch di un layer precedente non è risolvibile.")
+                    return blocked(issue, breakdown_session, problem or "A previous layer branch cannot be resolved.")
                 completed_branches.add(previous_branch)
             parent = None
             if sequence > 0:
                 parent, problem, _ = layer_branch(workspace, issue, workflow, ordered, sequence - 1)
                 if problem or not parent:
-                    return blocked(issue, breakdown_session, problem or "Il branch del layer precedente non è risolvibile.")
+                    return blocked(issue, breakdown_session, problem or "The previous layer branch cannot be resolved.")
             for candidate in issue_branches(workspace, issue):
                 if candidate in completed_branches:
                     continue
@@ -1830,15 +1830,15 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
                     ),
                     {"issue": str(issue), "layer": json.dumps({**layer, "id": layer_id}, ensure_ascii=False, sort_keys=True),
                      "branch": expected}, {**layer, "id": layer_id},
-                    "Esiste un layer implementato senza checkpoint 04: adottarlo esplicitamente.", analysis)
+                    "An implemented layer exists without a 04 checkpoint; adopt it explicitly.", analysis)
         parent = None
         if sequence > 0:
             parent, problem, _ = layer_branch(workspace, issue, workflow, ordered, sequence - 1)
             if problem or not parent:
-                return blocked(issue, breakdown_session, problem or "Manca il branch del layer precedente.")
+                return blocked(issue, breakdown_session, problem or "The previous layer branch is missing.")
         trunk, _, trunk_problem = trunk_branch(workspace)
         if trunk_problem or not trunk:
-            return blocked(issue, breakdown_session, trunk_problem or "Manca il trunk configurato.")
+            return blocked(issue, breakdown_session, trunk_problem or "The configured trunk is missing.")
         inputs = {"issue": str(issue), "layer": json.dumps({**layer, "id": layer_id}, ensure_ascii=False, sort_keys=True),
                   "base_branch": trunk}
         if sequence > 0:
@@ -1852,16 +1852,16 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
                 issue, breakdown_session["workflow_attempt"], layer_id, "04", "implement",
                 next_layer_phase_attempt(workflow, layer_id, "04"),
             ), inputs,
-            {**layer, "id": layer_id}, "È il primo layer stacked non implementato.", analysis, developer_instructions)
+            {**layer, "id": layer_id}, "This is the first unimplemented stacked layer.", analysis, developer_instructions)
     if completed_submit_for_correction is not None:
         return blocked(
             issue, completed_submit_for_correction,
-            "La correzione richiesta non è applicabile a un layer verificato sul branch corrente.",
+            "The requested correction does not apply to a layer verified on the current branch.",
         )
     last_review = latest_layer_session(workflow, str(ordered[-1].get("id", "")).upper(), "05")
     verification = successful_step_output(last_review, "verify_layer") if last_review else None
     if verification is None:
-        return blocked(issue, breakdown_session, "Manca l'output verificato della review dell'ultimo layer stacked.")
+        return blocked(issue, breakdown_session, "The verified review output for the last stacked layer is missing.")
     state, branch, head, commits = review_state(workspace, verification)
     if state == "advanced":
         return repeat_review(
@@ -1869,7 +1869,7 @@ def report_stacked(issue: int, breakdown_session: dict[str, Any], workflow: list
             {**ordered[-1], "id": str(ordered[-1].get("id", "")).upper()},
         )
     if state != "current":
-        return blocked(issue, last_review, "Il branch è stato riscritto o non è più verificabile dopo la review.")
+        return blocked(issue, last_review, "The branch was rewritten or can no longer be verified after review.")
     return propose_push(issue, last_review, verification, workflow)
 
 
@@ -1885,7 +1885,7 @@ def report_completed(issue: int, current: dict[str, Any], workflow: list[dict[st
     if phase == "02":
         analysis = artifact(session_dir, f"issue-{issue}-analysis.json")
         if not analysis:
-            return blocked(issue, current, "Manca l'artefatto di analisi pronto della fase 02.")
+            return blocked(issue, current, "The ready phase 02 analysis artifact is missing.")
         name = next_session(issue, workflow_attempt, "03", "breakdown")
         return recommendation(
             issue, current, "acme-recipe-03-breakdown-github-issue", name,
@@ -1894,7 +1894,7 @@ def report_completed(issue: int, current: dict[str, Any], workflow: list[dict[st
     if phase == "03":
         breakdown_path = artifact(session_dir, f"issue-{issue}-breakdown.json")
         if not breakdown_path:
-            return blocked(issue, current, "Manca l'artefatto di scomposizione della fase 03.")
+            return blocked(issue, current, "The phase 03 breakdown artifact is missing.")
         breakdown = read_json(Path(breakdown_path))
         mode = breakdown.get("mode")
         if mode == "single":
@@ -1905,8 +1905,8 @@ def report_completed(issue: int, current: dict[str, Any], workflow: list[dict[st
                 branch, commit = evidence
                 return blocked(
                     issue, current,
-                    f"Implementazione già presente senza checkpoint 04: branch {branch}, commit {commit}. "
-                    "Recuperare il journal runtime della recipe 04 o registrare il checkpoint prima di proseguire.",
+                    f"Implementation already exists without a 04 checkpoint: branch {branch}, commit {commit}. "
+                    "Recover the recipe 04 runtime journal or record the checkpoint before continuing.",
                 )
             name = next_session(issue, workflow_attempt, "04", "implement")
             return recommendation(
@@ -1916,8 +1916,8 @@ def report_completed(issue: int, current: dict[str, Any], workflow: list[dict[st
                 session_input_extra={"developer_instructions": developer_instructions} if developer_instructions else None,
             )
         if mode == "epic":
-            return blocked(issue, current, "L'epic richiede la selezione della prima sub-issue non completata.")
-        return blocked(issue, current, "La scomposizione non dichiara una modalità single o epic.")
+            return blocked(issue, current, "The epic requires selection of the first incomplete sub-issue.")
+        return blocked(issue, current, "The breakdown does not declare single or epic mode.")
     if phase == "04":
         layer, problem, warnings = implementation_stack_layer(workspace, issue)
         if problem:
@@ -1942,25 +1942,25 @@ def report_completed(issue: int, current: dict[str, Any], workflow: list[dict[st
                 "stack_layer": json.dumps(layer, ensure_ascii=False, sort_keys=True),
                 "review_artifact_name": f"issue-{issue}-review.md",
                 "implementation_instructions": instructions,
-            }, [], with_stack_warnings("La precedente recipe è conclusa e il suo artefatto è disponibile.", warnings),
+            }, [], with_stack_warnings("The previous recipe is complete and its artifact is available.", warnings),
         )
     if phase == "05":
         verification = successful_step_output(current, "verify_layer")
         if verification is None:
-            return blocked(issue, current, "Manca l'output verificato della recipe 05.")
+            return blocked(issue, current, "The verified recipe 05 output is missing.")
         state, branch, head, commits = review_state(workspace, verification)
         if state == "advanced":
             return repeat_review(issue, current, verification, branch, head, commits, workflow, workspace)
         if state != "current":
-            return blocked(issue, current, "Il branch è stato riscritto o non è più verificabile dopo la review.")
+            return blocked(issue, current, "The branch was rewritten or can no longer be verified after review.")
         return propose_push(issue, current, verification, workflow)
     if phase == "06":
         verification = successful_step_output(current, "verify_epic")
-        return propose_push(issue, current, verification, workflow) if verification else blocked(issue, current, "Manca l'output accepted della recipe 06.")
+        return propose_push(issue, current, verification, workflow) if verification else blocked(issue, current, "The accepted recipe 06 output is missing.")
     if phase == "07":
         publication = successful_step_output(current, "configure_upstreams")
         verification = verification_from_lineage(current, workflow) or report_input(current, "verification_report")
-        return propose_submit(issue, current, publication, verification, workspace, workflow) if publication and verification else blocked(issue, current, "Mancano publication_report o verification_report della recipe 07.")
+        return propose_submit(issue, current, publication, verification, workspace, workflow) if publication and verification else blocked(issue, current, "Recipe 07 publication_report or verification_report is missing.")
     if phase == "08":
         return {
             "schema_version": 1,
@@ -1972,9 +1972,9 @@ def report_completed(issue: int, current: dict[str, Any], workflow: list[dict[st
             "resolved_inputs": {},
             "missing_inputs": [],
             "suggested_invocation": None,
-            "reason": "Il submit dello stack è concluso.",
+            "reason": "Stack submission is complete.",
         }
-    return blocked(issue, current, "La fase conclusa non ha una recipe successiva definita.")
+    return blocked(issue, current, "The completed phase has no defined next recipe.")
 
 
 def with_stack_warnings(reason: str, warnings: list[str]) -> str:
@@ -1983,7 +1983,7 @@ def with_stack_warnings(reason: str, warnings: list[str]) -> str:
 
 def recommendation(issue: int, current: dict[str, Any], recipe: str, session_name: str,
                    resolved_inputs: dict[str, str], missing_inputs: list[str],
-                   reason: str = "La precedente recipe è conclusa e il suo artefatto è disponibile.",
+                   reason: str = "The previous recipe is complete and its artifact is available.",
                    session_input_extra: dict[str, Any] | None = None) -> dict[str, Any]:
     inputs = dict(resolved_inputs)
     inputs["worklog_session_name"] = session_name
@@ -2047,8 +2047,8 @@ def branch_recovery_required(issue: int, current: dict[str, Any], workspace: Pat
         "missing_inputs": [],
         "suggested_invocation": invocation,
         "reason": (
-            "Il branch registrato dalla recipe non è disponibile in uno stack locale coerente. "
-            f"Eseguire il comando di recupero e poi rilanciare il report. Dettaglio: {reason}"
+            "The branch recorded by the recipe is not available in a consistent local stack. "
+            f"Run the recovery command, then rerun the report. Detail: {reason}"
         ),
     }
 
@@ -2066,7 +2066,7 @@ def published_branch_recovery(issue: int, current: dict[str, Any], workspace: Pa
         if not local_branch_exists(workspace, branch):
             return branch_recovery_required(
                 issue, current, workspace, branch,
-                f"Il branch pubblicato {branch} non esiste localmente (OID pubblicato {published_oid}).",
+                f"Published branch {branch} does not exist locally (published OID {published_oid}).",
             )
         contains = subprocess.run(
             ["git", "-C", str(workspace), "merge-base", "--is-ancestor", published_oid, branch],
@@ -2075,7 +2075,7 @@ def published_branch_recovery(issue: int, current: dict[str, Any], workspace: Pa
         if not contains:
             return branch_recovery_required(
                 issue, current, workspace, branch,
-                f"Il branch locale {branch} non contiene l'OID pubblicato {published_oid}; è richiesto il recupero dal remote.",
+                f"Local branch {branch} does not contain published OID {published_oid}; recovery from the remote is required.",
             )
     return None
 
@@ -2166,9 +2166,9 @@ def stack_rebase_required(issue: int, current: dict[str, Any], workspace: Path) 
             'publication_authorized="<true|false>"'
         ),
         "reason": (
-            f"Il trunk {trunk} è avanzato a {trunk_oid} dopo la pubblicazione del layer {branch} "
-            f"(base {base}). Usare acme-recipe-rebase-and-republish-github-stack per simulare il rebase o, "
-            "con autorizzazione esplicita, ribasare, ripubblicare e registrare lo stack."
+            f"Trunk {trunk} advanced to {trunk_oid} after publication of layer {branch} "
+            f"(base {base}). Use acme-recipe-rebase-and-republish-github-stack to simulate the rebase or, "
+            "with explicit authorization, rebase, republish and record the stack."
         ),
     }
 
@@ -2235,7 +2235,7 @@ def stack_republish_required(issue: int, current: dict[str, Any], workspace: Pat
         "worklog_session_name": current["session"]["session_name"],
         "resolved_inputs": {"issue": str(issue)}, "missing_inputs": ["publication_authorized"],
         "suggested_invocation": f'$acme-recipe-resume-github-issue-workflow issue="{issue}" publication_authorized="<publication_authorized>"',
-        "reason": "Lo stack remoto è stato riscritto dopo il rebase ma i patch-id coincidono; registrare la ripubblicazione prima di proseguire.",
+        "reason": "The remote stack was rewritten after the rebase, but patch IDs match; record the republication before continuing.",
     }
 
 
@@ -2250,7 +2250,7 @@ def unreconciled_published_rewrite(issue: int, workspace: Path) -> str | None:
         if remote_exists and subprocess.run(
                 ["git", "-C", str(workspace), "merge-base", "--is-ancestor", layer["remote_oid"], remote_ref],
                 capture_output=True, text=True, check=False).returncode:
-            return f"Il remote del layer {layer['branch']} è stato riscritto e non è riconciliabile con i checkpoint pubblicati."
+            return f"The remote for layer {layer['branch']} was rewritten and cannot be reconciled with the published checkpoints."
     return None
 
 
@@ -2277,7 +2277,7 @@ def stack_trunk_warnings(workspace: Path, configured_trunk: str) -> list[str]:
         return []
     if not isinstance(stacks, list):
         return []
-    return [f"Stack dichiara il trunk {trunk}, diverso dal trunk configurato {configured_trunk}."
+    return [f"Stack declares trunk {trunk}, different from configured trunk {configured_trunk}."
             for stack in stacks if isinstance(stack, dict)
             for trunk in [stack.get("trunk", {}).get("branch") if isinstance(stack.get("trunk"), dict) else None]
             if isinstance(trunk, str) and trunk and trunk != configured_trunk]
@@ -2316,8 +2316,8 @@ def new_workflow_report(issue: int, requested_recipe: str | None,
             "resolved_inputs": resolved_inputs,
             "missing_inputs": [],
             "suggested_invocation": suggested_invocation,
-            "reason": ("La recipe 00 pending che ha creato la issue è collegata al primo tentativo del workflow."
-                       if creation_session else "Non esistono sessioni locali: viene aperto il primo tentativo del workflow."),
+            "reason": ("The pending recipe 00 that created the issue is linked to the first workflow attempt."
+                       if creation_session else "No local sessions exist; the first workflow attempt is opened."),
         }
     return {
         "schema_version": 1,
@@ -2330,8 +2330,8 @@ def new_workflow_report(issue: int, requested_recipe: str | None,
         "missing_inputs": [],
         "suggested_invocation": None,
         "reason": (
-            "Non esistono sessioni locali per questa issue. Le recipe 03-06 richiedono gli "
-            "artefatti delle fasi precedenti; avviare prima la recipe 01 o 02."
+            "No local sessions exist for this issue. Recipes 03-06 require artifacts "
+            "from earlier phases; start recipe 01 or 02 first."
         ),
     }
 
@@ -2339,17 +2339,17 @@ def new_workflow_report(issue: int, requested_recipe: str | None,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("report", "migrate"))
-    parser.add_argument("--issue", required=True, help="Numero della issue, con # opzionale, oppure pending")
-    parser.add_argument("--issue-number", default="", help="Numero reale quando --issue è pending")
-    parser.add_argument("--requested-recipe", help="Recipe che il runtime sta pianificando")
-    parser.add_argument("--developer-instructions", default="", help="Vincoli iniziali dello sviluppatore")
+    parser.add_argument("--issue", required=True, help="Issue number, optionally prefixed with #, or pending")
+    parser.add_argument("--issue-number", default="", help="Actual number when --issue is pending")
+    parser.add_argument("--requested-recipe", help="Recipe being planned by the runtime")
+    parser.add_argument("--developer-instructions", default="", help="Initial developer constraints")
     parser.add_argument("--workspace-mode", default="", choices=("", "current", "isolated"),
-                        help="Modalità workspace dichiarata dal coordinatore; il boilerplate la conserva fuori dal resolver")
-    parser.add_argument("--correction-instructions", default="", help="Correzioni esplicite da applicare al branch non pubblicato")
-    parser.add_argument("--new-workflow-attempt", default="", help='"true" per aprire un nuovo attempt della fase richiesta')
+                        help="Workspace mode declared by the coordinator; the boilerplate keeps it outside the resolver")
+    parser.add_argument("--correction-instructions", default="", help="Explicit corrections to apply to the unpublished branch")
+    parser.add_argument("--new-workflow-attempt", default="", help='"true" to open a new attempt of the requested phase')
     parser.add_argument("--supersede-published", default="",
-                        help='"true" per superare esplicitamente effetti remoti già registrati')
-    parser.add_argument("--reason", default="", help="Motivo obbligatorio per un nuovo workflow attempt")
+                        help='"true" to explicitly override previously recorded remote effects')
+    parser.add_argument("--reason", default="", help="Required reason for a new workflow attempt")
     args = parser.parse_args()
     pending = args.issue.strip() == "pending"
     if pending:
@@ -2374,7 +2374,7 @@ def main() -> int:
             fail('migrate requires a numeric issue, not "pending"')
         moved = moved_creation_sessions(workspace, issue, roots)
         if len(moved) != 1:
-            fail(f"la migrazione richiede una sola sessione 00 sotto issue-{issue}/attempt-01")
+            fail(f"migration requires exactly one 00 session under issue-{issue}/attempt-01")
         normalized = normalize_moved_creation(moved[0]["path"], issue)
         print(json.dumps({"schema_version": 1, "status": "migrated", "issue": issue,
                           "session_name": normalized["session_name"]}, ensure_ascii=False, indent=2, sort_keys=True))
@@ -2396,12 +2396,12 @@ def main() -> int:
         moved = moved_creation_sessions(workspace, issue, roots)
         if len(creations) > 1:
             current = {"session": {"session_name": None}}
-            result = blocked(issue, current, f"Più recipe 00 pending registrano la creazione della issue #{issue}; indicare una sessione specifica.")
+            result = blocked(issue, current, f"Multiple pending recipe 00 sessions record creation of issue #{issue}; specify a session.")
             print(json.dumps(add_warnings(result, context_warnings), ensure_ascii=False, indent=2, sort_keys=True))
             return 0
         if len(moved) > 1:
             current = {"session": {"session_name": None}}
-            result = blocked(issue, current, f"Più sessioni 00 già spostate registrano la creazione della issue #{issue}.")
+            result = blocked(issue, current, f"Multiple already moved 00 sessions record creation of issue #{issue}.")
             print(json.dumps(add_warnings(result, context_warnings), ensure_ascii=False, indent=2, sort_keys=True))
             return 0
         if creations:
@@ -2423,7 +2423,7 @@ def main() -> int:
         if pending:
             if not moved:
                 current = {"session": {"session_name": None}}
-                reason = f"Nessuna recipe 00 conclusa in issue-pending registra la creazione della issue #{issue}."
+                reason = f"No completed recipe 00 under issue-pending records creation of issue #{issue}."
                 result = blocked(issue, current, reason)
             else:
                 result = new_workflow_report(
@@ -2437,7 +2437,7 @@ def main() -> int:
     if args.new_workflow_attempt == "true" and args.requested_recipe == "acme-recipe-03-breakdown-github-issue":
         current = latest_phase(workflow)
         result = (new_breakdown_attempt(issue, workflow, candidates, args.reason.strip()) if args.reason.strip()
-                  else blocked(issue, current, "Il motivo è obbligatorio per aprire un nuovo workflow attempt."))
+                  else blocked(issue, current, "A reason is required to open a new workflow attempt."))
         print(json.dumps(add_warnings(result, context_warnings), ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     if args.new_workflow_attempt == "true" and args.requested_recipe in NEW_WORKFLOW_RECIPES:
@@ -2446,7 +2446,7 @@ def main() -> int:
             issue, issue_root, workflow, candidates, args.requested_recipe,
             args.developer_instructions, args.reason.strip(), args.supersede_published == "true",
         ) if args.reason.strip() else blocked(
-            issue, current, "Il motivo è obbligatorio per tornare a una fase precedente."))
+            issue, current, "A reason is required to return to an earlier phase."))
         print(json.dumps(add_warnings(result, context_warnings), ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     current = latest_phase(workflow)
@@ -2498,7 +2498,7 @@ def main() -> int:
                     else:
                         result = blocked(
                             issue, active_correction,
-                            "La correzione è attiva: recuperare prima la stessa sessione.",
+                            "Correction is active; recover the same session first.",
                         )
                     print(json.dumps(add_warnings(result, context_warnings),
                                      ensure_ascii=False, indent=2, sort_keys=True))
@@ -2543,15 +2543,15 @@ def main() -> int:
             result = unpublished_correction_recommendation(
                 issue, workflow, current, workspace, args.correction_instructions)
         else:
-            reason = "L'ultimo checkpoint della sessione è fallito: recuperare prima piano e journal runtime della stessa recipe." if failed else "La sessione è attiva: recuperare prima piano e journal runtime della stessa recipe."
+            reason = "The session's last checkpoint failed; recover the same recipe's plan and runtime journal first." if failed else "The session is active; recover the same recipe's plan and runtime journal first."
             result = blocked(issue, current, reason)
     elif status == "abandoned":
         result = blocked(
             issue, current,
-            "Tutte le sessioni dell'attempt corrente sono abbandonate: aprire esplicitamente un nuovo workflow attempt.",
+            "All sessions in the current attempt are abandoned; explicitly open a new workflow attempt.",
         )
     else:
-        result = blocked(issue, current, "Lo stato della sessione non è riconosciuto.")
+        result = blocked(issue, current, "The session state is not recognized.")
     print(json.dumps(add_warnings(result, context_warnings), ensure_ascii=False, indent=2, sort_keys=True))
     return 0
 

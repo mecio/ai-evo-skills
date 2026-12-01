@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-report-github-issue-work-summary
-description: Consolida worklog e stato Git locale di una issue in un riepilogo conclusivo verificabile.
+description: Consolidate an issue worklog and local Git state into a verifiable final summary.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Riepilogo del lavoro locale su una issue
+# Summarize local issue work
 
 ## Purpose
 
-Aggregare gli esiti già registrati nell'attempt corrente e verificare se il target del profilo supervisor è stato
-raggiunto, senza rivalutare l'implementazione e senza produrre effetti remoti.
+Aggregate outcomes recorded in the current attempt and check whether the supervisor profile's target has been met, without reassessing implementation or producing remote effects.
 
 ## Interface
 
@@ -23,32 +22,25 @@ execution-policy:
   network: disabled
   capabilities: [acme.workflow-summary]
 inputs:
-  issue: { required: true, description: "Numero della issue da riepilogare." }
-  profile: { default: "supervised-local", description: "Profilo supervisor che definisce il target conclusivo." }
+  issue: { required: true, description: "Issue number to summarize." }
+  profile: { default: "supervised-local", description: "Supervisor profile defining the final target." }
 ```
 
 ## Procedure
 
-Dalla root della checkout esegui
-`.ai-evo-prj/scripts/acme-supervisor-github-issue-workflow summarize --issue '<issue>' --profile '<profile>'`
-e restituisci invariato il JSON prodotto. Il comando legge l'attempt più recente, verifica i digest degli output
-usati, aggrega implementazione, review, commit, test, limiti e decisioni aperte e confronta l'ultimo commit con la
-HEAD della worktree registrata. Per un profilo remoto verifica anche pubblicazione dello stack e ricevute delle PR,
-includendo nel riepilogo soltanto PR confermate come draft e verificate. Segnala separatamente gli effetti remoti.
+From the checkout root, run `.ai-evo-prj/scripts/acme-supervisor-github-issue-workflow summarize --issue '<issue>' --profile '<profile>'` and return its JSON unchanged. The command reads the latest attempt, verifies hashes of used outputs, aggregates implementation, review, commits, tests, limits, and open decisions, and compares the last commit with the recorded worktree HEAD. For a remote profile, it also verifies stack publication and PR receipts, including only PRs confirmed and verified as draft. Report remote effects separately.
 
 ## Expected output
 
-JSON conforme a [references/output.schema.json](references/output.schema.json), incluso il riepilogo Markdown nel
-campo `report`.
+JSON matching [references/output.schema.json](references/output.schema.json), including a Markdown summary in `report`.
 
 ## Constraints
 
-Non modifica worklog, codice o Git e non accede alla rete.
+Do not change worklogs, code, or Git or access the network.
 
 ## Success criteria
 
-Il risultato distingue `completed-local`, `completed-draft-prs`, requisiti mancanti, decisioni aperte e violazioni
-della policy selezionata.
+The result distinguishes `completed-local`, `completed-draft-prs`, missing requirements, open decisions, and violations of the selected policy.
 
 ## Examples
 

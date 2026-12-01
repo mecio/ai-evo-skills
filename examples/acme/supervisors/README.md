@@ -1,44 +1,25 @@
-# Supervisor del workflow issue
+# Issue workflow supervisor
 
-Il supervisor coordina il workflow di una issue applicando una policy dichiarativa ai campi strutturati prodotti
-da `acme-cmd-report-github-issue-workflow`. Non interpreta `suggested_invocation`, non sostituisce la logica delle
-recipe e non deduce autorizzazioni mancanti.
+The supervisor coordinates an issue workflow by applying declarative policy to structured fields from `acme-cmd-report-github-issue-workflow`. It does not interpret `suggested_invocation`, replace recipe logic, or infer missing authorization.
 
-`config.yaml` contiene invarianti, stati e regole comuni. I file sotto `profiles/` descrivono invece il target,
-gli effetti ammessi e il comportamento da applicare a ciascuna recipe. La policy specifica della recipe prevale
-sul blocco `default`, ma non può ampliare gli effetti ammessi dalla configurazione generale.
+`config.yaml` defines shared invariants, states, and rules. Files under `profiles/` describe the target, allowed effects, and behavior for each recipe. Recipe-specific policy takes precedence over `default`, but cannot expand the effects allowed by the general configuration.
 
-Il profilo iniziale `supervised-local` porta la issue fino a implementazione verificata, commit locale e worktree
-pulita. Esegue la recipe 04 con `publish_branch: "false"` e termina prima delle recipe 07 e 08. Ogni esecuzione
-acquisisce un'assegnazione esclusiva per issue, procede in modalità run-to-pause e conserva
-il riepilogo conclusivo sotto `.ai-evo-work/issue-<n>/supervisor/runs/run-<nnn>/`.
-Il boilerplate non impone resoconti o publisher specifici del progetto. Dopo un esito conclusivo, un progetto può
-collegare un publisher accessorio secondo il contratto descritto in `../post-workflow-publishers.md`; il suo eventuale
-fallimento non cambia l'esito già verificato del workflow.
+The initial `supervised-local` profile brings the issue through verified implementation, a local commit, and a clean worktree. It runs recipe 04 with `publish_branch: "false"` and stops before recipes 07 and 08. Each run acquires an exclusive assignment per issue, proceeds in run-to-pause mode, and stores its final summary under `.ai-evo-work/issue-<n>/supervisor/runs/run-<nnn>/`. The boilerplate does not require project-specific reports or publishers. After a final outcome, a project may attach an accessory publisher under the contract in `../post-workflow-publishers.md`; its failure does not alter the already verified workflow outcome.
 
-Il profilo `supervised-draft-prs`, quando selezionato esplicitamente, abilita i push delle recipe 04, pubblica lo
-stack verificato con la recipe 07 e crea o aggiorna le stacked PR in draft con la recipe 08. La selezione esplicita
-del profilo autorizza `publication_authorized` e `submit_authorized`; restano vietati force push, conversione
-ready-for-review, merge e ogni effetto remoto non dichiarato. Dopo la verifica delle PR draft il supervisor si
-ferma con outcome `completed-draft-prs`.
+When explicitly selected, `supervised-draft-prs` enables pushes in recipe 04, publishes the verified stack with recipe 07, and creates or updates draft stacked PRs with recipe 08. Explicit profile selection authorizes `publication_authorized` and `submit_authorized`. Force pushes, ready-for-review conversion, merges, and undeclared remote effects remain prohibited. After draft PR verification, the supervisor stops with outcome `completed-draft-prs`.
 
-L'assegnazione corrente è dichiarata in `.ai-evo-work/issue-<n>/supervisor/state.json`; i dettagli immutabili e
-la storia sono sotto `runs/run-<nnn>/assignment.json`. Non esiste scadenza automatica: un supervisor deve
-rilasciare esplicitamente l'assegnazione prima di restituire il controllo. Dopo un crash, un operatore porta
-manualmente l'assegnazione da `active` a `interrupted`; soltanto allora un'altra AI, anche su un PC diverso, può
-creare il run successivo. Ogni ripresa crea sempre un nuovo `run-<nnn>`, anche quando il nome dell'AI coincide.
+The current assignment is recorded in `.ai-evo-work/issue-<n>/supervisor/state.json`; immutable details and history are under `runs/run-<nnn>/assignment.json`. There is no automatic expiration: a supervisor must explicitly release its assignment before returning control. After a crash, an operator manually changes the assignment from `active` to `interrupted`. Only then can another AI, even on a different computer, create the next run. Every resumption creates a new `run-<nnn>`, even when the AI name is the same.
 
-Recupero manuale dopo un crash:
+Manual recovery after a crash:
 
 ```text
 acme-supervisor-github-issue-workflow interrupt --issue 1234 --assignment-id run-001 \
-  --interrupted-by mario --reason "Crash del PC durante la recipe 04"
+  --interrupted-by mario --reason "Computer crashed during recipe 04"
 ```
 
-Su PC differenti la directory `.ai-evo-work/issue-<n>` deve essere trasferita o condivisa integralmente prima
-della ripresa; due copie locali non sincronizzate non possono garantire un lock distribuito.
+On different computers, the entire `.ai-evo-work/issue-<n>` directory must be transferred or shared before resuming; unsynchronized local copies cannot provide a distributed lock.
 
-Avvio previsto:
+Expected invocation:
 
 ```text
 $acme-cmd-supervise-github-issue-workflow issue="1234" profile="supervised-local"

@@ -1,98 +1,69 @@
-# Recipe per issue GitHub
+# GitHub issue recipes
 
-Ogni recipe svolge una fase circoscritta e salva il risultato nel percorso relativo `.ai-evo-work/<worklog_session_name>/`. Lo sviluppatore legge l’artefatto conclusivo e sceglie la recipe successiva.
+Each recipe performs a bounded phase and saves its result under `.ai-evo-work/<worklog_session_name>/`. The developer reviews the final artifact and chooses the next recipe.
 
-## Flusso
+## Flow
 
-| Fase | Recipe | Quando usarla |
+| Phase | Recipe | When to use it |
 |---:|---|---|
-| 00 | `acme-recipe-00-design-github-issue` | Descrivere un problema e creare una nuova issue approvata. |
-| 01 | `acme-recipe-01-refine-github-issue` | Opzionale: migliorare una issue già esistente o appena creata. |
-| 02 | `acme-recipe-02-analyze-github-issue-code` | Analizzare issue, direttive e codice. |
-| 03 | `acme-recipe-03-breakdown-github-issue` | Decidere se l’issue resta unitaria, diventa epic o usa layer stacked. |
-| 04 | `acme-recipe-04-implement-github-issue` | Implementare una issue esecutiva e pubblicarne subito il branch stacked. |
-| 04 | `acme-recipe-04-implement-github-issue-correction` | Correggere esplicitamente un checkpoint di implementazione non ancora pubblicato. |
-| 05 | `acme-recipe-05-review-github-issue` | Revisionare il branch rispetto al parent dello stack. |
-| 06 | `acme-recipe-06-verify-github-epic-stack` | Solo epic: verificare l’insieme delle sub-issue completate. |
-| 07 | `acme-recipe-07-push-github-stack` | Su richiesta esplicita: ripubblicare e verificare lo stack completo dopo la review. |
-| 08 | `acme-recipe-08-submit-github-stack` | Su richiesta esplicita: creare o aggiornare in draft le pull request dello stack. |
-| raccordo | `acme-recipe-rebase-and-republish-github-stack` | Quando il trunk remoto o un layer parent è avanzato: simulare oppure, con autorizzazione esplicita, ribasare, ripubblicare e registrare i layer interessati. |
-| raccordo | `acme-recipe-resume-github-issue-workflow` | Quando il report richiede il recupero del branch pubblicato; non è una fase del flusso. |
+| 00 | `acme-recipe-00-design-github-issue` | Describe a problem and create an approved issue. |
+| 01 | `acme-recipe-01-refine-github-issue` | Optionally improve an existing or newly created issue. |
+| 02 | `acme-recipe-02-analyze-github-issue-code` | Analyze the issue, instructions, and code. |
+| 03 | `acme-recipe-03-breakdown-github-issue` | Decide whether the issue stays whole, becomes an epic, or uses stacked layers. |
+| 04 | `acme-recipe-04-implement-github-issue` | Implement an executable issue and immediately publish its stacked branch. |
+| 04 | `acme-recipe-04-implement-github-issue-correction` | Explicitly correct an implementation checkpoint that has not been published. |
+| 05 | `acme-recipe-05-review-github-issue` | Review the branch against its stack parent. |
+| 06 | `acme-recipe-06-verify-github-epic-stack` | For epics only: verify all completed sub-issues. |
+| 07 | `acme-recipe-07-push-github-stack` | On explicit request: republish and verify the full stack after review. |
+| 08 | `acme-recipe-08-submit-github-stack` | On explicit request: create or update draft pull requests for the stack. |
+| bridge | `acme-recipe-rebase-and-republish-github-stack` | When remote trunk or a parent layer has advanced: simulate, or with explicit authorization rebase, republish, and record affected layers. |
+| bridge | `acme-recipe-resume-github-issue-workflow` | When the report requires recovery of a published branch; this is not a workflow phase. |
 
-Un’issue non scomposta segue `00 → 02 → 03 → 04 → 05`; dopo il checkpoint `implement_issue` e prima del push può inserire una o più sessioni `04-correction`, poi prosegue con `05`. Una epic segue `00 → 02 → 03`, quindi `04 → 05` per ogni sub-issue nell’ordine delle dipendenze, e infine `06`; con autorizzazione esplicita può concludersi con `07 → 08`. Una issue `stacked` segue `00 → 02 → 03`, poi per ogni layer ordinato `adopt | (04 → 05, review persistita)` e può inserire `04-correction` nello stesso layer prima della pubblicazione.
+An unsplit issue follows `00 → 02 → 03 → 04 → 05`. After the `implement_issue` checkpoint and before the push, it may add one or more `04-correction` sessions, then continue with `05`. An epic follows `00 → 02 → 03`, then `04 → 05` for each sub-issue in dependency order, and finally `06`; with explicit authorization it may end with `07 → 08`. A `stacked` issue follows `00 → 02 → 03`, then for each ordered layer `adopt | (04 → 05, persisted review)`. It may add `04-correction` within the same layer before publication.
 
-## Attributi comuni
+## Common attributes
 
-Tutte le recipe ricevono questi attributi:
+All recipes receive these attributes:
 
-| Attributo | Uso |
+| Attribute | Purpose |
 |---|---|
-| `worklog_session_name` | Percorso relativo, umano e stabile della sessione sotto `.ai-evo-work/`. |
-| `worklog_session_input` | Oggetto JSON immutabile con gli input della fase; rende riproducibile il recupero. |
-| `command_executor` | Facoltativo; `current` usa l'AI che pianifica gli step AI e GitHub. Gli step che chiamano script locali con capability di progetto restano su Claude. |
+| `worklog_session_name` | Human-readable, stable, relative session path under `.ai-evo-work/`. |
+| `worklog_session_input` | Immutable JSON object with the phase inputs; makes recovery reproducible. |
+| `command_executor` | Optional. `current` uses the AI planning the AI and GitHub steps. Steps that call local scripts with project capabilities remain on Claude. |
 
-Ogni invocazione usa `.ai-evo/bin/ai-evo-skills runtime recipe plan <nome-recipe> --adapter <adapter-corrente>`; l'adapter
-è obbligatorio anche quando la recipe è avviata dal raccordo di ripresa. Per le recipe dalla 01 alla 06, `runtime recipe plan`
-esegue il resolver del workflow prima di validare gli input. La
-recipe 04 pubblica obbligatoriamente il branch appena commitato e ne salva l'evidenza nel worklog, salvo la sessione
-di correzione esplicitamente aperta da un checkpoint di implementazione non pubblicato. Dopo una review 05 o una
-verifica epic 06 conclusa, il report propone la recipe 07 con il report di verifica risolto e richiede sempre
-`publication_authorized`; dopo la 07 propone analogamente la 08, richiedendo `submit_authorized`.
-Il blocco `input-resolver.with` passa anche il nome letterale della recipe pianificata: il runtime richiede infatti
-che `recommended_recipe` coincida con quella recipe. Se non esiste alcuna sessione locale, la 01 e la 02 possono
-quindi iniziare direttamente da una issue esistente: il resolver, senza accedere alla rete, restituisce
-rispettivamente `issue-<numero>/attempt-01/01-refine-attempt-01` o
-`issue-<numero>/attempt-01/02-analyze-attempt-01` e un `worklog_session_input` con `issue` e gli eventuali
-`developer_instructions`. Le recipe dalla 03 alla 06 restano bloccate esplicitamente, perché richiedono artefatti
-delle fasi precedenti. L'esistenza e lo stato aperto della issue sono verificati dallo step
-`acme-cmd-analyze-github-issue`, che legge GitHub.
+Each invocation uses `.ai-evo/bin/ai-evo-skills runtime recipe plan <recipe-name> --adapter <current-adapter>`. The adapter is required even when a recipe is started by the resumption bridge. For recipes 01 through 06, `runtime recipe plan` runs the workflow resolver before validating inputs. Recipe 04 must publish the newly committed branch and save evidence in the worklog, except for a correction session explicitly opened from an unpublished implementation checkpoint. After a completed review 05 or epic verification 06, the report proposes recipe 07 with the resolved verification report and always requires `publication_authorized`. After 07 it similarly proposes 08 and requires `submit_authorized`.
 
-Dopo una recipe 00, la recipe 01 o 02 può ricevere `issue="pending"` e `issue_number="<numero creato>"`. Prima di
-proporre la nuova sessione il resolver verifica offline il checkpoint `create_issue` della sola sessione completata
-in una radice `issue-pending` o `issue-pending-<n>` che contiene quel numero e la sposta atomicamente in
-`issue-<numero>/attempt-01/00-design-attempt-<nn>`. Aggiorna `session_name` e `session_slug` della sessione e dei
-checkpoint, conserva invariati `output` e `output_sha256` di `create_issue`, ricalcola gli SHA-256 dei file di
-checkpoint nell'indice e salva il vecchio nome in `previous_session_name`. Rimuove le directory pending rimaste
-vuote, poi propone `01-refine` o `02-analyze`; `creation_session` nel nuovo input immutabile indica sempre il nuovo
-percorso. Se manca una sola creazione corrispondente, la sessione non è completa o la destinazione contiene un
-checkpoint diverso, il resolver si ferma senza spostare nulla. Un report successivo con `issue="pending"` riconosce
-anche la sessione già spostata e non crea duplicati.
+The `input-resolver.with` block also passes the literal name of the planned recipe: the runtime requires `recommended_recipe` to match it. When there is no local session, recipes 01 and 02 may therefore start directly from an existing issue. Without network access, the resolver returns respectively `issue-<number>/attempt-01/01-refine-attempt-01` or `issue-<number>/attempt-01/02-analyze-attempt-01`, plus a `worklog_session_input` containing `issue` and any `developer_instructions`. Recipes 03 through 06 remain explicitly blocked because they need artifacts from earlier phases. The `acme-cmd-analyze-github-issue` step checks the issue's existence and open status by reading GitHub.
 
-Le sessioni già spostate manualmente con riferimenti legacy a `issue-pending` restano leggibili. Per normalizzarle
-in modo esplicito e idempotente eseguire
-`acme-report-github-issue-workflow migrate --issue <numero>` dalla root della worktree; la migrazione non modifica
-l'output né `output_sha256` dei checkpoint.
-In ogni altro passaggio alla recipe 02, incluso dopo una 00 o 01 già registrata sotto l'issue reale, il resolver
-fornisce comunque `issue_number` con il numero risolto: lo step di analisi non riceve mai un valore vuoto.
+After recipe 00, recipe 01 or 02 may receive `issue="pending"` and `issue_number="<created number>"`. Before proposing the new session, the resolver checks offline the `create_issue` checkpoint of the sole completed session in an `issue-pending` or `issue-pending-<n>` root containing that number. It atomically moves the session to `issue-<number>/attempt-01/00-design-attempt-<nn>`. It updates `session_name` and `session_slug` in the session and checkpoints, preserves the `output` and `output_sha256` of `create_issue`, recalculates checkpoint file SHA-256 values in the index, and records the old name in `previous_session_name`. It removes empty pending directories, then proposes `01-refine` or `02-analyze`; `creation_session` in the new immutable input always points to the new path. If exactly one matching creation is absent, the session is incomplete, or the destination contains a different checkpoint, the resolver stops without moving anything. A later report with `issue="pending"` recognizes an already moved session and does not create duplicates.
 
-Con una sessione esistente, il resolver seleziona la recipe successiva, recupera gli artefatti e gli attributi
-comuni disponibili e segnala soltanto gli input che restano necessari. Un input esplicito prevale su quello
-risolto, che a sua volta prevale sul default della recipe. La recipe 00 resta esclusa perché l'issue non esiste
-ancora.
+Sessions moved manually with legacy `issue-pending` references remain readable. To normalize them explicitly and idempotently, run `acme-report-github-issue-workflow migrate --issue <number>` from the worktree root. Migration does not change checkpoint `output` or `output_sha256`. For every other transition to recipe 02, including after a 00 or 01 already recorded under the real issue, the resolver still supplies `issue_number` with the resolved number; analysis never receives an empty value.
 
-Per una issue principale usare sempre il percorso canonico:
+Given an existing session, the resolver selects the next recipe, retrieves artifacts and available common attributes, and reports only inputs still needed. Explicit input overrides resolved input, which in turn overrides the recipe default. Recipe 00 is excluded because the issue does not yet exist.
+
+For a main issue, always use the canonical path:
 
 ```text
-issue-<numero|pending>/attempt-<nn>/<recipe>-<azione>-attempt-<nn>
+issue-<number|pending>/attempt-<nn>/<recipe>-<action>-attempt-<nn>
 ```
 
-Per una sub-issue nata dalla scomposizione dell'epic usare:
+For a sub-issue produced by epic breakdown:
 
 ```text
-issue-<epic>/attempt-<nn>/subissues/issue-<sub-issue>/<recipe>-<azione>-attempt-<nn>
+issue-<epic>/attempt-<nn>/subissues/issue-<sub-issue>/<recipe>-<action>-attempt-<nn>
 ```
 
-Per un layer di una sola issue `stacked` usare:
+For one layer of a `stacked` issue:
 
 ```text
-issue-<numero>/attempt-<nn>/layers/L<k>/04-implement-attempt-<nn>
-issue-<numero>/attempt-<nn>/layers/L<k>/04-correction-attempt-<nn>
-issue-<numero>/attempt-<nn>/layers/L<k>/05-review-attempt-<nn>
+issue-<number>/attempt-<nn>/layers/L<k>/04-implement-attempt-<nn>
+issue-<number>/attempt-<nn>/layers/L<k>/04-correction-attempt-<nn>
+issue-<number>/attempt-<nn>/layers/L<k>/05-review-attempt-<nn>
 ```
 
-`<recipe>` è il numero a due cifre della recipe, `<azione>` è l'azione canonica della fase e ogni `<nn>` è un contatore a due cifre. Le azioni sono `design`, `refine`, `analyze`, `breakdown`, `implement`, `correction`, `review`, `verify-epic`, `push` e `submit`. L'attempt subito sotto la issue identifica il workflow dell'epic; l'attempt finale identifica la singola fase sotto quel workflow. Per la recipe 00 usa `pending` finché la creazione dell'issue non restituisce il numero.
+`<recipe>` is the two-digit recipe number, `<action>` is the canonical phase action, and every `<nn>` is a two-digit counter. Actions are `design`, `refine`, `analyze`, `breakdown`, `implement`, `correction`, `review`, `verify-epic`, `push`, and `submit`. The attempt immediately under the issue identifies the epic workflow; the final attempt identifies a phase within it. Recipe 00 uses `pending` until issue creation returns a number.
 
-Esempi:
+Examples:
 
 ```text
 issue-pending/attempt-01/00-design-attempt-01
@@ -103,68 +74,62 @@ issue-12553/attempt-01/subissues/issue-12554/02-analyze-attempt-01
 issue-12553/attempt-02/02-analyze-attempt-01
 ```
 
-`worklog_session_input` contiene gli input funzionali risolti della fase, compresi `issue` e gli eventuali vincoli dello sviluppatore. Una sub-issue aggiunge `epic_issue`, `epic_attempt`, `epic_analysis_session` e `breakdown_session`; un layer aggiunge `layer_id`, `layer_sequence`, `breakdown_session` e `analysis_session`, così la lineage è verificabile anche fuori dalla struttura delle cartelle. Non riusare una sessione conclusa per un nuovo tentativo con input diversi.
+`worklog_session_input` holds the resolved functional phase inputs, including `issue` and any developer constraints. A sub-issue adds `epic_issue`, `epic_attempt`, `epic_analysis_session`, and `breakdown_session`; a layer adds `layer_id`, `layer_sequence`, `breakdown_session`, and `analysis_session`. This makes lineage verifiable outside the folder structure. Do not reuse a completed session for a new attempt with different inputs.
 
-Il trunk dipende dal contesto della worktree risolto da `acme-worktree-context`, ad esempio `legacy` o `current`.
-Il resolver usa quel trunk per L0 e per confrontare le implementazioni; uno
-stack locale che dichiara un trunk diverso viene segnalato.
+The trunk depends on the worktree context resolved by `acme-worktree-context`, for example `legacy` or `current`. The resolver uses that trunk for L0 and implementation comparisons; it reports a local stack that declares a different trunk.
 
-Le `developer_instructions` ricevute dalla recipe 04 sono parte della specifica immutabile dell'implementazione. La recipe 05 della stessa issue o layer le riceve come `implementation_instructions`: insieme al body del layer definiscono il perimetro autorizzato della review.
+`developer_instructions` received by recipe 04 are part of the immutable implementation specification. Recipe 05 for the same issue or layer receives them as `implementation_instructions`. Together with the layer body, they define the authorized review scope.
 
-## Come riprendere una sessione
+## Resuming a session
 
-Prima identificare la fase conclusa leggendo `.ai-evo-work/<sessione>/context.md` e `session.json`. Il record con `complete: true` contiene l’output da passare alla fase successiva; per esempio l’analisi della fase 02 è anche salvata come `issue-<numero>-analysis.json`.
+First identify the completed phase by reading `.ai-evo-work/<session>/context.md` and `session.json`. The record with `complete: true` contains the output for the next phase; phase 02 analysis is also saved as `issue-<number>-analysis.json`.
 
-Se una fase è conclusa, non la si riesegue: si avvia la recipe successiva con un nuovo `worklog_session_name` e si passa l’artefatto conclusivo come input. Esempio: dopo `issue-12540/attempt-01/02-analyze-attempt-01`, avviare la fase 03 con la relativa analisi e una nuova sessione `issue-12540/attempt-01/03-breakdown-attempt-01`.
+Do not rerun a completed phase. Start the next recipe with a new `worklog_session_name` and pass the final artifact as input. For example, after `issue-12540/attempt-01/02-analyze-attempt-01`, start phase 03 with its analysis and a new session `issue-12540/attempt-01/03-breakdown-attempt-01`.
 
-Quando cambia la scomposizione, la recipe 03 può invece aprire esplicitamente un nuovo workflow attempt: usare `new_workflow_attempt="true"` e un `reason` non vuoto. Per #12549, dopo `issue-12549/attempt-01/03-breakdown-attempt-01` in modalità `single`, il resolver riusa l'analisi 02 di attempt-01 e propone `issue-12549/attempt-02/03-breakdown-attempt-01`, dove registrare la nuova mappa `stacked`. Il nuovo attempt è ammesso soltanto se l'attempt corrente non ha sessioni attive o fallite e non ha già creato sub-issue di un'epic.
+When breakdown changes, recipe 03 may explicitly open a new workflow attempt: use `new_workflow_attempt="true"` and a nonempty `reason`. For #12549, after `issue-12549/attempt-01/03-breakdown-attempt-01` in `single` mode, the resolver reuses attempt-01 analysis 02 and proposes `issue-12549/attempt-02/03-breakdown-attempt-01` to record the new `stacked` map. A new attempt is allowed only if the current one has no active or failed sessions and has not already created epic sub-issues.
 
-Se una fase non è conclusa o fallisce, controllare prima lo stato Git e gli effetti remoti già avvenuti. Quando il checkpoint o gli input immutabili registrano un branch pubblicato, invocare prima `acme-cmd-prepare-git-recipe-branch` con il numero della issue: il comando legge i checkpoint di pubblicazione, seleziona la checkout corretta, recupera o ricostruisce lo stack e aggiorna il branch solo con fast-forward. Non usare strumenti di sincronizzazione dello stack nel recupero. Riutilizzare lo stesso `worklog_session_name` solo con gli stessi input funzionali; se issue, base branch o vincoli cambiano, creare una nuova sessione e registrare il motivo nel nuovo `worklog_session_input`.
+If a phase is incomplete or fails, first check Git status and remote effects that already happened. When a checkpoint or immutable input records a published branch, first invoke `acme-cmd-prepare-git-recipe-branch` with the issue number. The command reads publication checkpoints, selects the correct checkout, recovers or rebuilds the stack, and updates the branch only by fast-forward. Do not use stack synchronization tools during recovery. Reuse the same `worklog_session_name` only with the same functional inputs. If the issue, base branch, or constraints change, create a new session and record the reason in its `worklog_session_input`.
 
-Le recipe che producono effetti persistenti registrano prima un checkpoint non conclusivo. Se uno step successivo fallisce e la sessione è `active`, il coordinatore registra, quando dispone dell'errore, un checkpoint con `outcome: failed` e `complete: false`, poi si ferma senza avanzare. Per riprendere, recuperare piano e journal runtime della stessa recipe oppure completare il checkpoint; non rieseguire automaticamente gli effetti già verificabili.
+Recipes with persistent effects first record an incomplete checkpoint. If a later step fails while the session is `active`, the coordinator records a checkpoint with `outcome: failed` and `complete: false` when it has the error, then stops. To resume, recover the original recipe plan and runtime journal or complete the checkpoint; do not automatically repeat effects that can already be verified.
 
-Eccezione esplicita per la fase 04: se la sessione `04-implement` è `active`, l'ultimo checkpoint riuscito è `implement_issue` e non esiste `publish_branch`, lo sviluppatore può invocare la recipe di correzione con `correction_instructions` non vuote. Il resolver apre una sessione sorella `04-correction-attempt-<nn>`, conserva `implementation_session`, branch, parent e output 04 nel suo input immutabile. La 04 originale resta `active` come evidenza del commit non pubblicato; il resolver considera la correzione conclusa l'ultima fase valida. Una correzione ancora `active` dopo `correct_implementation` può generare un'altra sessione di correzione. Il percorso non è disponibile dopo la pubblicazione o la review.
+There is an explicit exception for phase 04: when `04-implement` is `active`, the last successful checkpoint is `implement_issue`, and `publish_branch` does not exist, the developer may invoke the correction recipe with nonempty `correction_instructions`. The resolver opens a sibling `04-correction-attempt-<nn>` session and preserves `implementation_session`, branch, parent, and phase 04 output in its immutable input. The original 04 remains `active` as evidence of the unpublished commit; the resolver treats the completed correction as the latest valid phase. A correction still `active` after `correct_implementation` may produce another correction session. This path is unavailable after publication or review.
 
-Il runtime AI Evo può inoltre recuperare un prefisso di step già verificato soltanto se conserva il piano e il journal runtime originali. Usare `runtime recipe recover` con nuove evidenze di dipendenze immutate; il recupero non ricrea automaticamente issue, branch, commit o file di worklog. Per un errore di un comando Codex, l’eventuale sessione nativa può essere ripresa solo se il piano dichiara il riuso della sessione; Claude non supporta al momento questa ripresa tramite `runtime command execute`.
+AI Evo runtime can also recover an already verified step prefix only when it retains the original plan and runtime journal. Use `runtime recipe recover` with fresh evidence that dependencies are unchanged. Recovery does not automatically recreate issues, branches, commits, or worklog files. After a Codex command failure, its native session may be resumed only if the plan declares session reuse; Claude currently does not support this resumption through `runtime command execute`.
 
-### Preview squash locale facoltativa
+### Optional local squash preview
 
-Quando esiste almeno un commit sul branch della issue, `acme-cmd-squash-git-stack-preview` può creare un branch
-temporaneo con un solo commit sopra il merge-base e lo stesso albero della punta selezionata. Non esegue checkout,
-non modifica stack o worklog e non pubblica nulla. Usare il `cleanup_command` restituito al termine della review.
+When the issue branch has at least one commit, `acme-cmd-squash-git-stack-preview` can create a temporary branch with one commit above the merge base and the same tree as the selected tip. It does not check out, change the stack or worklog, or publish anything. Use the returned `cleanup_command` after review.
 
-Una sessione locale rimasta `active` può essere chiusa con `acme-cmd-abandon-github-issue-session` soltanto se
-non ha completato step remoti. Per aprire un nuovo attempt nonostante branch o pull request già pubblicati, le
-recipe 01 e 02 richiedono insieme `new_workflow_attempt="true"`, `supersede_published="true"` e un motivo.
+A local session left `active` may be closed with `acme-cmd-abandon-github-issue-session` only if no remote steps completed. To open a new attempt despite already published branches or pull requests, recipes 01 and 02 require `new_workflow_attempt="true"`, `supersede_published="true"`, and a reason together.
 
-## Attributi per issue
+## Issue attributes
 
-| Attributo | Formato | Quando serve |
+| Attribute | Format | When needed |
 |---|---|---|
-| `issue` | Numero (`"12541"`) o URL GitHub | Recipe 01, 02, 04 e 05. |
-| `problem_description` | Testo libero | Recipe 00. |
-| `developer_instructions` | Testo libero | Vincoli ulteriori per revisione, analisi o implementazione (recipe 01, 02 e 04). |
-| `base_branch` | Nome branch Git | Recipe 04; prevale sulla base eventualmente proposta nell’issue. |
-| `correction_instructions` | Testo libero non vuoto | Recipe 04 di correzione; delimita le sole modifiche aggiuntive autorizzate. |
-| `layer` | JSON con `id`, `sequence`, `title`, `body`, `dependencies` | Recipe 04 per una issue `stacked`; limita l'implementazione al layer. |
-| `base` | Nome del parent stacked, opzionale | Recipe 05; se vuoto viene risolto il parent dello stack. |
-| `branch` | Nome del branch pubblicato registrato dalla recipe precedente | Recipe 05; consente di recuperare lo stack prima della review. |
-| `issue_analysis` | JSON prodotto dalla recipe 02 | Recipe 03. |
-| `stack_layer` | JSON con `base_branch`, `parent_branch`, `branch`, `sequence` | Recipe 05. |
-| `epic_analysis` | JSON della recipe 02 sull’issue principale | Recipe 06. |
-| `epic_breakdown` | JSON della recipe 03 | Recipe 06. |
-| `verification_evidence` | Report e record delle sub-issue | Recipe 06. |
+| `issue` | Number (`"12541"`) or GitHub URL | Recipes 01, 02, 04, and 05. |
+| `problem_description` | Free text | Recipe 00. |
+| `developer_instructions` | Free text | Additional constraints for refinement, analysis, or implementation (recipes 01, 02, and 04). |
+| `base_branch` | Git branch name | Recipe 04; overrides any base proposed in the issue. |
+| `correction_instructions` | Nonempty free text | Correction recipe 04; bounds the additional authorized changes. |
+| `layer` | JSON with `id`, `sequence`, `title`, `body`, `dependencies` | Recipe 04 for a `stacked` issue; limits implementation to the layer. |
+| `base` | Optional stacked parent name | Recipe 05; the stack parent is resolved when empty. |
+| `branch` | Published branch name recorded by the preceding recipe | Recipe 05; supports stack recovery before review. |
+| `issue_analysis` | JSON from recipe 02 | Recipe 03. |
+| `stack_layer` | JSON with `base_branch`, `parent_branch`, `branch`, `sequence` | Recipe 05. |
+| `epic_analysis` | JSON from recipe 02 for the main issue | Recipe 06. |
+| `epic_breakdown` | JSON from recipe 03 | Recipe 06. |
+| `verification_evidence` | Sub-issue reports and records | Recipe 06. |
 
-## Esempi
+## Examples
 
-### Issue non scomposta
+### Unsplit issue
 
 ```text
 $acme-recipe-02-analyze-github-issue-code \
   issue="12540" \
-  developer_instructions="Non modificare il comportamento pubblico." \
+  developer_instructions="Do not change public behavior." \
   worklog_session_name="issue-12540/attempt-01/02-analyze-attempt-01" \
-  worklog_session_input='{"issue":"12540","developer_instructions":"Non modificare il comportamento pubblico."}'
+  worklog_session_input='{"issue":"12540","developer_instructions":"Do not change public behavior."}'
 
 $acme-recipe-04-implement-github-issue \
   issue="12540" \
@@ -174,23 +139,23 @@ $acme-recipe-04-implement-github-issue \
   worklog_session_input='{"issue":"12540","base_branch":"main","developer_instructions":""}'
 ```
 
-### Correzione prima del push
+### Correction before push
 
 ```text
 $acme-recipe-04-implement-github-issue-correction \
   issue="12589" \
-  correction_instructions="Usare JsonDb per acceptPrivacy()/getCurrentUserPrivacy() e isolare soltanto l'accodamento in pushTreatsHit()." \
+  correction_instructions="Use JsonDb for acceptPrivacy()/getCurrentUserPrivacy() and isolate only the queueing in pushTreatsHit()." \
   worklog_session_name="issue-12589/attempt-01/04-correction-attempt-01" \
-  worklog_session_input='<input risolto dal resolver>'
+  worklog_session_input='<input resolved by the resolver>'
 ```
 
-Il resolver completa `branch`, `parent_branch` e `implementation_report` dal checkpoint 04. La correzione non crea né inizializza layer Git, non riscrive commit e restituisce tutti i commit rispetto al parent; `publish_branch` resta l'unica scrittura remota della recipe.
+The resolver fills in `branch`, `parent_branch`, and `implementation_report` from the phase 04 checkpoint. The correction does not create or initialize Git layers, rewrite commits, or publish. It returns all commits relative to the parent; `publish_branch` remains the recipe's only remote write.
 
-### Epic e sub-issue
+### Epic and sub-issue
 
 ```text
 $acme-recipe-03-breakdown-github-issue \
-  issue_analysis='<analisi JSON della issue 12540>' \
+  issue_analysis='<JSON analysis of issue 12540>' \
   worklog_session_name="issue-12540/attempt-01/03-breakdown-attempt-01" \
   worklog_session_input='{"issue":"12540","analysis_session":"issue-12540/attempt-01/02-analyze-attempt-01"}'
 
@@ -201,9 +166,9 @@ $acme-recipe-04-implement-github-issue \
   worklog_session_input='{"issue":"12541","epic_issue":"12540","epic_attempt":1,"breakdown_session":"issue-12540/attempt-01/03-breakdown-attempt-01","base_branch":"main"}'
 ```
 
-La recipe 04 crea il branch stacked come conseguenza dell’implementazione. Nello stesso branch realizza pre-test, codice, test di consolidamento e tutti i commit logici necessari per l’issue; non esegue push o `gh stack submit`.
+Recipe 04 creates the stacked branch as a consequence of implementation. On that same branch it performs pre-tests, coding, consolidation tests, and all logical commits needed for the issue. It does not push or run `gh stack submit`.
 
-### Issue stacked per layer
+### Stacked issue by layer
 
 ```text
 $acme-recipe-04-implement-github-issue \
@@ -214,4 +179,4 @@ $acme-recipe-04-implement-github-issue \
   worklog_session_input='{"issue":"12549","layer_id":"L1","layer_sequence":1,"analysis_session":"issue-12549/attempt-02/02-analyze-attempt-01","breakdown_session":"issue-12549/attempt-02/03-breakdown-attempt-01","base_branch":"feature/0.0_#12549_example/00_countryresolution"}'
 ```
 
-Per adottare un layer già esistente, per esempio `L0` di #12549 sul branch `.../00_countryresolution`, aprire `attempt-02` con la scomposizione `stacked` e usare la recipe di adozione proposta dal resolver. Serve una conferma esplicita dello sviluppatore; l'adozione verifica solo lo stato Git locale e registra il checkpoint 04 con `origin: "pre-existing"`.
+To adopt an existing layer, such as `L0` of #12549 on branch `.../00_countryresolution`, open `attempt-02` with a `stacked` breakdown and use the adoption recipe proposed by the resolver. Explicit developer confirmation is required. Adoption verifies only local Git state and records a phase 04 checkpoint with `origin: "pre-existing"`.

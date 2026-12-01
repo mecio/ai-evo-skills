@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-report-github-issue-workflow
-description: Individua il checkpoint più recente di una issue e consiglia la recipe successiva con gli input già risolti.
+description: Find an issue's latest checkpoint and recommend the next recipe with resolved inputs.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Ripresa del workflow di una issue GitHub
+# Resume a GitHub issue workflow
 
 ## Purpose
 
-Riconoscere in quale fase si trova un workflow già avviato e produrre il solo prossimo passo eseguibile, senza
-richiedere allo sviluppatore di ricordare nomi di recipe, sessioni o artefatti intermedi.
+Identify the phase of a started workflow and produce only the next executable step without requiring the developer to remember recipe names, sessions, or intermediate artifacts.
 
 ## Interface
 
@@ -23,85 +22,48 @@ execution-policy:
   network: disabled
   capabilities: [acme.workflow-report]
 inputs:
-  issue: { required: true, description: "Numero della issue, con o senza il prefisso #, oppure pending." }
-  issue_number: { default: "", description: "Numero reale obbligatorio quando issue è pending." }
-  requested_recipe: { required: true, description: "Recipe che il runtime sta pianificando." }
-  developer_instructions: { default: "", description: "Vincoli iniziali dello sviluppatore da includere nel worklog del primo tentativo." }
-  workspace_mode: { default: "", description: "Modalità workspace dichiarata dal coordinatore; current è il default dei profili supervisor Acme." }
-  correction_instructions: { default: "", description: "Correzioni esplicite per una sessione 04 non ancora pubblicata." }
-  new_workflow_attempt: { default: "", description: "\"true\" permette alle recipe 01, 02 o 03 di aprire un nuovo attempt." }
-  supersede_published: { default: "", description: "\"true\" autorizza un nuovo attempt 01 o 02 anche se quello corrente ha branch o pull request pubblicati." }
-  reason: { default: "", description: "Motivo obbligatorio quando new_workflow_attempt è true." }
+  issue: { required: true, description: "Issue number with or without #, or pending." }
+  issue_number: { default: "", description: "Actual issue number required when issue is pending." }
+  requested_recipe: { required: true, description: "Recipe being planned by the runtime." }
+  developer_instructions: { default: "", description: "Initial developer constraints to include in the first attempt worklog." }
+  workspace_mode: { default: "", description: "Workspace mode declared by the coordinator; current is the default in Acme supervisor profiles." }
+  correction_instructions: { default: "", description: "Explicit corrections for an unpublished phase 04 session." }
+  new_workflow_attempt: { default: "", description: "true lets recipes 01, 02, or 03 open a new attempt." }
+  supersede_published: { default: "", description: "true authorizes a new attempt 01 or 02 even when the current one published branches or PRs." }
+  reason: { default: "", description: "Required reason when new_workflow_attempt is true." }
 ```
 
 ## Procedure
 
-Esegui `.ai-evo-prj/scripts/acme-report-github-issue-workflow report --issue '<issue>' --issue-number '<issue_number>' --requested-recipe '<requested_recipe>' --developer-instructions '<developer_instructions>' --workspace-mode '<workspace_mode>' --correction-instructions '<correction_instructions>' --new-workflow-attempt '<new_workflow_attempt>' --supersede-published '<supersede_published>' --reason '<reason>'` dalla root della worktree.
-Restituisci invariato il JSON prodotto dallo script. Il comando seleziona il tentativo di workflow più recente,
-legge soltanto i relativi checkpoint e artefatti e restituisce una recipe consigliata, la sessione da aprire,
-gli input già determinabili e `suggested_invocation`, pronta da copiare.
+Run `.ai-evo-prj/scripts/acme-report-github-issue-workflow report --issue '<issue>' --issue-number '<issue_number>' --requested-recipe '<requested_recipe>' --developer-instructions '<developer_instructions>' --workspace-mode '<workspace_mode>' --correction-instructions '<correction_instructions>' --new-workflow-attempt '<new_workflow_attempt>' --supersede-published '<supersede_published>' --reason '<reason>'` from the worktree root. Return the script's JSON unchanged. The command selects the latest workflow attempt, reads only its checkpoints and artifacts, and returns a recommended recipe, session to open, already determinable inputs, and a copyable `suggested_invocation`.
 
-Se non esiste ancora alcuna sessione locale, resta offline: non verifica GitHub. Per la recipe 01 o 02 restituisce
-la recipe richiesta e gli input canonici di `issue-<numero>/attempt-01`; per le recipe 03-06 restituisce
-`manual-assessment-required`, perché gli artefatti delle fasi precedenti non sono deducibili.
+If no local session exists, stay offline: do not check GitHub. For recipe 01 or 02, return the requested recipe and canonical `issue-<number>/attempt-01` inputs. For recipes 03–06, return `manual-assessment-required`, because earlier phase artifacts cannot be inferred.
 
-Per proseguire dopo la recipe 00 usare `issue: "pending"` e `issue_number: "<numero creato>"`. Il comando cerca
-una sola recipe 00 completata sotto `issue-pending` o `issue-pending-<n>` il cui checkpoint `create_issue` contenga quel numero; se la
-trova, prima di proporre la 01 o la 02 sposta atomicamente la sessione nel workflow canonico
-`issue-<numero>/attempt-01/00-design-attempt-<nn>`. Normalizza i riferimenti interni, conserva `output` e
-`output_sha256` del checkpoint e registra il nome precedente in `previous_session_name`; poi `creation_session`
-nel nuovo input indica il percorso canonico. Se la sessione è già lì con lo stesso checkpoint il comando prosegue
-senza duplicarla; se è ambigua, incompleta o la destinazione differisce, si ferma senza spostare nulla.
+To continue after recipe 00, use `issue: "pending"` and `issue_number: "<created number>"`. Find exactly one completed recipe 00 under `issue-pending` or `issue-pending-<n>` whose `create_issue` checkpoint contains that number. Before proposing 01 or 02, atomically move it to `issue-<number>/attempt-01/00-design-attempt-<nn>`. Normalize internal references, preserve checkpoint `output` and `output_sha256`, and record the old name in `previous_session_name`. Then `creation_session` in the new input points to the canonical path. If already there with the same checkpoint, continue without duplication. If ambiguous, incomplete, or conflicting at the destination, stop without moving anything.
 
-Per le sessioni spostate manualmente in passato, `migrate --issue '<numero>'` normalizza in modo esplicito e
-idempotente `session_name`, `session_slug`, checkpoint e indice senza modificare gli output dei checkpoint.
+For sessions moved manually in the past, `migrate --issue '<number>'` explicitly and idempotently normalizes `session_name`, `session_slug`, checkpoints, and index without changing checkpoint outputs.
 
-Con `new_workflow_attempt: "true"` e recipe richiesta 01, richiede `reason`, apre
-`attempt-<max+1>/01-refine-attempt-01` e registra nell'input immutabile `previous_attempt`, `reason` e
-`superseded_session`. L'indice dell'issue conserva il collegamento di supersessione senza modificare le sessioni
-o gli artefatti precedenti. Con recipe richiesta 02, se l'attempt più recente è stato aperto dalla 01 di ritorno,
-propone la 02 nello stesso attempt; altrimenti apre `attempt-<max+1>/02-analyze-attempt-01` con la stessa lineage.
-Entrambi i ritorni sono rifiutati se l'attempt corrente contiene sessioni incomplete, sub-issue create, branch
-pubblicati o pull request create.
+With `new_workflow_attempt: "true"` and requested recipe 01, require `reason`, open `attempt-<max+1>/01-refine-attempt-01`, and record `previous_attempt`, `reason`, and `superseded_session` in immutable input. The issue index retains the supersession link without changing earlier sessions or artifacts. With requested recipe 02, if the latest attempt was opened by a return to 01, propose 02 in that same attempt; otherwise open `attempt-<max+1>/02-analyze-attempt-01` with the same lineage. Reject either return if the current attempt has incomplete sessions, created sub-issues, published branches, or created pull requests.
 
-Con `supersede_published: "true"`, oltre a `new_workflow_attempt: "true"` e a un motivo non vuoto, le recipe 01
-e 02 possono superare anche un attempt con effetti remoti. L'indice conserva nomi e OID dei branch e coordinate
-delle pull request rilevate; il comando non chiude pull request e non elimina branch remoti. Una sessione locale
-`active` da non riprendere deve prima essere chiusa esplicitamente con
-`acme-cmd-abandon-github-issue-session`.
+With `supersede_published: "true"`, `new_workflow_attempt: "true"`, and a nonempty reason, recipes 01 and 02 may also supersede an attempt with remote effects. The index preserves branch names and OIDs and observed pull-request coordinates. Do not close PRs or delete remote branches. An `active` local session that should not resume must first be explicitly closed with `acme-cmd-abandon-github-issue-session`.
 
-Con `new_workflow_attempt: "true"` e recipe richiesta 03, richiede `reason`, riusa l'ultima analisi 02 conclusa
-dell'attempt corrente e propone `attempt-<max+1>/03-breakdown-attempt-01`. Blocca l'operazione se esistono
-sessioni da recuperare o se una scomposizione epic ha già creato sub-issue; non invalida effetti remoti.
+With `new_workflow_attempt: "true"` and requested recipe 03, require `reason`, reuse the latest completed phase 02 analysis from the current attempt, and propose `attempt-<max+1>/03-breakdown-attempt-01`. Block this if sessions need recovery or an epic breakdown already created sub-issues. Do not invalidate remote effects.
 
-Quando è richiesta la recipe di correzione 04, riconosce un checkpoint locale riuscito oppure una review
-conclusa sull'OID corrente. Dopo una correzione pubblicata riapre la review; per un layer intermedio richiede
-prima il rebase e la ripubblicazione dei soli figli. Una pubblicazione 07 o un submit 08 non nascondono sessioni
-di correzione successive, e la 08 viene bloccata se il report verificato non coincide con l'OID remoto corrente.
-Le `correction_instructions` esplicite restano l'unico input non deducibile.
+For requested correction recipe 04, recognize either a successful local checkpoint or a completed review on the current OID. Reopen review after a published correction. For an intermediate layer, first require rebase and republication of its descendants only. A later publication 07 or submit 08 does not hide correction sessions; block 08 if the verified report does not match the current remote OID. Explicit `correction_instructions` remain the only input that cannot be inferred.
 
-Se `status` è `input-required`, chiedi soltanto i campi elencati in `missing_inputs`. Se è
-`branch-recovery-required`, avvia `acme-recipe-resume-github-issue-workflow`: la recipe esegue il recupero e
-rilancia il report. Se è `stack-rebase-required`, il branch è stato recuperato ma il trunk è avanzato: eseguire
-`acme-recipe-rebase-and-republish-github-stack` prima in simulazione e poi, soltanto con autorizzazione esplicita,
-per l'aggiornamento atomico remoto. Il nuovo stato `stack-republish-required` indica la recipe che verifica i
-patch-id e registra i nuovi OID nel worklog prima di proseguire. Se è
-`manual-assessment-required`, non inventare il passo successivo. Non avviare la recipe suggerita: il comando
-orienta, mentre l'avvio resta una decisione esplicita dello sviluppatore.
+For `input-required`, ask only for fields in `missing_inputs`. For `branch-recovery-required`, start `acme-recipe-resume-github-issue-workflow` to recover and rerun the report. For `stack-rebase-required`, the branch was recovered but trunk advanced: run `acme-recipe-rebase-and-republish-github-stack` first in simulation and then only with explicit authorization for the atomic remote update. `stack-republish-required` identifies the recipe that verifies patch IDs and records new OIDs before proceeding. For `manual-assessment-required`, do not invent a next step. Do not start the suggested recipe; this command advises, while starting work remains an explicit developer choice.
 
 ## Expected output
 
-Un JSON conforme a [references/output.schema.json](references/output.schema.json).
+JSON matching [references/output.schema.json](references/output.schema.json).
 
 ## Constraints
 
-Non modifica Git o GitHub e non esegue recipe. `report` scrive solo nel worklog locale quando promuove una recipe
-00 pending verificata o quando registra nell'indice dell'issue la supersessione autorizzata di un attempt; `migrate`
-scrive solo la metadata di una recipe 00 già spostata.
+Do not change Git or GitHub or execute recipes. `report` writes only to the local worklog when promoting a verified pending recipe 00 or recording authorized attempt supersession in the issue index. `migrate` writes only metadata of an already moved recipe 00.
 
 ## Success criteria
 
-Per un checkpoint concluso, lo sviluppatore ottiene una sola recipe successiva e i suoi input già risolti.
+For a completed checkpoint, the developer receives exactly one next recipe and its resolved inputs.
 
 ## Examples
 

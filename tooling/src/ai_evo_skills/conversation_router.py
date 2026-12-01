@@ -23,6 +23,10 @@ def parse_command(text: str) -> LocalCommand | None:
         return None
     if text in {"/status", "/stop", "/take", "/help", "/oppose"}:
         return LocalCommand(text[1:])
+    if text.startswith("/language"):
+        if text in {"/language en", "/language it"}:
+            return LocalCommand("language", text[10:])
+        raise ConversationError("use /language en or /language it")
     if text == "/run":
         return LocalCommand("run", "supervised-local")
     if text.startswith("/run "):

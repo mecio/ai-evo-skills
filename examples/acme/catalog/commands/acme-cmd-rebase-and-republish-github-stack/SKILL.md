@@ -1,16 +1,14 @@
 ---
 name: acme-cmd-rebase-and-republish-github-stack
-description: Orchestra il rebase verificato, la ripubblicazione autorizzata e la registrazione 04r dello stack.
+description: Orchestrate verified rebase, authorized republication, and 04r stack recording.
 metadata: { ai-evo-kind: command, ai-evo-version: "1.0", ai-evo-recipe-only: false }
 ---
 
-# Rebase e registrazione della ripubblicazione
+# Rebase and record republication
 
 ## Purpose
 
-Fornire alla recipe un'unica operazione condizionale: conservare invariati simulazioni e blocchi del comando di
-rebase, oppure registrare nel worklog la ripubblicazione soltanto dopo un push verificato, anche per i soli figli
-di un layer intermedio corretto.
+Give the recipe one conditional operation: preserve the rebase command's simulations and blocks unchanged, or record republication in the worklog only after a verified push, including when only descendants of a corrected intermediate layer are affected.
 
 ## Interface
 
@@ -22,32 +20,27 @@ execution-policy:
   capabilities: [acme.git-stack-rebase-and-republish, git.remote-write]
   deny-capabilities: [github.remote-write]
 inputs:
-  issue: { required: true, description: "Issue proprietaria dello stack pubblicato." }
-  publication_authorized: { required: true, description: "false esegue soltanto la simulazione; solo true autorizza push e registrazione 04r." }
+  issue: { required: true, description: "Issue owning the published stack." }
+  publication_authorized: { required: true, description: "false simulates only; true authorizes push and 04r recording." }
 ```
 
 ## Procedure
 
-Esegui `.ai-evo-prj/scripts/acme-rebase-and-republish-github-stack run '<JSON>'`. Il comando invoca
-`acme-rebase-git-stack` con gli stessi input e ne restituisce invariati report, simulazioni, conflitti e blocchi.
+Run `.ai-evo-prj/scripts/acme-rebase-and-republish-github-stack run '<JSON>'`. It invokes `acme-rebase-git-stack` with the same inputs and returns reports, simulations, conflicts, and blocks unchanged.
 
-Solo quando `publication_authorized` è true e il rebase autorizzato termina con `stack-republish-required`,
-invoca `acme-republish-rebased-git-stack`, quindi rilancia il report e restituisce il nuovo stato del workflow.
+Only when `publication_authorized` is true and the authorized rebase ends with `stack-republish-required`, invoke `acme-republish-rebased-git-stack`, then rerun the report and return the new workflow state.
 
 ## Expected output
 
-JSON valido rispetto allo stesso contratto del comando di rebase: report del workflow, simulazione, conflitto o
-diagnostica bloccante.
+JSON valid against the rebase command's contract: workflow report, simulation, conflict, or blocking diagnostics.
 
 ## Constraints
 
-Non registrare una ripubblicazione dopo una simulazione o una diagnosi bloccante. Non eseguire operazioni GitHub,
-submit, merge remoto o push ulteriori rispetto a quello atomico effettuato dal comando di rebase.
+Do not record republication after a simulation or blocking diagnosis. Do not perform GitHub operations, submit, remote merge, or additional pushes beyond the atomic push performed by the rebase command.
 
 ## Success criteria
 
-Con autorizzazione false nessun branch o ref remoto viene modificato. Con autorizzazione true, un rebase riuscito
-viene pubblicato, registrato in 04r e seguito dal report che indica il prossimo passo.
+With false authorization, no branch or remote ref changes. With true authorization, a successful rebase is published, recorded in 04r, and followed by a report identifying the next step.
 
 ## Examples
 

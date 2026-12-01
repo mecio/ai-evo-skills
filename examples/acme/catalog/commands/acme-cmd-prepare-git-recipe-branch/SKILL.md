@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-prepare-git-recipe-branch
-description: Recupera e aggiorna in sicurezza il branch remoto già registrato da una recipe, anche se è uno stack.
+description: Safely recover and update a remote branch already recorded by a recipe, including stacked branches.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Preparazione del branch di una recipe
+# Prepare a recipe branch
 
 ## Purpose
 
-Riallineare una worktree al branch già registrato da una recipe prima di riprenderne gli step su un'altra
-postazione.
+Realign a worktree with a branch already recorded by a recipe before resuming steps on another computer.
 
 ## Interface
 
@@ -24,45 +23,31 @@ execution-policy:
   capabilities: [acme.git-prepare-recipe-branch]
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
-  issue: { required: true, description: "Numero della issue il cui attempt più recente contiene il checkpoint publish_branch." }
-  worklog_session: { default: "", description: "Sessione di worklog da usare al posto dell'attempt più recente." }
-  branch: { default: "", description: "Controllo facoltativo: se valorizzato deve coincidere con il branch pubblicato nel worklog." }
+  issue: { required: true, description: "Issue number whose latest attempt contains a publish_branch checkpoint." }
+  worklog_session: { default: "", description: "Worklog session to use instead of the latest attempt." }
+  branch: { default: "", description: "Optional check: when set, must match the published branch in the worklog." }
 ```
 
 ## Procedure
 
-1. Leggere dal worklog dell'`issue` i checkpoint `publish_branch` riusciti dell'attempt più recente; se presente,
-   `worklog_session` limita la lettura a quella sessione. Un `branch` esplicito è solo un controllo e deve
-   coincidere con il tipo dello stack registrato.
-2. Dalla root applicativa eseguire `.ai-evo-prj/scripts/acme-git-recipe-branch prepare '<JSON>'`, passando un unico JSON
-   con `issue`, `worklog_session` e `branch` come dato quotato. L'helper richiede una worktree pulita, legge
-   `stack_remote` dalla configurazione, aggiorna i ref remoti e verifica ogni OID pubblicato.
-3. Se il trunk è avanzato dopo la pubblicazione del primo layer, il comando accetta esplicitamente la catena,
-   restituisce `rebase_required: true` con trunk, OID e base comune, ed esegue comunque il checkout. Non effettua
-   alcun rebase automatico. Una catena non lineare resta bloccante solo tra layer oppure con un parent non correlato.
-   Se lo stack è già tracciato, esegue `gh stack checkout <branch>`. Altrimenti verifica che ogni ref remoto
-   contenga il rispettivo `remote_oid`, ricostruisce la catena trunk→layer dal campo `parent_branch`, crea i soli
-   tracking branch mancanti e usa `gh stack init --base <trunk> <layer...>` per adottarli. Se non esiste alcun
-   checkpoint pubblicato, usa `gh stack checkout` per il caso di stack già pubblicato tramite PR.
-4. Verifica l'upstream omonimo sul remote configurato ed esegue soltanto `git pull --ff-only`. Restituire il JSON
-   invariato dell'helper. Al primo errore conservare la diagnostica e non eseguire checkout
-   alternativi, merge, rebase, `gh stack sync`, push o modifiche del worklog.
+1. Read successful `publish_branch` checkpoints from the latest attempt in the issue worklog. If present, `worklog_session` limits the read to that session. An explicit `branch` is only a check and must match the recorded stack tip.
+2. From the application root, run `.ai-evo-prj/scripts/acme-git-recipe-branch prepare '<JSON>'` with one quoted JSON data argument containing `issue`, `worklog_session`, and `branch`. The helper requires a clean worktree, reads `stack_remote` from configuration, refreshes remote refs, and verifies each published OID.
+3. If trunk advanced after publication of the first layer, accept the chain explicitly, return `rebase_required: true` with trunk, OIDs, and merge base, and still check out the branch. Do not automatically rebase. A nonlinear chain is blocking only between layers or with an unrelated parent. If the stack is already tracked, run `gh stack checkout <branch>`. Otherwise verify that every remote ref contains its `remote_oid`, rebuild the trunk-to-layer chain from `parent_branch`, create only missing tracking branches, and use `gh stack init --base <trunk> <layer...>` to adopt them. If no publication checkpoint exists, use `gh stack checkout` for a stack already published through PRs.
+4. Check the matching upstream on the configured remote and run only `git pull --ff-only`. Return the helper JSON unchanged. On the first error retain diagnostics and do not try alternative checkouts, merges, rebases, `gh stack sync`, pushes, or worklog changes.
 
 ## Expected output
 
-Un JSON conforme a [references/output.schema.json](references/output.schema.json), con branch, remote, upstream,
-azione eseguita e OID aggiornato, oltre a `rebase_required`, `trunk`, `trunk_oid` e `layer_base_oid`.
+JSON matching [references/output.schema.json](references/output.schema.json) with branch, remote, upstream, action, updated OID, `rebase_required`, `trunk`, `trunk_oid`, and `layer_base_oid`.
 
 ## Constraints
 
-- La fonte di verità è il worklog: non cercare branch per convenzione di nome né dedurli da `HEAD`.
-- Richiede worktree pulita e non crea commit, branch alternativi, pull request o scritture remote.
-- `gh stack sync` è vietato: può eseguire rebase e push dello stack.
+- The worklog is authoritative. Do not search branches by naming convention or infer them from `HEAD`.
+- Require a clean worktree. Do not create commits, alternative branches, pull requests, or remote writes.
+- Do not run `gh stack sync`; it may rebase and push the stack.
 
 ## Success criteria
 
-`HEAD` coincide con il branch registrato, che traccia il ref omonimo del remote e risulta aggiornato con un
-fast-forward sicuro.
+`HEAD` matches the recorded branch, which tracks the matching remote ref and is safely updated by fast-forward.
 
 ## Examples
 

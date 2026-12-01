@@ -1,46 +1,42 @@
 ---
 name: acme-recipe-05-review-github-issue
-description: Revisiona l’implementazione di una issue rispetto al parent del suo branch stacked.
+description: Review an issue implementation against the parent of its stacked branch.
 metadata: { ai-evo-kind: recipe, ai-evo-version: "1.0" }
 ---
 
-# Review di una issue GitHub
+# Review a GitHub issue
 
 ## Purpose
 
-Revisiona l’implementazione di una issue rispetto al parent del suo branch stacked.
+Review an issue implementation against the parent of its stacked branch.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). Per gli attributi e il passaggio tra le fasi consultare la [guida alle recipe](../../../acme-recipes.md).
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). See the [recipe guide](../../../acme-recipes.md) for attributes and phase transitions.
 
 ## Procedure
 
-Usala dopo la recipe 04. Prima di pianificarla o recuperarla, invoca `acme-cmd-prepare-git-recipe-branch issue="<issue>"` con la issue della recipe: legge il branch pubblicato dal worklog, ripristina o ricostruisce lo stack e fa un solo pull fast-forward, anche quando la recipe viene avviata da un'altra postazione. Revisiona tutti i commit logici dell’issue nel branch corrente; se `base` non è fornita, i comandi risolvono il parent stacked. Per un layer `stacked`, `work_specification` contiene il JSON del layer e vincola review e verifica a obiettivo, perimetro e criteri. La review verificata viene salvata sia nel checkpoint non conclusivo sia in `issue-<numero>-review.md`; una review con correzioni resta evidenza per lo sviluppatore e per il layer successivo. La verifica finale controlla base, parent, branch, sequenza, commit logici e worktree del layer.
+Use this after recipe 04. Before planning or recovering it, invoke `acme-cmd-prepare-git-recipe-branch issue="<issue>"` for the recipe's issue. It reads the published branch from the worklog, restores or rebuilds the stack, and performs one fast-forward pull, even when the recipe starts on another computer. Review all logical issue commits on the current branch; when `base` is absent, commands resolve the stacked parent. For a `stacked` layer, `work_specification` holds layer JSON and bounds review and verification to its objective, scope, and criteria. Save the verified review both in an incomplete checkpoint and `issue-<number>-review.md`. A review requiring corrections remains evidence for the developer and next layer. Final verification checks layer base, parent, branch, sequence, logical commits, and worktree.
 
-Se il trunk è avanzato, `verify_layer` non produce `verified`: completare rebase, push e registrazione della
-ripubblicazione tramite la recipe di ripresa prima di rieseguire la review.
+If trunk has advanced, `verify_layer` cannot return `verified`: complete rebase, push, and republication recording through the resumption recipe before rerunning review.
 
-Un checkpoint `verify_review` non conclusivo resta immutabile; al rilancio il report apre
-`05-review-attempt-02` e collega la review precedente come evidenza, senza sovrascrivere l'artefatto della prima
-sessione. Quando `previous_review` deriva da una correzione successiva alla 05, la nuova review verifica
-esplicitamente la chiusura di ciascun finding richiamato oltre al resto del branch.
+An incomplete `verify_review` checkpoint stays immutable. On rerun, the report opens `05-review-attempt-02` and links the earlier review as evidence rather than overwriting its artifact. When `previous_review` comes from a correction after phase 05, the new review explicitly checks closure of each named finding as well as the rest of the branch.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-05-review-github-issue --adapter <adapter-corrente>` e gli input ricevuti. Seguire il protocollo di `.ai-evo/docs/recipe-runtime.md`: avanzare con `runtime recipe advance`, eseguire soltanto lo step risolto e conservare integralmente ogni risultato. Fermarsi al primo errore; al completamento restituire l’output invariato.
+Plan with `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-05-review-github-issue --adapter <current-adapter>` and the received inputs. Follow `.ai-evo/docs/recipe-runtime.md`: advance with `runtime recipe advance`, execute only the resolved step, and preserve each result in full. Stop at the first error; on completion return the output unchanged.
 
-Se `worklog_session_name` o `worklog_session_input` non sono ricevuti, risolverli prima del piano secondo la convenzione nella [guida alle recipe](../../../acme-recipes.md); non richiederli allo sviluppatore quando sono deducibili dal contesto della fase.
+If `worklog_session_name` or `worklog_session_input` is absent, resolve it before planning using the convention in the [recipe guide](../../../acme-recipes.md). Do not ask the developer for values deducible from phase context.
 
 ## Expected output
 
-Il valore `outputs.result` definito in `recipe.yaml`, conservato integralmente nel worklog della sessione.
+The `outputs.result` value defined in `recipe.yaml`, preserved in full in the session worklog.
 
 ## Constraints
 
-Rispettare input, ordine e policy degli step dichiarati. Non avviare automaticamente la fase successiva e non ripetere scritture remote fallite.
+Follow declared step inputs, order, and policy. Do not start the next phase automatically or retry failed remote writes.
 
 ## Success criteria
 
-Gli step previsti terminano senza errori e il checkpoint finale conserva il risultato nella sessione richiesta.
+Planned steps finish without errors and the final checkpoint preserves the result in the requested session.
 
 ## Examples
 

@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-breakdown-github-issue
-description: Decide con lo sviluppatore se un’issue va scomposta e prepara sub-issue autonome, senza modificare GitHub.
+description: Decide with the developer whether to split an issue and prepare independent sub-issues without changing GitHub.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Scomposizione di una issue GitHub
+# Break down a GitHub issue
 
 ## Purpose
 
-Decide con lo sviluppatore se un’issue va scomposta in sub-issue autonome o in layer stacked, senza modificare GitHub.
+Decide with the developer whether to split an issue into independent sub-issues or stacked layers, without changing GitHub.
 
 ## Interface
 
@@ -21,38 +21,27 @@ execution-policy:
   workspace: read-only
   network: disabled
 inputs:
-  issue_analysis: { required: true, description: "Analisi tecnica ready della issue principale." }
-  allowed_modes: { default: '["single","epic","stacked"]', description: "Array JSON dei soli modi ammessi dal coordinatore." }
+  issue_analysis: { required: true, description: "Ready technical analysis of the main issue." }
+  allowed_modes: { default: '["single","epic","stacked"]', description: "JSON array of modes allowed by the coordinator." }
 ```
 
 ## Procedure
 
-Ricevi l’analisi tecnica pronta della issue. Interpreta `allowed_modes` come array JSON non vuoto e limita la
-decisione ai modi dichiarati; se il modo necessario è escluso, fermati senza degradare artificialmente il piano.
-Valuta coesione, dipendenze, confini di modifica, verificabilità e
-valore di consegna. Se il lavoro è unitario restituisci `mode: single`. Suggerisci `stacked` quando i lavori sono
-sequenziali sullo stesso componente e non hanno valore di consegna autonomo: `items` contiene almeno due layer
-`L0`, `L1`, … con obiettivo, perimetro, criteri e test previsti nel `body`, dipendenze dai layer precedenti e,
-se noto, `existing_branch`; `remote_authorized` resta `false`. Suggerisci `epic` solo quando i lavori hanno valore
-di consegna, ownership o tempi indipendenti; in quel caso proponi sub-issue autosufficienti. Discuti una decisione
-alla volta e fai approvare elenco e ordine; per l'epic chiedi separatamente l’autorizzazione remota. Non creare issue né applicare label.
+Receive the ready technical analysis. Interpret `allowed_modes` as a nonempty JSON array and choose only among its declared modes. If the necessary mode is excluded, stop instead of artificially degrading the plan. Evaluate cohesion, dependencies, change boundaries, verifiability, and delivery value. Return `mode: single` for unitary work. Suggest `stacked` when work is sequential in the same component and has no independent delivery value: `items` must contain at least two layers `L0`, `L1`, …, with objective, scope, criteria, and planned tests in each `body`, dependencies on earlier layers, and `existing_branch` when known; keep `remote_authorized` false. Suggest `epic` only when items have independent delivery value, ownership, or schedules; propose self-contained sub-issues in that case. Discuss one decision at a time and obtain approval of the list and order. For an epic, ask separately for remote authorization. Do not create issues or apply labels.
 
 ## Expected output
 
-Piano JSON approvato con mode single oppure epic e sub-issue ordinate. Restituire solo JSON conforme a `references/output.schema.json`.
+An approved JSON plan with mode `single`, `epic`, or `stacked`, matching `references/output.schema.json` exactly.
 
 ## Constraints
 
-Non creare issue né applicare label durante la progettazione. Non restituire un modo escluso da `allowed_modes`.
+Do not create issues or apply labels during design. Do not return a mode excluded by `allowed_modes`.
 
-Per leggere file locali usare uno strumento di sola lettura, preferibilmente il reader nativo dell'executor.
-Non usare opzioni di modifica in-place, inclusi `sed -i`, `perl -i` ed equivalenti: anche in una fase di
-sola lettura tali opzioni scrivono nel file e possono richiedere un'autorizzazione, soprattutto quando il
-percorso risolve un symlink esterno alla worktree autorizzata.
+Use a read-only tool for local file reads, preferably the executor's native reader. Do not use in-place modification options, including `sed -i`, `perl -i`, or equivalents: even during a read-only phase, these write to files and may require authorization, especially when a path resolves through a symlink outside the authorized worktree.
 
 ## Success criteria
 
-La scomposizione è approvata e distingue approvazione del piano e autorizzazione remota.
+The approved breakdown distinguishes plan approval from remote authorization.
 
 ## Examples
 

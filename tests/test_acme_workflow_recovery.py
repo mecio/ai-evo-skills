@@ -78,7 +78,7 @@ class AcmeWorkflowRecoveryTest(unittest.TestCase):
         directory = self.session(
             name, recipe, status=status,
             entries=[{"step_name": step, "outcome": "succeeded", "file": "001-implement.json"}],
-            session_input=session_input or {"developer_instructions": "Vincolo originale"},
+            session_input=session_input or {"developer_instructions": "Original constraint"},
         )
         oid = subprocess.check_output(
             ["git", "-C", str(self.workspace), "rev-parse", branch], text=True,
@@ -111,7 +111,7 @@ class AcmeWorkflowRecoveryTest(unittest.TestCase):
 
     def completed_review(self, name: str, branch: str, oid: str,
                          previous_session: str,
-                         implementation_instructions: str = "Vincolo originale") -> Path:
+                         implementation_instructions: str = "Original constraint") -> Path:
         directory = self.session(
             name, "acme-recipe-05-review-github-issue",
             entries=[{"step_name": "verify_layer", "outcome": "succeeded", "file": "001-verify.json"}],
@@ -157,7 +157,7 @@ class AcmeWorkflowRecoveryTest(unittest.TestCase):
 
         report = self.invoke(
             "acme-recipe-04-implement-github-issue-correction",
-            "Correggi il finding F1.",
+            "Fix finding F1.",
         )
 
         self.assertEqual("acme-recipe-04-implement-github-issue-correction", report["recommended_recipe"])
@@ -171,7 +171,7 @@ class AcmeWorkflowRecoveryTest(unittest.TestCase):
         branch, _, _ = self.prepare_reviewed_single()
         requested = self.invoke(
             "acme-recipe-04-implement-github-issue-correction",
-            "Correggi il finding F1.",
+            "Fix finding F1.",
         )
         (self.workspace / "correction.txt").write_text("fix\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(self.workspace), "add", "correction.txt"], check=True)
@@ -188,7 +188,7 @@ class AcmeWorkflowRecoveryTest(unittest.TestCase):
         self.assertEqual("issue-12553/attempt-01/05-review-attempt-02", report["worklog_session_name"])
         self.assertIn("05-review-attempt-01", report["resolved_inputs"]["previous_review"])
         self.assertEqual(
-            "Vincolo originale\n\nCorreggi il finding F1.",
+            "Original constraint\n\nFix finding F1.",
             report["resolved_inputs"]["implementation_instructions"],
         )
         self.assertEqual(corrected_oid, subprocess.check_output(
@@ -199,7 +199,7 @@ class AcmeWorkflowRecoveryTest(unittest.TestCase):
         branch, _, _ = self.prepare_reviewed_single()
         first = self.invoke(
             "acme-recipe-04-implement-github-issue-correction",
-            "Correggi il finding F1.",
+            "Fix finding F1.",
         )
         (self.workspace / "correction.txt").write_text("fix\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(self.workspace), "add", "correction.txt"], check=True)
@@ -218,13 +218,13 @@ class AcmeWorkflowRecoveryTest(unittest.TestCase):
 
         second = self.invoke(
             "acme-recipe-04-implement-github-issue-correction",
-            "Correggi anche il finding F2.",
+            "Also fix finding F2.",
         )
 
-        self.assertEqual("Vincolo originale", second["resolved_inputs"]["developer_instructions"])
+        self.assertEqual("Original constraint", second["resolved_inputs"]["developer_instructions"])
         lineage = json.loads(second["resolved_inputs"]["worklog_session_input"])
         self.assertEqual(
-            "Vincolo originale\n\nCorreggi il finding F1.\n\nCorreggi anche il finding F2.",
+            "Original constraint\n\nFix finding F1.\n\nAlso fix finding F2.",
             lineage["implementation_instructions"],
         )
 

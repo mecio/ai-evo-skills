@@ -2,11 +2,27 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any
 
 from .channel_protocol import DeliveryReceipt
 from .conversation_models import ChannelRef, ConversationError, InboundMessage, OutboundMessage
 from .discord_client import DiscordRestClient
+
+
+_COMMAND = re.compile(r"^!(status|run|take|oppose|stop|approve|revoke|language|help|new-issue)(?=\s|$)")
+_DISPLAY_COMMAND = re.compile(
+    r"(?<![A-Za-z0-9_])/(status|run|take|oppose|stop|approve|revoke|language|help|new-issue)\b"
+)
+
+
+def discord_command_text(content: str) -> str:
+    """Normalize Discord text commands without changing ordinary messages."""
+    return _COMMAND.sub(r"/\1", content, count=1)
+
+
+def _discord_command_display(content: str) -> str:
+    return _DISPLAY_COMMAND.sub(r"!\1", content)
 
 
 def normalize_discord_message(raw: dict[str, Any], *, parent_id: str, guild_id: str,
@@ -25,8 +41,10 @@ def normalize_discord_message(raw: dict[str, Any], *, parent_id: str, guild_id: 
         raise ConversationError("Discord attachments are not supported")
     channel = ChannelRef("discord", str(raw.get("channel_id", "")),
                          workspace_id=guild_id, parent_id=parent_id)
+    content = raw.get("content", "")
     return InboundMessage(channel, str(raw.get("id", "")), str(author.get("id", "")),
-                          raw.get("content", ""), raw.get("timestamp", ""),
+                          discord_command_text(content) if isinstance(content, str) else content,
+                          raw.get("timestamp", ""),
                           reply_to=(str(raw["message_reference"]["message_id"])
                           if isinstance(raw.get("message_reference"), dict)
                           and raw["message_reference"].get("message_id") else None))
@@ -36,7 +54,8 @@ def render_parts(message: OutboundMessage) -> list[tuple[str, str]]:
     digest = hashlib.sha256(message.idempotency_key.encode("utf-8")).hexdigest()[:24]
     # Reserve enough space for the part index and a visible delivery marker.
     width = 1800
-    text = message.text + ("\n" + "\n".join(message.links) if message.links else "")
+    text = _discord_command_display(message.text) + (
+        "\n" + "\n".join(message.links) if message.links else "")
     pieces: list[str] = []
     while text:
         if len(text) <= width:

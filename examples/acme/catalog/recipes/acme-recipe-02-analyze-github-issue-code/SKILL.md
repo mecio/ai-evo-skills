@@ -1,38 +1,38 @@
 ---
 name: acme-recipe-02-analyze-github-issue-code
-description: Legge una issue GitHub e il codice del progetto per produrre un’analisi tecnica persistente e da approvare.
+description: Read a GitHub issue and project code to produce a persistent technical analysis for approval.
 metadata: { ai-evo-kind: recipe, ai-evo-version: "1.0" }
 ---
 
-# Analisi tecnica di una issue GitHub
+# Technical analysis of a GitHub issue
 
 ## Purpose
 
-Legge una issue GitHub e il codice del progetto per produrre un’analisi tecnica persistente e da approvare.
+Read a GitHub issue and project code to produce a persistent technical analysis for approval.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). Per gli attributi e il passaggio tra le fasi consultare la [guida alle recipe](../../../acme-recipes.md).
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). See the [recipe guide](../../../acme-recipes.md) for attributes and phase transitions.
 
 ## Procedure
 
-Usala dopo la creazione o l’indicazione di una issue. L’AI legge descrizione, commenti pertinenti, direttive e codice; chiarisce con lo sviluppatore le sole decisioni necessarie, una alla volta. Al termine salva l’analisi pronta in `.ai-evo-work/<sessione>/issue-<numero>-analysis.json`. Non crea work item, branch, commit o modifiche remote. Con `issue="pending"` e `issue_number` il resolver promuove prima la sessione 00 verificata dal percorso pending a quello dell'issue reale, quindi crea questa sessione nello stesso attempt.
+Use this after creating or identifying an issue. The AI reads its description, relevant comments, directives, and code, clarifying only necessary decisions one at a time with the developer. It saves the ready analysis in `.ai-evo-work/<session>/issue-<number>-analysis.json`. It does not create work items, branches, commits, or remote changes. With `issue="pending"` and `issue_number`, the resolver first promotes the verified phase 00 session from the pending path to the real issue path, then creates this session in the same attempt.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-02-analyze-github-issue-code --adapter <adapter-corrente>` e gli input ricevuti. Seguire il protocollo di `.ai-evo/docs/recipe-runtime.md`: avanzare con `runtime recipe advance`, eseguire soltanto lo step risolto e conservare integralmente ogni risultato. Fermarsi al primo errore; al completamento restituire l’output invariato.
+Plan with `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-02-analyze-github-issue-code --adapter <current-adapter>` and the received inputs. Follow `.ai-evo/docs/recipe-runtime.md`: advance with `runtime recipe advance`, execute only the resolved step, and preserve each result in full. Stop at the first error; on completion return the output unchanged.
 
-Se `worklog_session_name` o `worklog_session_input` non sono ricevuti, risolverli prima del piano secondo la convenzione nella [guida alle recipe](../../../acme-recipes.md); non richiederli allo sviluppatore quando sono deducibili dal contesto della fase.
+If `worklog_session_name` or `worklog_session_input` is absent, resolve it before planning using the convention in the [recipe guide](../../../acme-recipes.md). Do not ask the developer for values deducible from phase context.
 
 ## Expected output
 
-Il valore `outputs.result` definito in `recipe.yaml`, conservato integralmente nel worklog della sessione.
+The `outputs.result` value defined in `recipe.yaml`, preserved in full in the session worklog.
 
 ## Constraints
 
-Rispettare input, ordine e policy degli step dichiarati. Non avviare automaticamente la fase successiva e non ripetere scritture remote fallite.
+Follow declared step inputs, order, and policy. Do not start the next phase automatically or retry failed remote writes.
 
 ## Success criteria
 
-Gli step previsti terminano senza errori e il checkpoint finale conserva il risultato nella sessione richiesta.
+Planned steps finish without errors and the final checkpoint preserves the result in the requested session.
 
 ## Examples
 

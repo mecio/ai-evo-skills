@@ -4,12 +4,12 @@ input-resolver:
   uses: acme-cmd-report-github-issue-workflow
   with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-04-adopt-github-issue-layer" }
 inputs:
-  command_executor: { default: "current", description: "AI che esegue tutti i comandi della recipe; current mantiene l'AI che ha avviato la recipe." }
-  issue: { required: true, description: "Numero della issue principale." }
-  layer: { required: true, description: "JSON del layer stacked da adottare." }
-  branch: { required: true, description: "Branch locale già implementato." }
-  worklog_session_name: { required: true, description: "Percorso canonico del checkpoint 04 del layer." }
-  worklog_session_input: { required: true, description: "JSON immutabile con lineage del layer." }
+  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
+  issue: { required: true, description: "Main issue number." }
+  layer: { required: true, description: "JSON of the stacked layer to adopt." }
+  branch: { required: true, description: "Already implemented local branch." }
+  worklog_session_name: { required: true, description: "Canonical path for the layer phase 04 checkpoint." }
+  worklog_session_input: { required: true, description: "Immutable JSON with the layer lineage." }
 steps:
   - id: adopt_layer
     uses: acme-cmd-adopt-github-issue-layer

@@ -24,7 +24,7 @@ def record_followup(path: Path, *, issue: int, actor: str, source_event: str, te
     line = " ".join(text.split())
     if len(line) > 500:
         line = line[:497] + "..."
-    entry = f"- [ ] {line} (da issue #{issue}, richiesto da {actor}; ai-evo:{marker})\n"
+    entry = f"- [ ] {line} (from issue #{issue}, requested by {actor}; ai-evo:{marker})\n"
     fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)

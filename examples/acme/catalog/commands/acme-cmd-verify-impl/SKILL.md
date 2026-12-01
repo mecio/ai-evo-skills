@@ -1,19 +1,17 @@
 ---
 name: acme-cmd-verify-impl
-description: Verifica staticamente che un'implementazione corrisponda alla specifica affidata. Usare nella delega generica per controllare modifiche e scope; non produce né sostituisce evidenze di test.
+description: Statically verify that an implementation matches its assigned specification. Use in generic delegation to check changes and scope; this does not produce or replace test evidence.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Verifica dell'implementazione
+# Verify implementation
 
 ## Purpose
 
-Controllare il lavoro prodotto dall'esecutore rispetto all'handoff originario, confermando nel codice corrente
-modifiche dichiarate, scope e criteri verificabili staticamente. Dichiarare separatamente i criteri che richiedono
-test o esecuzione e che questo comando non può confermare.
+Check the executor's work against the original handoff, confirming claimed changes, scope, and statically verifiable criteria in current code. Separately identify criteria that require tests or execution and cannot be confirmed here.
 
 ## Interface
 
@@ -23,66 +21,52 @@ execution-policy:
   network: auto
 inputs:
   implementation_report:
-    description: Rapporto prodotto da acme-cmd-implement-work, privo di risultati di test.
+    description: Report from acme-cmd-implement-work without test results.
     required: true
   conversation_summary:
-    description: Contesto aggiuntivo per invocazioni generiche; può essere vuoto con specifica autosufficiente.
+    description: Additional context for generic invocations; may be empty with a self-contained specification.
     default: ""
   work_specification:
-    description: Specifica operativa affidata all'esecutore.
+    description: Operational specification assigned to the executor.
     required: true
   acceptance_criteria:
-    description: Criteri aggiuntivi; può essere vuoto quando sono inclusi nella specifica.
+    description: Additional criteria; may be empty when included in the specification.
     default: ""
   constraints:
-    description: Vincoli tecnici o operativi aggiuntivi.
+    description: Additional technical or operational constraints.
     default: ""
 ```
 
 ## Procedure
 
-1. Quando viene fornito un `ai-evo-execution-handoff`, usare input, policy e profilo già risolti ed eseguire
-   direttamente il task descritto dai passaggi 5-9, senza richiamare planner o `runtime command execute`.
-2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-verify-impl`, indicando
-   l'adapter corrente, tutti gli input ricevuti e l'eventuale `--ai-effort-profile`.
-3. Fermarsi se pianificazione o validazione falliscono.
-4. Applicare directory di lavoro, modalità, argomenti CLI, `prompt_delivery`, `policy_instructions` e istruzioni
-   del profilo restituiti. In modalità `delegated`, inviare il piano risolto completo tramite standard input a
-   `.ai-evo/bin/ai-evo-skills runtime command execute` e restituirne l'output; in modalità `current`, proseguire.
-5. Leggere `entrypoint.md`, le direttive pertinenti e lo stato Git. Esaminare in modo mirato i file e il diff
-   citati da `implementation_report`, preservando e distinguendo le modifiche preesistenti quando identificabili.
-6. Confrontare ogni elemento di `work_specification` e ogni criterio verificabile staticamente con codice,
-   configurazione, documentazione e test presenti. Non considerare sufficiente una dichiarazione del rapporto
-   quando può essere verificata direttamente nella worktree.
-7. Classificare esplicitamente come `execution-required` i criteri che dipendono dall'esecuzione di test, lint,
-   build o servizi. Non eseguire questi controlli, non cercarne l'esito nel rapporto di implementazione e non
-   trasformare la loro assenza in un successo.
-8. Classificare il risultato come `implementation-consistent`, `correction-required` oppure
-   `user-decision-required`. Per ogni
-   scostamento indicare priorità, file e righe, criterio violato, impatto e correzione consigliata. Per una
-   decisione funzionale presentare alternative, conseguenze e raccomandazione.
-9. Restituire un rapporto finale autosufficiente con classificazione, criteri verificati staticamente, criteri
-   `execution-required`, findings e rischi residui. Non modificare la worktree.
+1. With an `ai-evo-execution-handoff`, use resolved inputs, policy, and profile and perform steps 5–9 directly, without calling the planner or `runtime command execute`.
+2. Otherwise run `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-verify-impl` with the current adapter, all inputs, and any `--ai-effort-profile`.
+3. Stop if planning or validation fails.
+4. Apply the returned working directory, mode, CLI arguments, `prompt_delivery`, `policy_instructions`, and profile instructions. In `delegated` mode, pass the full plan on standard input to `.ai-evo/bin/ai-evo-skills runtime command execute` and return its output; in `current` mode, continue.
+5. Read `entrypoint.md`, relevant directives, and Git status. Inspect the files and diff named in `implementation_report`, preserving and distinguishing identifiable preexisting changes.
+6. Compare every part of `work_specification` and every statically verifiable criterion with present code, configuration, documentation, and tests. Do not accept a report claim when the worktree permits direct verification.
+7. Explicitly classify criteria depending on tests, lint, builds, or services as `execution-required`. Do not run these checks, look for their results in the implementation report, or treat absence of evidence as success.
+8. Classify the result as `implementation-consistent`, `correction-required`, or `user-decision-required`. For each deviation give priority, file and lines, violated criterion, impact, and recommended correction. For a functional decision, give alternatives, consequences, and a recommendation.
+9. Return a self-contained report with classification, statically verified criteria, `execution-required` criteria, findings, and remaining risks. Do not change the worktree.
 
 ## Expected output
 
-Un rapporto Markdown che collega il risultato alle specifiche, conferma o contesta le modifiche dichiarate e
-distingue i criteri verificati staticamente da quelli `execution-required`.
+A Markdown report tying results to the specification, confirming or challenging claimed changes, and separating statically verified criteria from `execution-required` criteria.
 
 ## Constraints
 
-- Operare in sola lettura.
-- Non accettare come prova una sola affermazione non verificabile del rapporto precedente.
-- Non attribuire all'esecutore modifiche preesistenti senza evidenze.
-- Non ripetere test superati se il codice e l'ambiente non sono cambiati.
-- Non correggere direttamente gli scostamenti rilevati.
+- Operate read-only.
+- Do not accept an unverifiable claim from an earlier report as proof.
+- Do not attribute preexisting changes to the executor without evidence.
+- Do not rerun passing tests when code and environment are unchanged.
+- Do not directly correct found deviations.
 
 ## Success criteria
 
-- Ogni criterio è confermato staticamente, contestato oppure classificato `execution-required` con motivazione.
-- I findings contengono riferimenti puntuali al codice corrente.
-- Il risultato distingue fatti osservati, dichiarazioni del rapporto e decisioni funzionali.
-- La worktree non viene modificata.
+- Each criterion is statically confirmed, challenged, or justified as `execution-required`.
+- Findings cite precise current-code locations.
+- The result distinguishes observed facts, report claims, and functional decisions.
+- The worktree remains unchanged.
 
 ## Examples
 

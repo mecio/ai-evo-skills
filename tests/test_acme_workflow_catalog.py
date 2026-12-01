@@ -64,14 +64,14 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
             lines = [line for line in path.read_text(encoding="utf-8").splitlines() if "recipe plan" in line]
             for line in lines:
                 with self.subTest(recipe=path.parent.name):
-                    self.assertIn("--adapter <adapter-corrente>", line)
+                    self.assertIn("--adapter <current-adapter>", line)
 
     def test_pr_submit_command_records_new_pull_request_activity(self) -> None:
         skill = (CATALOG / "commands/acme-cmd-submit-github-stack-prs/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("--pull-request-url 'https://github.com/<owner>/<repo>/pull/<numero>'", skill)
-        self.assertIn("--note-id 'pull-request-<numero>-published'", skill)
+        self.assertIn("--pull-request-url 'https://github.com/<owner>/<repo>/pull/<number>'", skill)
+        self.assertIn("--note-id 'pull-request-<number>-published'", skill)
         self.assertIn("--status completed", skill)
-        self.assertIn("Non emettere questa nota per una PR preesistente soltanto aggiornata", skill)
+        self.assertIn("Do not emit this note for an existing PR that was only updated", skill)
 
     def test_recipes_default_to_a_parameterized_executor(self) -> None:
         local_script_commands = {

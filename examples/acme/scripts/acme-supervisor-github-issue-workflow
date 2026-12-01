@@ -386,11 +386,11 @@ def decide(args: argparse.Namespace) -> dict[str, Any]:
     if not known_status:
         action = "stop"
         selected_recipe = None
-        reason = f"Stato non riconosciuto dalla configurazione: {status}."
+        reason = f"Status not recognized by the configuration: {status}."
     elif action == "execute-recommended-recipe":
         if not isinstance(recipe, str):
             action = "stop"
-            reason = "Il report non indica una recipe eseguibile."
+            reason = "The report does not indicate a runnable recipe."
         else:
             inputs.update(recipe_policy.get("inputs", {}))
             unresolved = [name for name in report["missing_inputs"] if not inputs.get(name)]
@@ -681,15 +681,15 @@ def summary_markdown(summary: dict[str, Any]) -> str:
         f"- Esito: `{summary['status']}`",
         f"- Profilo: `{summary['profile']}`",
         f"- Attempt: `{summary['attempt']}`",
-        f"- Branch: `{summary['git']['branch'] or 'non disponibile'}`",
-        f"- HEAD: `{summary['git']['head'] or 'non disponibile'}`",
-        f"- Worktree pulita: `{'sì' if summary['git']['clean'] else 'no'}`",
+        f"- Branch: `{summary['git']['branch'] or 'unavailable'}`",
+        f"- HEAD: `{summary['git']['head'] or 'unavailable'}`",
+        f"- Clean worktree: `{'yes' if summary['git']['clean'] else 'no'}`",
         f"- Effetti remoti osservati: `{len(summary['remote_effects'])}`",
         "",
         "## Commit locali",
         "",
     ]
-    lines.extend([f"- `{item['sha']}` {item['subject']}" for item in summary["commits"]] or ["- Nessuno."])
+    lines.extend([f"- `{item['sha']}` {item['subject']}" for item in summary["commits"]] or ["- None."])
     if summary["implementation_reports"]:
         lines.extend(["", "## Lavoro svolto", ""])
         lines.extend(summary["implementation_reports"])
@@ -703,7 +703,7 @@ def summary_markdown(summary: dict[str, Any]) -> str:
             for item in summary["pull_requests"]
         )
     lines.extend(["", "## Verifiche", ""])
-    lines.extend([f"- {item}" for item in summary["tests"]] or ["- Nessuna evidenza registrata."])
+    lines.extend([f"- {item}" for item in summary["tests"]] or ["- No evidence recorded."])
     if summary["missing_requirements"]:
         lines.extend(["", "## Requisiti mancanti", ""])
         lines.extend(f"- `{item}`" for item in summary["missing_requirements"])

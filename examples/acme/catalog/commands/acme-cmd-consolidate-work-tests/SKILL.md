@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-consolidate-work-tests
-description: Completa e esegue i test della soluzione implementata per un singolo work item, senza creare commit.
+description: Complete and run tests for one implemented work item without creating commits.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Consolidamento dei test di un work item
+# Consolidate work-item tests
 
 ## Purpose
 
-Completa e esegue i test della soluzione implementata per un singolo work item, senza creare commit.
+Complete and run tests for one implemented work item without creating commits.
 
 ## Interface
 
@@ -20,26 +20,26 @@ execution-policy:
   workspace: read-write
   network: auto
 inputs:
-  work_specification: { required: true, description: "Work item ready della sub-issue." }
-  coverage_report: { required: true, description: "Rapporto della copertura preventiva." }
-  implementation_report: { required: true, description: "Rapporto della modifica applicativa." }
+  work_specification: { required: true, description: "Ready work item for the sub-issue." }
+  coverage_report: { required: true, description: "Pre-implementation coverage report." }
+  implementation_report: { required: true, description: "Application change report." }
 ```
 
 ## Procedure
 
-Ricevi la specifica, il rapporto di copertura preventiva e quello di implementazione. Aggiorna o aggiungi soltanto test, fixture e supporti necessari a dimostrare i criteri di accettazione e le regressioni corrette. Per percorsi con driver, identifier o model, mantenere o introdurre JsonDb con fixture JSON quando la query è supportata, così da coprire il flusso reale; usare stub o mock solo per un limite SQL o di confine documentato. Esegui le suite previste dalle direttive e dal work item, includendo i test preventivi. Riporta file, comandi, esiti, criteri coperti e limiti; non modificare codice applicativo, non creare commit e non pubblicare Git.
+Receive the specification, pre-implementation coverage report, and implementation report. Update or add only tests, fixtures, and support needed to demonstrate acceptance criteria and corrected regressions. For paths crossing a driver, identifier, or model, keep or introduce JsonDb with JSON fixtures when it supports the query, so the real flow is covered. Use stubs or mocks only for a documented SQL or boundary limitation. Run the suites required by directives and the work item, including pre-implementation tests. Report files, commands, results, criteria covered, and limits. Do not change application code, create commits, or publish Git.
 
 ## Expected output
 
-Rapporto con file di test, comandi eseguiti, esiti, criteri coperti e limiti.
+A report of test files, executed commands, results, covered criteria, and limits.
 
 ## Constraints
 
-Modificare soltanto test, fixture e supporti; non creare commit.
+Change only tests, fixtures, and supporting test code; do not create commits.
 
 ## Success criteria
 
-I test preventivi e di consolidamento sono eseguiti e gli eventuali fallimenti sono documentati.
+Pre-implementation and consolidation tests are run, with any failures documented.
 
 ## Examples
 

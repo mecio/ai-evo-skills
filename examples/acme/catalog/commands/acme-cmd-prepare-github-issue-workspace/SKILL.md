@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-prepare-github-issue-workspace
-description: Prepara e registra la checkout corrente o una worktree isolata per un tentativo di workflow issue.
+description: Prepare and record the current checkout or an isolated worktree for an issue workflow attempt.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Preparazione workspace issue
+# Prepare an issue workspace
 
 ## Purpose
 
-Assegnare una directory operativa persistente all'intero tentativo della issue prima dell'implementazione.
+Assign a persistent working directory to the entire issue attempt before implementation.
 
 ## Interface
 
@@ -23,33 +23,29 @@ execution-policy:
   capabilities: [acme.issue-workspace-prepare]
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
-  issue: { required: true, description: "Numero della issue." }
-  base_branch: { required: true, description: "Trunk locale dal quale parte il lavoro." }
-  workspace_mode: { required: true, description: "current oppure isolated." }
-  worklog_session_name: { required: true, description: "Sessione canonica che identifica il tentativo." }
+  issue: { required: true, description: "Issue number." }
+  base_branch: { required: true, description: "Local trunk where work starts." }
+  workspace_mode: { required: true, description: "current or isolated." }
+  worklog_session_name: { required: true, description: "Canonical session identifying the attempt." }
 ```
 
 ## Procedure
 
-Dalla root della checkout coordinatrice eseguire la capability `acme.issue-workspace-prepare` con un solo JSON
-contenente `issue`, `base_branch`, `workspace_mode` e `worklog_session_name`. Restituire invariato il JSON.
+From the coordinator checkout root, run `acme.issue-workspace-prepare` with one JSON object containing `issue`, `base_branch`, `workspace_mode`, and `worklog_session_name`. Return its JSON unchanged.
 
-Con `current` la directory assegnata è la checkout corrente. Con `isolated` l'helper crea, o recupera in modo
-idempotente, `.sub-worktrees/issues/issue-<n>/attempt-<nn>` detached dall'OID locale del trunk. Collega soltanto
-le risorse AI Evo disponibili nel coordinator (`.ai-evo`, progetto, worklog e directory skill); dipendenze,
-runtime e tooling applicativi restano responsabilità di capability specifiche del progetto.
+With `current`, the assigned directory is the current checkout. With `isolated`, the helper idempotently creates or recovers `.sub-worktrees/issues/issue-<n>/attempt-<nn>` detached from the local trunk OID. It links only AI Evo resources available in the coordinator (`.ai-evo`, project, worklog, and skill directories). Project-specific capabilities remain responsible for application dependencies, runtimes, and tooling.
 
 ## Expected output
 
-Un'assegnazione conforme allo schema, inclusa la `working_directory` assoluta da usare negli step successivi.
+A schema-valid assignment including the absolute `working_directory` for later steps.
 
 ## Constraints
 
-Non crea il branch funzionale, non esegue commit e non scrive sul remote.
+Do not create a functional branch, commit, or write remotely.
 
 ## Success criteria
 
-La directory assegnata è una root Git valida e contiene soltanto collegamenti gestiti verso risorse AI Evo.
+The assigned directory is a valid Git root and contains only managed links to AI Evo resources.
 
 ## Examples
 

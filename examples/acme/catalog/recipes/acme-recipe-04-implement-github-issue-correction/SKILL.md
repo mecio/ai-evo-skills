@@ -1,49 +1,41 @@
 ---
 name: acme-recipe-04-implement-github-issue-correction
-description: Corregge con commit aggiuntivi un'implementazione locale non pubblicata o già revisionata e pubblicata.
+description: Correct an unpublished or reviewed-and-published local implementation with additional commits.
 metadata:
   ai-evo-kind: recipe
   ai-evo-version: "1.0"
 ---
 
-# Correzione locale dell'implementazione GitHub
+# Correct a local GitHub issue implementation
 
 ## Purpose
 
-Correggere un'implementazione già committata, prima della pubblicazione oppure dopo una review del corrente OID pubblicato, senza riusare la sessione nativa di Claude.
+Correct a committed implementation before publication or after review of the current published OID without reusing the native Claude session.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). Per sessioni e passaggi di fase consultare la
-[guida alle recipe](../../../acme-recipes.md).
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). See the [recipe guide](../../../acme-recipes.md) for sessions and phase transitions.
 
 ## Procedure
 
-Il resolver la propone dopo un checkpoint `implement_issue` riuscito senza `publish_branch`, oppure dopo una 05
-conclusa sull'OID pubblicato corrente, e solo quando lo sviluppatore fornisce `correction_instructions` non vuote.
-Nel secondo caso aggiorna il report di implementazione alla storia corrente e collega la review in `source_review`.
-La recipe apre una sessione autonoma, registra un checkpoint non conclusivo, pubblica il branch con un push
-fast-forward e conserva il nuovo `remote_oid` nel risultato conclusivo. Non modifica il piano o il journal della sessione 04 originaria.
+The resolver proposes this after a successful `implement_issue` checkpoint without `publish_branch`, or after a completed phase 05 review of the current published OID, and only when the developer supplies nonempty `correction_instructions`. In the latter case it updates the implementation report to current history and links the review in `source_review`. The recipe opens an independent session, records an incomplete checkpoint, publishes the branch by fast-forward push, and preserves the new `remote_oid` in the final result. It does not alter the original phase 04 session's plan or journal.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-04-implement-github-issue-correction --adapter <adapter-corrente>`
-e gli input risolti. Seguire il protocollo in `.ai-evo/docs/recipe-runtime.md`: avanzare solo lo step risolto e
-fermare la recipe al primo errore. Il push è confinato allo step `publish_branch`.
+Plan with `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-04-implement-github-issue-correction --adapter <current-adapter>` and resolved inputs. Follow `.ai-evo/docs/recipe-runtime.md`: advance only the resolved step and stop at the first error. Push is confined to `publish_branch`.
 
 ## Expected output
 
-Il valore `outputs.result` di `recipe.yaml`: il report di implementazione aggiornato, con tutti i commit del branch
-rispetto al parent e la distinzione delle correzioni applicate.
+The `outputs.result` value from `recipe.yaml`: an updated implementation report with every branch commit relative to the parent and clearly distinguished corrections.
 
 ## Constraints
 
-Non usare `gh stack init`, `gh stack add`, rebase o amend. Non eseguire scritture remote fuori da `publish_branch`.
+Do not run `gh stack init`, `gh stack add`, rebase, or amend. Do not write remotely outside `publish_branch`.
 
 ## Success criteria
 
-Il checkpoint finale conserva un report conforme al contratto di implementazione, con tutti i commit del branch e le correzioni distinguibili.
+The final checkpoint preserves an implementation-contract report with all branch commits and distinguishable corrections.
 
 ## Examples
 
 ```text
-$acme-recipe-04-implement-github-issue-correction correction_instructions="Correggi il test con JsonDb."
+$acme-recipe-04-implement-github-issue-correction correction_instructions="Fix the test with JsonDb."
 ```

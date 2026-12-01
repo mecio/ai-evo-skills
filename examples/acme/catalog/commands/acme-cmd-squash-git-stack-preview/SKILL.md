@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-squash-git-stack-preview
-description: Crea un branch locale temporaneo con un solo commit e l'albero finale di uno stack o branch Acme.
+description: Create a temporary local branch with one commit and the final tree of an Acme stack or branch.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Preview squash locale di uno stack Git
+# Local squash preview of a Git stack
 
 ## Purpose
 
-Produrre un raccordo locale, temporaneo e senza checkout per revisionare velocemente il risultato complessivo di
-un branch o di uno stack rispetto al trunk configurato.
+Create a temporary local view without checkout for quickly reviewing a branch or stack result against the configured trunk.
 
 ## Interface
 
@@ -24,46 +23,34 @@ execution-policy:
   capabilities: [acme.git-squash-stack-preview]
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
-  issue: { required: true, description: "Numero della issue associata al branch o allo stack." }
-  working_directory: { default: "", description: "Root Git; vuoto usa la worktree registrata dal worklog dell'issue." }
-  branch: { default: "", description: "Branch locale sorgente; vuoto usa la punta registrata dal workflow o dal worklog." }
-  preview_branch: { default: "", description: "Branch locale temporaneo; vuoto usa tmp/<issue>-squash." }
-  replace_existing: { default: "false", description: "true sostituisce il branch solo se è già una preview della stessa issue." }
+  issue: { required: true, description: "Issue number associated with the branch or stack." }
+  working_directory: { default: "", description: "Git root; empty uses the worktree recorded in the issue worklog." }
+  branch: { default: "", description: "Source local branch; empty uses the latest tip recorded by workflow or worklog." }
+  preview_branch: { default: "", description: "Temporary local branch; empty uses tmp/<issue>-squash." }
+  replace_existing: { default: "false", description: "true replaces the branch only when it is already a preview of the same issue." }
 ```
 
 ## Procedure
 
-1. Dalla checkout coordinatrice eseguire
-   `.ai-evo-prj/scripts/acme-squash-git-stack-preview create '<JSON>'`, passando tutti gli input come un unico
-   oggetto JSON quotato. Restituire invariato il JSON prodotto.
-2. Se `working_directory` è vuota, l'helper usa la worktree registrata per l'attempt più recente della issue;
-   altrimenti richiede che identifichi esattamente una root Git. Se `branch` è vuoto, legge il branch più recente
-   dal worklog senza dedurlo dal nome o dal branch corrente.
-3. L'helper legge `stack_remote` e il trunk del contesto da `skills/config/acme-git-branches.yaml`, verifica in
-   sola lettura worktree pulita, branch sorgente locale, merge-base e disponibilità di `preview_branch`.
-   `replace_existing=true` è ammesso soltanto se il primo paragrafo del commit esistente coincide con quello della
-   preview della stessa issue e il branch non ha upstream.
-4. Crea con `git commit-tree` un solo commit, figlio del merge-base e con l'albero della punta sorgente, quindi il
-   branch locale senza checkout. Verifica albero identico, singolo commit sopra la base, shortstat, assenza di
-   upstream e invarianza di branch corrente, `HEAD`, indice e worktree. In caso di errore dopo la creazione,
-   elimina il nuovo branch oppure ripristina atomicamente l'OID precedente.
+1. From the coordinator checkout run `.ai-evo-prj/scripts/acme-squash-git-stack-preview create '<JSON>'` with all inputs as one quoted JSON object. Return its JSON unchanged.
+2. If `working_directory` is empty, the helper uses the worktree recorded for the issue's latest attempt; otherwise it must identify exactly one Git root. If `branch` is empty, read the latest branch from the worklog rather than inferring it from a name or current branch.
+3. The helper reads `stack_remote` and context trunk from `skills/config/acme-git-branches.yaml`. Without writing, it checks clean worktree, local source branch, merge base, and `preview_branch` availability. `replace_existing=true` is permitted only when the existing commit's first paragraph matches that of this issue's preview and the branch has no upstream.
+4. Use `git commit-tree` to create one commit with the source tip tree and merge base as parent, then create the local branch without checkout. Verify identical tree, one commit above base, shortstat, no upstream, and unchanged current branch, `HEAD`, index, and worktree. On error after creation, delete the new branch or atomically restore its previous OID.
 
 ## Expected output
 
-Un JSON conforme a [references/output.schema.json](references/output.schema.json), con coordinate della preview,
-statistiche, comandi suggeriti per la review e comando locale di pulizia.
+JSON matching [references/output.schema.json](references/output.schema.json) with preview coordinates, statistics, suggested review commands, and a local cleanup command.
 
 ## Constraints
 
-- Non esegue checkout, rebase, amend, reset, push, `gh stack` o operazioni Git/GitHub remote.
-- Non modifica branch dello stack, worklog, upstream, indice o contenuti della worktree.
-- Il commit non contiene righe `Co-Authored-By`; il branch di preview non riceve upstream.
-- Un branch di preview esistente non viene mai sovrascritto senza `replace_existing=true` e verifica del messaggio.
+- Do not check out, rebase, amend, reset, push, run `gh stack`, or perform remote Git/GitHub operations.
+- Do not change stack branches, worklogs, upstreams, index, or worktree content.
+- The commit has no `Co-Authored-By` lines; the preview branch gets no upstream.
+- Never overwrite an existing preview branch without `replace_existing=true` and message verification.
 
 ## Success criteria
 
-Il branch temporaneo contiene esattamente un commit sopra il merge-base, ha lo stesso albero della sorgente e può
-essere eliminato con il comando restituito senza aver cambiato la checkout corrente.
+The temporary branch has exactly one commit above the merge base and the source tree, and the returned cleanup command can delete it without having changed the current checkout.
 
 ## Examples
 

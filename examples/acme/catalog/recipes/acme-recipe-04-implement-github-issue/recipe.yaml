@@ -4,15 +4,15 @@ input-resolver:
   uses: acme-cmd-report-github-issue-workflow
   with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-04-implement-github-issue", developer_instructions: "${{ inputs.developer_instructions }}" }
 inputs:
-  command_executor: { default: "current", description: "AI che esegue tutti i comandi della recipe; current mantiene l'AI che ha avviato la recipe." }
-  issue: { required: true, description: "Numero o URL della issue esecutiva." }
-  base_branch: { required: true, description: "Branch base o parent dello stack." }
-  layer: { default: "", description: "JSON opzionale del layer stacked (id, sequence, title, body, dependencies)." }
-  previous_review: { default: "", description: "Percorso opzionale della review verificata del layer precedente." }
-  developer_instructions: { default: "", description: "Vincoli ulteriori." }
-  publish_branch: { default: "true", description: "true pubblica il branch; false conclude la recipe senza effetti remoti." }
-  worklog_session_name: { required: true, description: "Percorso canonico; per una sub-issue l'agente deriva il percorso sotto issue-<epic>/attempt-<nn>/subissues/." }
-  worklog_session_input: { required: true, description: "JSON immutabile degli input funzionali; se omesso l'agente lo costruisce prima del piano." }
+  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
+  issue: { required: true, description: "Executable issue number or URL." }
+  base_branch: { required: true, description: "Base branch or stack parent." }
+  layer: { default: "", description: "Optional JSON of the stacked layer (id, sequence, title, body, dependencies)." }
+  previous_review: { default: "", description: "Optional path to the verified review of the preceding layer." }
+  developer_instructions: { default: "", description: "Additional constraints." }
+  publish_branch: { default: "true", description: "true publishes the branch; false completes the recipe without remote effects." }
+  worklog_session_name: { required: true, description: "Canonical path; for a sub-issue the agent derives the path under issue-<epic>/attempt-<nn>/subissues/." }
+  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
 steps:
   - id: implement_issue
     uses: acme-cmd-implement-github-issue

@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-submit-github-stack-prs
-description: Crea o aggiorna come draft le pull request di uno stack pubblicato, poi sincronizza titoli e descrizioni con il lavoro svolto.
+description: Create or update draft pull requests for a published stack and synchronize their titles and descriptions with completed work.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Submit delle pull request di uno stack GitHub
+# Submit GitHub stack pull requests
 
 ## Purpose
 
-Creare o aggiornare le pull request collegate di uno stack pubblicato, mantenerle tutte in draft e descrivere per
-ciascun layer le modifiche e le verifiche effettivamente svolte.
+Create or update linked pull requests for a published stack, keep them all in draft, and describe each layer's actual changes and checks.
 
 ## Interface
 
@@ -22,79 +21,51 @@ execution-policy:
   network: enabled
   capabilities: [git.remote-write, github.remote-write]
 inputs:
-  publication_report: { required: true, description: "Rapporto riuscito della recipe 07 con branch pubblicati e upstream configurati." }
-  verification_report: { required: true, description: "Report `verified` della recipe 05 o `accepted` della recipe 06." }
-  submit_authorized: { required: true, description: "Deve essere letteralmente true; conferma la creazione o l'aggiornamento remoto delle PR." }
+  publication_report: { required: true, description: "Successful recipe 07 report with published branches and configured upstreams." }
+  verification_report: { required: true, description: "`verified` report from recipe 05 or `accepted` report from recipe 06." }
+  submit_authorized: { required: true, description: "Must be literally true; confirms remote PR creation or update." }
 ```
 
 ## Procedure
 
-1. Accettare `submit_authorized` soltanto se è letteralmente `true`; altrimenti fermarsi senza operazioni remote.
-   Verificare `publication_report`, `verification_report`, worktree pulita, stack locale attivo e upstream di ogni
-   branch. Non dedurre uno stack o una repository alternativi.
-2. Prima di `gh stack submit --auto`, mostrare la tabella prescritta dalle direttive con repository, branch, comando,
-   PR che possono essere create o aggiornate, effetto e ripristino possibile; attendere la conferma esplicita per
-   quel solo submit. Usare `--auto` perché evita l'editor interattivo e crea le nuove pull request come draft; non
-   usare `--open`. Prima del submit, registrare per ogni branch l'eventuale PR aperta già esistente: il comando crea
-   le PR mancanti, aggiorna quelle esistenti e collega le loro basi nello stack, e la differenza serve a distinguere
-   una nuova pubblicazione da un aggiornamento.
-3. Risolvere una sola volta `<owner>/<repo>` con `.ai-evo/bin/ai-evo-github-read repo-view`; non derivarlo dal
-   remote Git. Per ogni branch dello stack, individuare una sola PR aperta con `gh pr list --head <branch> --state open`.
-   Fermarsi se manca o è ambigua. Prima di ogni eventuale `gh pr ready <url> --undo`, mostrare una nuova tabella e
-   attendere la conferma esplicita per quella sola conversione a draft. Se il comando fallisce con l'errore GraphQL
-   relativo a Projects (classic), documentare nel rapporto l'alternativa `gh api graphql` con la mutation
-   `convertPullRequestToDraft`, senza eseguirla automaticamente.
-4. Non appena la rilettura remota conferma una PR che non esisteva prima del submit, se l'handoff attivo contiene
-   `activity.note_context`, registrare una nota locale best-effort con URL strutturato:
+1. Accept `submit_authorized` only when literally `true`; otherwise stop without remote operations. Check `publication_report`, `verification_report`, clean worktree, active local stack, and every branch upstream. Do not infer an alternative stack or repository.
+2. Before `gh stack submit --auto`, show the directive-required table with repository, branches, command, PRs that may be created or updated, effect, and possible recovery. Await explicit confirmation for this submit alone. Use `--auto` to avoid an interactive editor and create new PRs as drafts; do not use `--open`. Record any already open PR per branch before submit: the command creates missing PRs, updates existing ones, and links stack bases. The difference distinguishes new publication from update.
+3. Resolve `<owner>/<repo>` once with `.ai-evo/bin/ai-evo-github-read repo-view`; do not derive it from Git remote. For each stack branch, find exactly one open PR with `gh pr list --head <branch> --state open`; stop on zero or ambiguity. Before any `gh pr ready <url> --undo`, show a new table and await explicit confirmation for that draft conversion alone. If this command fails with the GraphQL Projects (classic) error, document `gh api graphql` with `convertPullRequestToDraft` as an alternative in the report, without running it automatically.
+4. As soon as a remote reread confirms a PR that did not exist before submit, if the active handoff has `activity.note_context`, record a best-effort local note with a structured URL:
 
    ```bash
    .ai-evo/bin/ai-evo-skills work activity note \
      --context '<note_context>' \
-     --note-id 'pull-request-<numero>-published' \
+     --note-id 'pull-request-<number>-published' \
      --status completed \
-     --message 'Pull request #<numero> pubblicata' \
-     --pull-request-url 'https://github.com/<owner>/<repo>/pull/<numero>'
+     --message 'Pull request #<number> published' \
+     --pull-request-url 'https://github.com/<owner>/<repo>/pull/<number>'
    ```
 
-   Usare il numero e l'URL canonico appena riletti da GitHub. Lo stesso `note-id` rende idempotente un resume.
-   Non emettere questa nota per una PR preesistente soltanto aggiornata. L'assenza del contesto activity o un errore
-   osservazionale non cambia l'esito del submit; riportare la diagnostica senza ripetere la scrittura remota.
-5. Generare titolo e descrizione dai fatti locali del solo layer, confrontando `parent..branch`: il titolo è una
-   sintesi concisa dei commit del layer e conserva il numero della issue quando presente; la descrizione Markdown
-   contiene `## Cosa cambia` con le modifiche osservate, `## Verifiche` con le evidenze del report e `## Stack` con
-   branch e base. Non dichiarare test, issue o comportamenti non dimostrati. Non includere token, credenziali,
-   istruzioni della conversazione o diff completi.
-6. Scrivere ogni titolo e body in file temporanei privati (per esempio con `umask 077` e `mktemp`); non passarli mai
-   inline. Scrivere il titolo senza newline finale, per esempio con `printf '%s' "<titolo>" > <file-titolo>`.
-   Prima di ogni PATCH, mostrare una nuova tabella con target, comando, effetto remoto, dati o metadati coinvolti e
-   ripristino possibile; includere URL, titolo e sintesi della descrizione. Attendere la conferma esplicita per quel
-   solo comando, poi eseguire esclusivamente:
+   Use the number and canonical URL just reread from GitHub. The same `note-id` makes resumption idempotent. Do not emit this note for an existing PR that was only updated. Missing activity context or an observational error does not change submit outcome; report diagnostics without repeating the remote write.
+5. Generate each title and description from local facts for that layer alone by comparing `parent..branch`. The title concisely summarizes layer commits and retains the issue number when present. The Markdown description contains `## What changes` with observed changes, `## Verification` with report evidence, and `## Stack` with branch and base. Do not claim unproven tests, issues, or behavior. Do not include tokens, credentials, conversation instructions, or full diffs.
+6. Write each title and body to private temporary files, for example with `umask 077` and `mktemp`; never pass them inline. Write title without a final newline, for example `printf '%s' "<title>" > <title-file>`. Before each PATCH, show a new table with target, command, remote effect, affected data or metadata, and possible recovery; include URL, title, and description summary. Await explicit confirmation for that command alone, then run only:
 
    ```bash
-   gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F title=@<file-titolo> -F body=@<file-body>
+   gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F title=@<title-file> -F body=@<body-file>
    ```
 
-   Il PATCH contiene soltanto `title` e `body`. Dopo ogni PATCH riuscito, rileggere con
-   `gh api repos/<owner>/<repo>/pulls/<n>` e verificare che `title`, `body`, `draft` e `base.ref` corrispondano ai
-   valori attesi; riportare URL, stato draft, titolo e base risultanti. Se un submit, PATCH o rilettura fallisce,
-   conservare la diagnostica e non ritentare automaticamente.
+   The PATCH contains only `title` and `body`. After each successful PATCH, reread `gh api repos/<owner>/<repo>/pulls/<n>` and verify `title`, `body`, `draft`, and `base.ref` against expected values. Report resulting URL, draft state, title, and base. If submit, PATCH, or reread fails, retain diagnostics and do not retry automatically.
+
 ## Expected output
 
-Rapporto con tutte le PR dello stack, URL, branch, base, stato draft, titolo e descrizione applicati, oltre alle
-evidenze usate per comporli.
+A report of every stack PR with URL, branch, base, draft state, applied title and description, and evidence used to compose them.
 
 ## Constraints
 
-- Usare `gh stack submit --auto`, mai `--open` né submit interattivo.
-- Tutte le PR create o aggiornate devono risultare draft.
-- Modificare soltanto titolo, descrizione e stato draft delle PR appartenenti allo stack attivo.
-- Non aggiungere reviewer, assegnatari, label, milestone, commenti, approvazioni o merge.
+- Use `gh stack submit --auto`, never `--open` or interactive submit.
+- Every created or updated PR must be draft.
+- Change only title, description, and draft state of PRs in the active stack.
+- Do not add reviewers, assignees, labels, milestones, comments, approvals, or merges.
 
 ## Success criteria
 
-Ogni branch dello stack ha una sola pull request aperta, collegata al parent corretto, in draft e con metadati
-derivati dal suo diff incrementale e dalle evidenze di verifica. Ogni PR creata in questa esecuzione produce, quando
-il contesto activity è disponibile, una sola nota locale con URL canonico destinata al publisher Discord.
+Every stack branch has exactly one open draft pull request linked to the correct parent, with metadata derived from its incremental diff and verification evidence. Each PR created in this run produces exactly one local note with its canonical URL for the Discord publisher when activity context is available.
 
 ## Examples
 

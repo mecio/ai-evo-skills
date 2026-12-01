@@ -1,14 +1,14 @@
 ---
 name: acme-cmd-resume-github-issue-workflow
-description: Applica il recupero richiesto dal report e restituisce il prossimo stato del workflow.
+description: Apply recovery requested by the report and return the next workflow state.
 metadata: { ai-evo-kind: command, ai-evo-version: "1.0", ai-evo-recipe-only: false }
 ---
 
-# Ripresa orchestrata del workflow
+# Orchestrated workflow resumption
 
 ## Purpose
 
-Riunire nella recipe di ripresa il checkout del branch e la registrazione della ripubblicazione dopo rebase.
+Combine branch checkout and post-rebase republication recording in the resumption recipe.
 
 ## Interface
 
@@ -18,28 +18,25 @@ execution-policy:
   network: enabled
   capabilities: [acme.workflow-resume]
 inputs:
-  issue: { required: true, description: "Numero della issue; il runtime lo passa come stringa numerica oppure intero." }
-  publication_authorized: { default: "false", description: "Accetta il booleano o le stringhe letterali true/false; true autorizza soltanto la registrazione della ripubblicazione già eseguita manualmente." }
+  issue: { required: true, description: "Issue number; the runtime passes a numeric string or integer." }
+  publication_authorized: { default: "false", description: "Accepts a boolean or literal true/false strings; true authorizes only recording an already completed manual republication." }
 ```
 
 ## Procedure
 
-Lo script riceve un solo JSON `{ "issue": <numero|stringa numerica>, "publication_authorized": <booleano|"true"|"false"> }`
-e converte le due forme scalarie prima dell'esecuzione. Esegue prima il report. Per `branch-recovery-required` recupera il branch con `prepare` e rilancia il report. Per
-`stack-republish-required` esegue `acme-cmd-republish-rebased-git-stack` solo con
-`publication_authorized: true`, poi rilancia il report. Restituisce invariato il report risultante.
+The script receives one JSON object `{ "issue": <number|numeric string>, "publication_authorized": <boolean|"true"|"false"> }` and converts both scalar forms before execution. It runs the report first. For `branch-recovery-required`, it recovers the branch with `prepare` and runs the report again. For `stack-republish-required`, it runs `acme-cmd-republish-rebased-git-stack` only with `publication_authorized: true`, then reruns the report. Return the resulting report unchanged.
 
 ## Expected output
 
-Il JSON del report dopo il recupero o la registrazione.
+The report JSON after recovery or recording.
 
 ## Constraints
 
-Non esegue rebase, merge, `gh stack sync` o push.
+Do not rebase, merge, run `gh stack sync`, or push.
 
 ## Success criteria
 
-Lo sviluppatore invoca una sola recipe di raccordo e riceve il prossimo stato reale del workflow.
+The developer invokes one bridge recipe and receives the workflow's actual next state.
 
 ## Examples
 

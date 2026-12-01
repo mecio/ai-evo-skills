@@ -38,11 +38,15 @@ class CatalogAgentRunner:
             raise ConversationError("invalid conversation command")
         if any(not isinstance(k, str) or not isinstance(v, str) for k, v in inputs.items()):
             raise ConversationError("invalid command inputs")
+        supplied = dict(inputs)
+        response_language = supplied.pop("response_language", None)
+        if response_language is not None and response_language not in {"en", "it"}:
+            raise ConversationError("unsupported conversation language")
         argv = [*self.executable, "runtime", "command", "plan", command,
                 "--adapter", adapter, "--conversation-origin", "--inputs-json-stdin"]
         try:
             planned = subprocess.run(argv, cwd=self.project_root, capture_output=True, text=True,
-                                     input=json.dumps(dict(inputs), ensure_ascii=False),
+                                     input=json.dumps(supplied, ensure_ascii=False),
                                      timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ConversationError("catalog command planning failed") from exc
@@ -56,6 +60,10 @@ class CatalogAgentRunner:
         if (not isinstance(application, dict) or application.get("mode") != "delegated"
                 or "output_contract" not in application or application.get("executor") != adapter):
             raise ConversationError("conversation command needs a delegated structured output contract")
+        if response_language is not None:
+            if not isinstance(plan.get("with"), dict):
+                raise ConversationError("conversation command plan lacks inputs")
+            plan["with"]["response_language"] = response_language
         if read_only:
             policy = application.get("execution_policy")
             if (not isinstance(policy, dict) or policy.get("workspace") != "read-only"

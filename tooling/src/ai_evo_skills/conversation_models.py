@@ -66,10 +66,13 @@ class InboundMessage:
     reply_to: str | None = None
     attachments: tuple[dict[str, Any], ...] = ()
     schema_version: int = 1
+    language: str = "en"
 
     def __post_init__(self) -> None:
         if type(self.schema_version) is not int or self.schema_version != 1:
             raise ConversationError("unsupported inbound message version")
+        if self.language not in {"en", "it"}:
+            raise ConversationError("unsupported conversation language")
         _identifier(self.message_id, "message_id")
         _identifier(self.external_user_id, "external_user_id")
         _time(self.received_at)

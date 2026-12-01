@@ -1,6 +1,6 @@
 ---
 name: acme-cmd-detect-runbook-use-case
-description: Confronta una segnalazione con un indice verificato di scenari operativi e restituisce i casi affini e il primo controllo sicuro, senza eseguirlo.
+description: Compare a report with a verified index of operational scenarios and return related cases and the first safe check without executing it.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"

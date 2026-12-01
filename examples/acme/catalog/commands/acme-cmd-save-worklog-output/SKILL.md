@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-save-worklog-output
-description: Salva invariato l'output di un comando in una sessione .ai-evo-work e lo restituisce al chiamante.
+description: Save a command's output unchanged in an .ai-evo-work session and return it to the caller.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Checkpoint di una recipe
+# Recipe checkpoint
 
 ## Purpose
 
-Salva invariato l'output di un comando in una sessione .ai-evo-work e lo restituisce al chiamante.
+Save a command's output unchanged in an `.ai-evo-work` session and return it to the caller.
 
 ## Interface
 
@@ -21,49 +21,44 @@ execution-policy:
   network: disabled
   capabilities: [acme.worklog-record]
 inputs:
-  session_name: { required: true, description: "Percorso relativo della sessione sotto .ai-evo-work." }
-  recipe_name: { required: true, description: "Nome della recipe che produce il checkpoint." }
-  session_input: { required: true, description: "JSON immutabile degli input della sessione." }
-  step_name: { required: true, description: "Identificatore dello step registrato." }
-  source_name: { required: true, description: "Nome del comando che ha prodotto il risultato." }
-  outcome: { required: true, description: "Esito del comando sorgente da registrare." }
-  output: { required: true, description: "Output integrale del comando sorgente, da preservare." }
-  expected_output_sha256: { required: true, description: "SHA-256 dell'output, calcolato dal runtime della recipe." }
-  error: { required: true, description: "Errore del comando sorgente oppure null." }
-  artifact_name: { default: "", description: "Nome opzionale di un artefatto stabile da salvare nella sessione." }
-  complete: { default: "false", description: "Indica se il checkpoint conclude la sessione." }
+  session_name: { required: true, description: "Relative session path under .ai-evo-work." }
+  recipe_name: { required: true, description: "Recipe producing the checkpoint." }
+  session_input: { required: true, description: "Immutable JSON of session inputs." }
+  step_name: { required: true, description: "Recorded step identifier." }
+  source_name: { required: true, description: "Command that produced the result." }
+  outcome: { required: true, description: "Source command outcome to record." }
+  output: { required: true, description: "Full source command output to preserve." }
+  expected_output_sha256: { required: true, description: "Output SHA-256 computed by the recipe runtime." }
+  error: { required: true, description: "Source command error or null." }
+  artifact_name: { default: "", description: "Optional name of a stable artifact to save in the session." }
+  complete: { default: "false", description: "Whether the checkpoint completes the session." }
 ```
 
 ## Procedure
 
-Quando il runtime ha già una transizione `ready` di `runtime recipe advance`, preferire
-`.ai-evo-prj/scripts/acme-operation-output-worklog record-from-transition` e passargli la transizione completa
-su standard input. L'helper accetta solo `step.uses: acme-cmd-save-worklog-output`, crea i file temporanei e
-restituisce l'output byte per byte. Altrimenti il logger accetta **percorsi di file**, non valori inline, per
-`--session-input`, `--output`, `--error` e, quando ricevuto, `--work-context`. Crea una directory temporanea
-privata direttamente sotto `/tmp`, con nome `ai-evo-worklog-<identificatore>`, e al suo interno:
+When the runtime already has a `ready` transition from `runtime recipe advance`, prefer `.ai-evo-prj/scripts/acme-operation-output-worklog record-from-transition` and pass the full transition on standard input. The helper accepts only `step.uses: acme-cmd-save-worklog-output`, creates temporary files, and returns output byte for byte. Otherwise the logger accepts **file paths**, not inline values, for `--session-input`, `--output`, `--error`, and `--work-context` when supplied. Create a private directory directly under `/tmp` named `ai-evo-worklog-<identifier>`, then:
 
-1. serializza `session_input` in `session-input.json` e `error` in `error.json` come JSON validi;
-2. scrivi `output` invariato, compresi newline e spazi finali, in `output.txt`;
-3. se ricevuto, serializza `work_context` in `work-context.json`;
-4. esegui localmente `.ai-evo-prj/scripts/acme-operation-output-worklog record`, passando quei percorsi alle rispettive opzioni, la directory a `--temporary-directory` e gli altri input alle opzioni omonime; se `artifact_name` è valorizzato, passalo come `--artifact-name` per salvare lo stesso output come artefatto stabile; aggiungi `--complete` solo quando `complete` è `true`;
-5. lascia al logger la rimozione dei file temporanei e restituisci il suo stdout invariato.
+1. Serialize `session_input` to `session-input.json` and `error` to `error.json` as valid JSON.
+2. Write `output` unchanged, including trailing newlines and spaces, to `output.txt`.
+3. If supplied, serialize `work_context` to `work-context.json`.
+4. Run `.ai-evo-prj/scripts/acme-operation-output-worklog record` locally, passing those paths with their respective options, the directory as `--temporary-directory`, and other inputs under matching option names. If `artifact_name` is set, pass it as `--artifact-name` to save the same output as a stable artifact. Add `--complete` only when `complete` is `true`.
+5. Let the logger remove temporary files and return its stdout unchanged.
 
-Non interpretare l'output, non rieseguire il comando sorgente e non modificare codice o Git.
+Do not interpret the output, rerun the source command, or change code or Git.
 
-Gli input richiesti sono `session_name`, `recipe_name`, `session_input`, `step_name`, `source_name`, `outcome`, `output`, `error` e `complete`. `work_context` è opzionale; fuori da iterazioni omettere `--work-context`.
+Required inputs are `session_name`, `recipe_name`, `session_input`, `step_name`, `source_name`, `outcome`, `output`, `error`, and `complete`. `work_context` is optional; omit `--work-context` outside iterations.
 
 ## Expected output
 
-Stdout invariato del logger e checkpoint nella sessione .ai-evo-work.
+Unchanged logger stdout and a checkpoint in the `.ai-evo-work` session.
 
 ## Constraints
 
-Non interpretare l’output né rieseguire il comando sorgente; non modificare codice o Git.
+Do not interpret output, rerun the source command, or change code or Git.
 
 ## Success criteria
 
-Il checkpoint conserva input, output ed esito ricevuti e il logger termina senza errori.
+The checkpoint preserves the received inputs, output, and outcome; the logger finishes without errors.
 
 ## Examples
 

@@ -56,6 +56,20 @@ class ConversationCoreTest(unittest.TestCase):
         with self.assertRaises(ConversationError):
             self.store.start_work("cli", "alice", "old")
 
+    def test_language_is_persistent_and_scoped_to_conversation(self) -> None:
+        thread = ChannelRef("discord", "thread-42")
+        another_thread = ChannelRef("discord", "thread-99")
+        self.assertEqual("en", self.store.language(thread))
+        self.store.set_language(thread, "it")
+        self.assertEqual("it", IssueConversationStore(self.root, 42).language(thread))
+        self.assertEqual("en", self.store.language(another_thread))
+        self.assertEqual("en", self.store.language(ChannelRef("cli", "issue-42")))
+        with self.assertRaises(ConversationError):
+            self.store.set_language(thread, "fr")
+        self.assertEqual("it", parse_command("/language it").argument)
+        with self.assertRaises(ConversationError):
+            parse_command("/language fr")
+
     def test_opposition_cancels_request_and_next_request_keeps_fifo(self) -> None:
         self.store.initialize_owner("cli")
         first = self.store.request_take("discord", "alice", now=NOW)
@@ -175,11 +189,15 @@ class ConversationCoreTest(unittest.TestCase):
                     on_start=None, on_finish=None):
                 self.calls.append((command, inputs, read_only))
                 if read_only:
-                    return {"status": "answered", "response": "Risposta sulla issue.",
+                    response = ("Reply about the issue." if inputs["response_language"] == "en"
+                                else "Risposta sulla issue.")
+                    return {"status": "answered", "response": response,
                             "proposed_action": None}
+                reason = ("Work completed." if inputs["response_language"] == "en"
+                          else "Lavoro concluso.")
                 return {"status": ("completed-draft-prs" if inputs["profile"] == "supervised-draft-prs"
                                    else "completed-local"), "issue": 42,
-                        "profile": inputs["profile"], "reason": "Lavoro concluso."}
+                        "profile": inputs["profile"], "reason": reason}
 
         worklog = self.root / "issue-42"
         (worklog / "issue-metadata.json").write_text(json.dumps({
@@ -205,12 +223,22 @@ class ConversationCoreTest(unittest.TestCase):
             return service.handle(binding, InboundMessage(channel, message_id, user, text,
                                                           "2026-11-30T12:00:00Z"))
 
-        self.assertIn("Canale titolare: discord", send("msg-0", "/status")[0].text)
-        self.assertEqual("Risposta sulla issue.", send("msg-1", "Come siamo messi?")[0].text)
-        self.assertEqual("Risposta sulla issue.", send("msg-1", "Come siamo messi?")[0].text)
-        self.assertEqual("Lavoro concluso.", send("msg-2", "/run")[0].text)
-        self.assertEqual("Lavoro concluso.", send("msg-3", "/run supervised-draft-prs")[0].text)
-        self.assertEqual([True, False, False], [call[2] for call in agent.calls])
+        self.assertIn("Owner channel: discord", send("msg-0", "/status")[0].text)
+        self.assertIn("/language en|it", send("msg-help", "/help")[0].text)
+        self.assertEqual("Lingua impostata su it per questa conversazione.",
+                         send("msg-language", "/language it")[0].text)
+        self.assertIn("Canale titolare: discord", send("msg-status-it", "/status")[0].text)
+        self.assertEqual("Usa /language en oppure /language it.",
+                         send("msg-language-invalid", "/language fr")[0].text)
+        self.assertEqual("Risposta sulla issue.", send("msg-chat-it", "Come siamo messi?")[0].text)
+        self.assertEqual("Language set to en for this conversation.",
+                         send("msg-language-en", "/language en")[0].text)
+        self.assertIn("Owner channel: discord", send("msg-status-en", "/status")[0].text)
+        self.assertEqual("Reply about the issue.", send("msg-1", "How is it going?")[0].text)
+        self.assertEqual("Reply about the issue.", send("msg-1", "How is it going?")[0].text)
+        self.assertEqual("Work completed.", send("msg-2", "/run")[0].text)
+        self.assertEqual("Work completed.", send("msg-3", "/run supervised-draft-prs")[0].text)
+        self.assertEqual([True, True, False, False], [call[2] for call in agent.calls])
         self.assertIsNone(self.store.snapshot()["active_work"])
 
     def test_identity_ciphertext_roundtrip_and_tamper_rejection(self) -> None:
@@ -276,6 +304,23 @@ class ConversationCoreTest(unittest.TestCase):
         message = normalize_discord_message(raw, parent_id="22222222222222222",
                                             guild_id="11111111111111111", bot_user_id="66666666666666666")
         self.assertEqual("ciao", message.text)
+        self.assertEqual("/language it", normalize_discord_message(
+            {**raw, "content": "!language it"}, parent_id="22222222222222222",
+            guild_id="11111111111111111", bot_user_id="66666666666666666").text)
+        self.assertEqual("/status", normalize_discord_message(
+            {**raw, "content": "/status"}, parent_id="22222222222222222",
+            guild_id="11111111111111111", bot_user_id="66666666666666666").text)
+        self.assertEqual("!ordinary text", normalize_discord_message(
+            {**raw, "content": "!ordinary text"}, parent_id="22222222222222222",
+            guild_id="11111111111111111", bot_user_id="66666666666666666").text)
+        help_message = OutboundMessage(message.channel, "command_result",
+                                       "Commands: /help, /language en|it, /run supervised-local.",
+                                       "help-1", "help-1")
+        self.assertIn("!help, !language en|it, !run supervised-local", render_parts(help_message)[0][0])
+        self.assertEqual("/new-issue", normalize_discord_message(
+            {**raw, "channel_id": "22222222222222222", "content": "!new-issue"},
+            parent_id="22222222222222222", guild_id="11111111111111111",
+            bot_user_id="66666666666666666", allow_parent=True).text)
         self.assertIsNone(normalize_discord_message({**raw, "channel_id": "22222222222222222"},
                                                     parent_id="22222222222222222",
                                                     guild_id="11111111111111111", bot_user_id="66666666666666666"))
@@ -401,7 +446,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("issues/51", service.handle(message(3, "Autorizzo la creazione della issue"))[0].text)
         self.assertEqual(1, fake.writes)
         unknown = InboundMessage(channel, "4", "unknown", "/new-issue", "2026-11-30T12:00:00Z")
-        self.assertIn("Non sei autorizzato", service.handle(unknown)[0].text)
+        self.assertIn("not authorized", service.handle(unknown)[0].text)
         self.assertEqual([], service.handle(InboundMessage(
             channel, "5", "unknown", "messaggio ordinario", "2026-11-30T12:00:00Z")))
         self.assertIn("issues/51", service.handle(message(3, "Autorizzo la creazione della issue"))[0].text)
@@ -557,7 +602,7 @@ elif sys.argv[1] == 'interrupt-owned':
                                         text="Annota nel follow-up un'altra issue sul parser"))
         self.assertFalse(record_followup(path, issue=42, actor="alice", source_event="discord:1:2",
                                          text="Annota nel follow-up un'altra issue sul parser"))
-        self.assertIn("da issue #42", path.read_text())
+        self.assertIn("from issue #42", path.read_text())
         self.assertEqual(1, len(path.read_text().splitlines()))
 
     def test_catalog_runner_rejects_chat_command_without_read_only_policy(self) -> None:
@@ -586,18 +631,19 @@ import sys
 if sys.argv[1:4] == ['runtime', 'command', 'plan']:
     assert '--input' not in sys.argv
     assert json.load(sys.stdin) == {'issue': '42'}
-    print(json.dumps({'application': {'mode': 'delegated', 'executor': 'codex',
+    print(json.dumps({'with': {'issue': '42'}, 'application': {'mode': 'delegated', 'executor': 'codex',
         'output_contract': {'format': 'json-object', 'schema': {'type': 'object'}},
         'execution_policy': {'workspace': 'read-only', 'network': 'disabled', 'capabilities': []}}}))
 else:
     plan = json.load(sys.stdin)
     assert plan['application']['mode'] == 'delegated'
+    assert plan['with']['response_language'] == 'it'
     assert '--conversation-origin' in sys.argv
     print(json.dumps({'status': 'answered', 'response': 'ok'}))
 """)
         fake.chmod(0o700)
         runner = CatalogAgentRunner(project, executable=(str(fake),))
-        result = runner.run("turn-1", "chat-command", "codex", {"issue": "42"},
+        result = runner.run("turn-1", "chat-command", "codex", {"issue": "42", "response_language": "it"},
                             project / "artifacts" / "turn-1", read_only=True)
         self.assertEqual("ok", result.value["response"])
 
@@ -749,7 +795,7 @@ else:
                                    datetime.now(timezone.utc).isoformat())
             return service.handle(binding, value)[0].text
 
-        self.assertIn("non risulti tra gli Assignee", send("bob", "m1", "Implementa la issue"))
+        self.assertIn("not listed among the Assignees", send("bob", "m1", "Implementa la issue"))
         self.assertIn("/run", send("alice", "m2", "Implementa issue 99"))
         self.assertEqual(0, agent.supervisor_calls)
         self.assertEqual("Lavoro eseguito", send("alice", "m3", "Implementa la issue"))

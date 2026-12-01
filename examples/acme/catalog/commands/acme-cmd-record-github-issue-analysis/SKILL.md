@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-record-github-issue-analysis
-description: Registra un’analisi tecnica pronta nel file di lavoro della sessione .ai-evo-work identificato dal numero issue.
+description: Record a ready technical analysis in the issue-numbered .ai-evo-work session file.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Registrazione dell’analisi tecnica
+# Record technical analysis
 
 ## Purpose
 
-Registra un’analisi tecnica pronta nel file di lavoro della sessione .ai-evo-work identificato dal numero issue.
+Record a ready technical analysis in the issue-numbered `.ai-evo-work` session file.
 
 ## Interface
 
@@ -22,27 +22,25 @@ execution-policy:
   network: disabled
   capabilities: [acme.issue-analysis-record]
 inputs:
-  session_name: { required: true, description: "Percorso relativo della sessione .ai-evo-work." }
-  analysis: { required: true, description: "Analisi JSON ready prodotta da acme-cmd-analyze-github-issue-code." }
+  session_name: { required: true, description: "Relative .ai-evo-work session path." }
+  analysis: { required: true, description: "Ready JSON analysis from acme-cmd-analyze-github-issue-code." }
 ```
 
 ## Procedure
 
-Esegui `.ai-evo-prj/scripts/acme-record-github-issue-analysis record` passando il nome della sessione e l’analisi JSON
-ricevuta. Restituisci invariato il JSON prodotto dallo script. Il file prodotto è
-`.ai-evo-work/<sessione>/issue-<numero>-analysis.json`; non modificare codice, Git o GitHub.
+Run `.ai-evo-prj/scripts/acme-record-github-issue-analysis record` with the session name and received JSON analysis. Return the script's JSON unchanged. It creates `.ai-evo-work/<session>/issue-<number>-analysis.json`. Do not change code, Git, or GitHub.
 
 ## Expected output
 
-JSON invariato dello script e file issue-<numero>-analysis.json nella sessione. Restituire solo JSON conforme a `references/output.schema.json`.
+Unchanged script JSON and an `issue-<number>-analysis.json` file in the session, matching `references/output.schema.json` exactly.
 
 ## Constraints
 
-Non modificare codice, Git o GitHub.
+Do not change code, Git, or GitHub.
 
 ## Success criteria
 
-Il file della sessione contiene l’analisi ricevuta e l’output dello script è preservato.
+The session file contains the received analysis and the script output is preserved.
 
 ## Examples
 

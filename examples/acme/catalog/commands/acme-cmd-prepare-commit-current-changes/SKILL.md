@@ -1,20 +1,18 @@
 ---
 name: acme-cmd-prepare-commit-current-changes
 description: >-
-  Prepara e valida il piano di un singolo commit per tutte le modifiche locali correnti. Opera in sola lettura,
-  non modifica l'indice e non crea il commit.
+  Prepare and validate one commit plan for all current local changes. Read only; do not change the index or commit.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Preparazione del commit delle modifiche correnti
+# Prepare a commit of current changes
 
 ## Purpose
 
-Fissare branch, OID iniziale, file, contenuti e messaggio che il comando di commit dovrà applicare senza
-reinterpretare le modifiche.
+Fix branch, initial OID, files, content, and message for the commit command to apply without reinterpreting changes.
 
 ## Interface
 
@@ -27,57 +25,41 @@ execution-policy:
   deny-capabilities: [git.remote-write, github.remote-write]
 inputs:
   work_specification:
-    description: Specifica ready opzionale dalla quale ricavare la issue del layer.
+    description: Optional ready specification from which to derive the layer issue.
     default: ""
   issue:
-    description: Numero intero positivo della issue, con o senza il prefisso #; se vuoto ricavarlo dal branch quando univoco.
+    description: Positive issue number with or without #; if empty, derive it from the branch only when unambiguous.
     default: ""
   allow_no_changes:
-    description: Se true, produrre un piano skipped quando la worktree è pulita; usare false nei layer stacked.
+    description: If true, produce a skipped plan for a clean worktree; use false for stacked layers.
     default: "false"
 ```
 
 ## Procedure
 
-1. Con un handoff risolto eseguire direttamente dal passaggio 2; altrimenti pianificare il comando e applicare
-   modalità, policy, input e profilo ricevuti.
-2. Dalla root applicativa eseguire `.ai-evo-prj/scripts/acme-git-local inspect`. L'helper legge branch, OID,
-   identità Git e file modificati/non tracciati con digest; esclude gli ignorati e rifiuta submodule modificati.
-   Per leggere diff e storia usare il wrapper di lettura Git consentito, non Bash generico.
-3. Se `work_specification` è valorizzata, richiedere stato ready e ricavarne la issue; se anche `issue` è
-   valorizzata richiederne la coincidenza. Accettare un intero positivo con eventuale `#`; se mancante,
-   ricavarlo dal branch solo quando univoco. Non ricostruire identità o stato mancanti.
-4. Senza modifiche restituire soltanto `status: skipped` e `reason`, esclusivamente con `allow_no_changes=true`;
-   altrimenti fallire. Esaminare integralmente il diff e preparare in italiano titolo `#<numero> <titolo>`
-   lungo al massimo 72 caratteri e un corpo che copra tutti i file, senza trailer, firme o attribuzioni all'AI.
-5. Eseguire `.ai-evo-prj/scripts/acme-git-local validate-message '<JSON>'` con i soli campi `issue` intera
-   positiva e `message` completo, in un singolo argomento JSON quotato come dato. L'helper valida in memoria,
-   senza file temporanei, e non crea commit. Propagare gli errori; non aggirare il validatore.
-6. Restituire `status: ready`, `issue`, i campi invariati `branch`, `initial_oid`, `git_identity` e `files`
-   della fotografia, quindi `summary`, `risks`, `missing_verifications` e `message` validato. Ogni file ha
-   `path`, `change` (`added`, `modified`, `deleted`) e `sha256` dei contenuti; per cancellazioni il digest è null.
-   I rename sono cancellazione e aggiunta. Non modificare indice, file o configurazione.
+1. With a resolved handoff, perform step 2 onward directly. Otherwise plan the command and apply received mode, policy, inputs, and profile.
+2. From the application root, run `.ai-evo-prj/scripts/acme-git-local inspect`. The helper reads branch, OID, Git identity, and changed or untracked files with hashes; it excludes ignored files and rejects changed submodules. Read diffs and history through the permitted Git read wrapper, not generic Bash.
+3. If `work_specification` is set, require `ready` status and derive the issue; if `issue` is also set, require a match. Accept a positive integer with optional `#`; when absent, derive it from the branch only if unambiguous. Do not reconstruct missing identity or state.
+4. With no changes, return only `status: skipped` and `reason`, and only with `allow_no_changes=true`; otherwise fail. Examine the full diff and prepare an English subject `#<number> <title>` of at most 72 characters and a body covering every file, without trailers, signatures, or AI attribution.
+5. Run `.ai-evo-prj/scripts/acme-git-local validate-message '<JSON>'` with only positive integer `issue` and full `message` as one quoted JSON data argument. The helper validates in memory without temporary files or a commit. Propagate errors; do not bypass the validator.
+6. Return `status: ready`, `issue`, unchanged snapshot fields `branch`, `initial_oid`, `git_identity`, and `files`, followed by `summary`, `risks`, `missing_verifications`, and the validated `message`. Each file has `path`, `change` (`added`, `modified`, `deleted`), and content `sha256`; deletions have null hash. Renames are a deletion plus addition. Do not change index, files, or configuration.
 
 ## Expected output
 
-Output conforme a [references/output.schema.json](references/output.schema.json). Il motore estrae un solo
-documento JSON e lo valida prima della consegna; testo accessorio attorno a un unico blocco fenced è
-accettato, mentre candidati multipli, JSON malformato o violazioni dello schema fanno fallire lo step.
-Gli artefatti nativi e la diagnostica devono essere conservati.
+Output matching [references/output.schema.json](references/output.schema.json). The engine extracts and validates one JSON document before delivery. Surrounding text around a single fenced block is accepted; multiple candidates, malformed JSON, or schema violations fail the step. Preserve native artifacts and diagnostics.
 
-Un piano JSON autosufficiente con `status: ready`, oppure `status: skipped` nel solo caso autorizzato senza
-modifiche.
+A self-contained JSON plan with `status: ready`, or `status: skipped` only when authorized and no changes exist.
 
 ## Constraints
 
-- Includere tutte e sole le modifiche locali censite.
-- Non modificare indice, file o configurazione Git.
-- Non chiedere approval: la recipe decide se e quando applicare il piano.
+- Include all and only inventoried local changes.
+- Do not change the index, files, or Git configuration.
+- Do not request approval; the recipe decides whether and when to apply the plan.
 
 ## Success criteria
 
-- Il piano identifica senza ambiguità stato iniziale, contenuti e messaggio del commit.
-- Il messaggio rispetta issue, lingua, lunghezza e divieto di attribuzione all'AI.
+- The plan unambiguously identifies initial state, content, and commit message.
+- The message meets issue, language, length, and no-AI-attribution rules.
 
 ## Examples
 

@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-abandon-github-issue-session
-description: Chiude esplicitamente una sessione locale active rimasta incompleta, purché non abbia prodotto effetti remoti.
+description: Explicitly close an incomplete local active session, provided it has produced no remote effects.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Abbandono di una sessione locale
+# Abandon a local session
 
 ## Purpose
 
-Rendere terminale una sessione `active` che non deve essere ripresa, conservandone motivo e cronologia senza
-cancellare checkpoint o artefatti.
+Make an `active` session terminal when it should not be resumed, retaining its reason and history without deleting checkpoints or artifacts.
 
 ## Interface
 
@@ -23,33 +22,29 @@ execution-policy:
   network: disabled
   capabilities: [acme.workflow-session-abandon]
 inputs:
-  issue: { required: true, description: "Numero della issue proprietaria della sessione." }
-  session_name: { required: true, description: "Percorso canonico completo della sessione active." }
-  reason: { required: true, description: "Motivo non vuoto dell'abbandono." }
+  issue: { required: true, description: "Number of the issue owning the session." }
+  session_name: { required: true, description: "Full canonical path of the active session." }
+  reason: { required: true, description: "Nonempty reason for abandonment." }
 ```
 
 ## Procedure
 
-Esegui `.ai-evo-prj/scripts/acme-abandon-github-issue-session abandon '<JSON>'`, passando esattamente `issue`,
-`session_name` e `reason`. Restituisci invariato il JSON prodotto.
+Run `.ai-evo-prj/scripts/acme-abandon-github-issue-session abandon '<JSON>'`, passing exactly `issue`, `session_name`, and `reason`. Return its JSON unchanged.
 
 ## Expected output
 
-JSON conforme a [references/output.schema.json](references/output.schema.json), con sessione, motivo e timestamp
-dell'abbandono registrato.
+JSON matching [references/output.schema.json](references/output.schema.json), with the abandoned session, reason, and timestamp.
 
 ## Constraints
 
-Il comando modifica soltanto `session.json` e `context.md` sotto il worklog. Rifiuta sessioni già terminali,
-path non canonici, link simbolici interni e sessioni con uno step remoto riuscito (`publish_branch`,
-`configure_upstreams` o `submit_stack`). Non modifica Git né GitHub.
+The command modifies only `session.json` and `context.md` under the worklog. It rejects already terminal sessions, noncanonical paths, internal symlinks, and sessions with a successful remote step (`publish_branch`, `configure_upstreams`, or `submit_stack`). It does not change Git or GitHub.
 
 ## Success criteria
 
-La sessione ha stato `abandoned`, motivo e timestamp coerenti; il writer del worklog rifiuta nuovi record.
+The session has `abandoned` status, a consistent reason and timestamp, and the worklog writer rejects new records.
 
 ## Examples
 
 ```text
-$acme-cmd-abandon-github-issue-session issue="12553" session_name="issue-12553/attempt-01/04-implement-attempt-01" reason="Piano sostituito"
+$acme-cmd-abandon-github-issue-session issue="12553" session_name="issue-12553/attempt-01/04-implement-attempt-01" reason="Plan superseded"
 ```

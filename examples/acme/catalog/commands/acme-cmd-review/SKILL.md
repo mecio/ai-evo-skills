@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-review
-description: Esegue una code review in sola lettura. Usare per analizzare un target rispetto alla base risolta e produrre findings verificabili.
+description: Run a read-only code review of a target against its resolved base and produce verifiable findings.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Review del codice
+# Code review
 
 ## Purpose
 
-Eseguire una code review in sola lettura, limitata al target e alla base di confronto indicati, e restituire
-findings verificabili.
+Review code without writing, limited to the specified target and comparison base, and return verifiable findings.
 
 ## Interface
 
@@ -22,81 +21,59 @@ execution-policy:
   network: auto
 inputs:
   issue:
-    description: Numero o URL della issue a cui limitare la review; se vuoto non applicare questo filtro.
+    description: Issue number or URL limiting the review; empty disables this filter.
     default: ""
   work_specification:
-    description: Specifica ready opzionale; se presente fornisce parent e vincoli del layer.
+    description: Optional ready specification supplying the layer parent and constraints.
     default: ""
   implementation_instructions:
-    description: Istruzioni esplicite con cui l'implementazione è stata autorizzata.
+    description: Explicit instructions authorizing the implementation.
     default: ""
   previous_review:
-    description: Percorso della review precedente; se presente verificare esplicitamente la chiusura dei suoi finding aperti.
+    description: Path to an earlier review; explicitly check closure of its open findings when present.
     default: ""
   target:
-    description: Ambito da revisionare; current include commit del branch e modifiche locali rispetto alla base.
+    description: Review scope; current includes branch commits and local changes relative to the base.
     default: "current"
   base:
-    description: Base di confronto; se vuota usare il branch stacked immediatamente sottostante, altrimenti la normale base Git.
+    description: Comparison base; when empty use the immediately underlying stacked branch, otherwise the normal Git base.
     default: ""
   focus:
-    description: Ambito della review; general seleziona le direttive pertinenti, full-directives le considera tutte e security approfondisce la sicurezza.
+    description: Review scope; general selects relevant directives, full-directives considers all, and security deepens security analysis.
     default: "general"
   constraints:
-    description: Vincoli aggiuntivi forniti dallo sviluppatore.
+    description: Additional developer constraints.
     default: ""
 ```
 
 ## Procedure
 
-1. Quando viene fornito un `ai-evo-execution-handoff`, usare input, policy e profilo già risolti ed eseguire
-   direttamente il task descritto dai passaggi 5-9, senza richiamare planner, `runtime command execute` o una seconda
-   istanza dell'AI.
-2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-review`, indicando l'adapter
-   corrente, gli input ricevuti e l'eventuale `--ai-effort-profile`.
-3. Fermarsi se pianificazione o validazione falliscono.
-4. Applicare directory di lavoro, modalità, argomenti CLI, `prompt_delivery`, `policy_instructions` e istruzioni
-   del profilo restituiti. In modalità `delegated`, inviare il piano risolto completo tramite standard input a
-   `.ai-evo/bin/ai-evo-skills runtime command execute` e restituirne l'output; in modalità `current`, proseguire.
-5. Verificare lo stato Git nella directory risolta. Se la policy limita Bash, eseguire le letture Git soltanto
-   tramite `.ai-evo/bin/ai-evo-git-read` e usare gli strumenti nativi di lettura e ricerca per i file.
-6. Se `issue` è valorizzata, limitare la review al lavoro della issue indicata. Se `previous_review` è valorizzato,
-   leggerlo e verificare esplicitamente che i finding aperti siano stati chiusi oppure riproporli con evidenze aggiornate.
-   Se `work_specification` è valorizzata, richiedere stato ready e usare il parent e i vincoli dichiarati. Il perimetro autorizzato è l'unione della specifica e di `implementation_instructions`: gli interventi esplicitamente richiesti vanno elencati nella sezione "Interventi richiesti dallo sviluppatore" e verificati per correttezza e isolamento, senza segnalarli come fuori perimetro. Il lavoro non coperto da nessuno dei due resta un finding di perimetro. Applicare obiettivo, target, base, focus e vincoli ricevuti. Se la `base` è vuota,
-   risolverla prima della review: per un branch stacked usare il branch immediatamente sottostante, identificato
-   dalle informazioni di stack disponibili o dal più vicino branch di lavoro il cui tip sia un antenato stretto
-   del tip revisionato; escludere il target, il suo remote-tracking omonimo e i ref sullo stesso commit. Usare la
-   normale base di integrazione solo in assenza di un branch stacked sottostante e fermarsi se più basi restano
-   plausibili. Con `general`, selezionare le
-   direttive tramite l'entrypoint e la matrice; con `full-directives`, leggere tutte le direttive e applicare
-   quelle compatibili con la worktree; con `security`, includere sempre `acme-database-e-sicurezza.md` e
-   approfondire i rischi di sicurezza oltre alle direttive normalmente pertinenti. Non incollare file leggibili
-   dalla worktree e non inventariare il repository.
-   Interpretare `target=current` come l'insieme dei commit del branch e delle modifiche staged, non staged e dei
-   file non tracciati pertinenti rispetto alla base risolta.
-7. Produrre findings ordinati per priorità, con file e righe, verifiche eseguite e punti aperti. Non modificare
-   il working tree.
-8. Ampliare l'analisi soltanto per dipendenze concrete e non inventariare il repository.
-9. Restituire il report finale secondo la politica di output del profilo, senza diff, file completi o log
-   riusciti.
+1. With an `ai-evo-execution-handoff`, use resolved inputs, policy, and profile and perform steps 5–9 directly, without calling the planner, `runtime command execute`, or another AI instance.
+2. Otherwise run `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-review` with the current adapter, inputs, and any `--ai-effort-profile`.
+3. Stop if planning or validation fails.
+4. Apply the returned working directory, mode, CLI arguments, `prompt_delivery`, `policy_instructions`, and profile instructions. In `delegated` mode, pass the full plan on standard input to `.ai-evo/bin/ai-evo-skills runtime command execute` and return its output; in `current` mode, continue.
+5. Check Git status in the resolved directory. If policy limits Bash, perform Git reads only through `.ai-evo/bin/ai-evo-git-read` and use native reading and search tools for files.
+6. If `issue` is set, restrict the review to that issue's work. If `previous_review` is set, read it and explicitly verify closure of open findings or repeat them with updated evidence. If `work_specification` is set, require `ready` status and use its parent and constraints. Authorized scope is the union of specification and `implementation_instructions`: list explicit developer-requested changes under “Developer-requested changes” and check correctness and isolation without flagging them as out of scope. Work covered by neither remains a scope finding. Apply received objective, target, base, focus, and constraints. If `base` is empty, resolve it first: for a stacked branch use the immediately underlying branch from stack data or the nearest work branch whose tip is a strict ancestor of the reviewed tip, excluding target, matching remote-tracking ref, and refs at the same commit. Use the normal integration base only when no underlying stacked branch exists; stop if multiple bases remain plausible. For `general`, select directives through the entrypoint and matrix; for `full-directives`, read all and apply compatible ones; for `security`, always include `acme-database-e-sicurezza.md` and examine security risks beyond normally relevant directives. Do not paste readable worktree files or inventory the repository. Interpret `target=current` as branch commits plus relevant staged, unstaged, and untracked changes relative to the resolved base.
+7. Produce findings ordered by priority, with files and lines, completed checks, and open points. Do not change the working tree.
+8. Expand analysis only for concrete dependencies; do not inventory the repository.
+9. Return the final report under the profile output policy, without diffs, full files, or passing logs.
 
 ## Expected output
 
-Un report Markdown che identifica target e base risolti, con sintesi, findings ordinati per priorità, evidenze
-puntuali, test necessari, errori e punti aperti. Non includere diff, file completi o log riusciti.
+A Markdown report identifying resolved target and base, with a summary, findings by priority, specific evidence, needed tests, errors, and open points. Exclude diffs, full files, and passing logs.
 
 ## Constraints
 
-- Operare in sola lettura sulla worktree.
-- Ampliare la ricerca soltanto per dipendenze concrete.
-- Conservare all'AI coordinatrice la responsabilità del risultato finale.
+- Treat the worktree as read-only.
+- Expand search only for concrete dependencies.
+- The coordinating AI remains responsible for the final result.
 
 ## Success criteria
 
-- Il comando termina con exit code 0.
-- Il report contiene findings verificabili oppure dichiara motivatamente che non ne sono stati trovati.
-- La worktree non viene modificata.
-- Tutte le direttive obbligatorie dell'effort profile sono rispettate.
+- The command exits with code 0.
+- The report contains verifiable findings or explains why none were found.
+- The worktree remains unchanged.
+- All mandatory effort-profile directives are followed.
 
 ## Examples
 

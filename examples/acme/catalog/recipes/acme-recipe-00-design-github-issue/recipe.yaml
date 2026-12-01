@@ -1,10 +1,10 @@
 version: "1.0"
 name: acme-recipe-00-design-github-issue
 inputs:
-  command_executor: { default: "current", description: "AI che esegue tutti i comandi della recipe; current mantiene l'AI che ha avviato la recipe." }
-  problem_description: { required: true, description: "Descrizione libera iniziale dello sviluppatore." }
-  worklog_session_name: { required: true, description: "Percorso canonico; se omesso l'agente deriva issue-pending/attempt-<nn>/00-design-attempt-<nn>." }
-  worklog_session_input: { required: true, description: "JSON immutabile degli input funzionali; se omesso l'agente lo costruisce prima del piano." }
+  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
+  problem_description: { required: true, description: "Initial free-form problem description from the developer." }
+  worklog_session_name: { required: true, description: "Canonical path; if omitted, the agent derives issue-pending/attempt-<nn>/00-design-attempt-<nn>." }
+  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
 steps:
   - id: design_issue
     uses: acme-cmd-design-github-issue

@@ -1,38 +1,38 @@
 ---
 name: acme-recipe-04-implement-github-issue
-description: Implementa una issue esecutiva su un branch stacked con test e commit logici.
+description: Implement an executable issue on a stacked branch with tests and logical commits.
 metadata: { ai-evo-kind: recipe, ai-evo-version: "1.0" }
 ---
 
-# Implementazione di una issue GitHub
+# Implement a GitHub issue
 
 ## Purpose
 
-Implementa una issue esecutiva su un branch stacked con test e commit logici.
+Implement an executable issue on a stacked branch with tests and logical commits.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). Per gli attributi e il passaggio tra le fasi consultare la [guida alle recipe](../../../acme-recipes.md).
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). See the [recipe guide](../../../acme-recipes.md) for attributes and phase transitions.
 
 ## Procedure
 
-Usala per una issue principale non scomposta, una sub-issue o un layer `stacked`. Con `layer` vuoto il comportamento è invariato. Con il JSON del layer implementa soltanto il suo perimetro: usa il branch del layer precedente come `base_branch` (il trunk risolto per il contesto della worktree da `acme-worktree-context` per `L0`), crea il branch con `gh stack add` e un suffisso ottenuto da `acme-git-stacked-branch-name`, e restituisce anche `layer_id` e `branch`. Dopo pre-test, codice, consolidamento e almeno un commit logico, la recipe pubblica subito il solo branch sul `stack_remote` configurato, ne verifica l'OID e imposta l'upstream: questo checkpoint rende il layer recuperabile da un'altra worktree prima della review. Non crea o aggiorna pull request. Quando i test attraversano driver, identifier o model, lo step di implementazione applica la direttiva JsonDb: usa fixture JSON e componenti reali per query supportate e documenta il solo confine da isolare se non lo sono.
+Use this for an unsplit main issue, a sub-issue, or a `stacked` layer. With an empty `layer`, behavior is unchanged. With layer JSON, implement only its scope: use the preceding layer branch as `base_branch` (the trunk resolved by `acme-worktree-context` for `L0`), create the branch with `gh stack add` and a suffix from `acme-git-stacked-branch-name`, and return `layer_id` and `branch`. After pre-tests, coding, consolidation, and at least one logical commit, the recipe immediately publishes only that branch to the configured `stack_remote`, verifies its OID, and sets its upstream. This checkpoint makes the layer recoverable from another worktree before review. It does not create or update pull requests. When tests cross a driver, identifier, or model, implementation follows the JsonDb directive: use JSON fixtures and real components for supported queries; document only the boundary to isolate for unsupported ones.
 
-Pianificare con `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-04-implement-github-issue --adapter <adapter-corrente>` e gli input ricevuti. Seguire il protocollo di `.ai-evo/docs/recipe-runtime.md`: avanzare con `runtime recipe advance`, eseguire soltanto lo step risolto e conservare integralmente ogni risultato. Fermarsi al primo errore; al completamento restituire l’output invariato.
+Plan with `.ai-evo/bin/ai-evo-skills runtime recipe plan acme-recipe-04-implement-github-issue --adapter <current-adapter>` and the received inputs. Follow `.ai-evo/docs/recipe-runtime.md`: advance with `runtime recipe advance`, execute only the resolved step, and preserve each result in full. Stop at the first error; on completion return the output unchanged.
 
-Se `worklog_session_name` o `worklog_session_input` non sono ricevuti, risolverli prima del piano secondo la convenzione nella [guida alle recipe](../../../acme-recipes.md); non richiederli allo sviluppatore quando sono deducibili dal contesto della fase.
+If `worklog_session_name` or `worklog_session_input` is absent, resolve it before planning using the convention in the [recipe guide](../../../acme-recipes.md). Do not ask the developer for values deducible from phase context.
 
 ## Expected output
 
-Il valore `outputs.result` definito in `recipe.yaml`, conservato integralmente nel worklog della sessione.
+The `outputs.result` value defined in `recipe.yaml`, preserved in full in the session worklog.
 
 ## Constraints
 
-Rispettare input, ordine e policy degli step dichiarati. Non avviare automaticamente la fase successiva e non ripetere scritture remote fallite. Il push iniziale del branch è parte obbligatoria della recipe 04; la recipe 07 resta la pubblicazione finale esplicitamente autorizzata dell'intero stack verificato.
+Follow declared step inputs, order, and policy. Do not start the next phase automatically or retry failed remote writes. The initial branch push is mandatory in recipe 04; recipe 07 remains the explicitly authorized final publication of the full verified stack.
 
 ## Success criteria
 
-Gli step previsti terminano senza errori e il checkpoint finale conserva il risultato nella sessione richiesta.
+Planned steps finish without errors and the final checkpoint preserves the result in the requested session.
 
 ## Examples
 

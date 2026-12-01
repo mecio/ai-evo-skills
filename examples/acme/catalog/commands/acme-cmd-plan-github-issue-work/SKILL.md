@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-plan-github-issue-work
-description: Trasforma un’analisi tecnica approvata di issue GitHub in work item piccoli e verificabili, senza modificare codice o Git.
+description: Turn approved technical analysis of a GitHub issue into small, verifiable work items without changing code or Git.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Piano tecnico di una issue GitHub
+# Technical work plan for a GitHub issue
 
 ## Purpose
 
-Trasforma un’analisi tecnica approvata di issue GitHub in work item piccoli e verificabili, senza modificare codice o Git.
+Turn approved technical analysis of a GitHub issue into small, verifiable work items without changing code or Git.
 
 ## Interface
 
@@ -21,28 +21,28 @@ execution-policy:
   workspace: read-only
   network: auto
 inputs:
-  issue_analysis: { required: true, description: "Analisi tecnica approvata della issue." }
-  base_branch: { required: true, description: "Branch base dello stack indicato dallo sviluppatore." }
-  developer_instructions: { default: "", description: "Vincoli o chiarimenti aggiuntivi dello sviluppatore." }
+  issue_analysis: { required: true, description: "Approved technical issue analysis." }
+  base_branch: { required: true, description: "Stack base branch specified by the developer." }
+  developer_instructions: { default: "", description: "Additional developer constraints or clarifications." }
 ```
 
 ## Procedure
 
-Ricevi un’analisi tecnica già approvata e il branch base. Leggi soltanto il codice necessario e restituisci un piano JSON conforme a `references/output.schema.json`.
+Receive approved technical analysis and the base branch. Read only the necessary code and return JSON matching `references/output.schema.json`.
 
-Ogni work item deve avere una sola responsabilità, confini chiari, dipendenze esplicite e una strategia di test. Se il piano richiede più di cinque item, una scelta di prodotto o un perimetro non delimitabile, restituisci `user-decision-required` invece di creare uno stack artificiale. Non creare branch, file, commit o modifiche remote.
+Each work item needs one responsibility, clear boundaries, explicit dependencies, and a test strategy. If the plan needs more than five items, a product decision, or an unbounded scope, return `user-decision-required` instead of creating an artificial stack. Do not create branches, files, commits, or remote changes.
 
 ## Expected output
 
-Piano JSON ready con uno-cinque work item oppure user-decision-required con domande bloccanti. Restituire solo JSON conforme a `references/output.schema.json`.
+A ready JSON plan with one to five work items, or `user-decision-required` with blocking questions, matching `references/output.schema.json` exactly.
 
 ## Constraints
 
-Non creare branch, file, commit o modifiche remote.
+Do not create branches, files, commits, or remote changes.
 
 ## Success criteria
 
-Ogni item ha responsabilità, dipendenze, criteri e test espliciti; le scelte aperte impediscono lo stato ready.
+Each item has an explicit responsibility, dependencies, criteria, and tests; open decisions prevent `ready` status.
 
 ## Examples
 

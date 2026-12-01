@@ -4,17 +4,17 @@ input-resolver:
   uses: acme-cmd-report-github-issue-workflow
   with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-04-implement-github-issue-correction", correction_instructions: "${{ inputs.correction_instructions }}" }
 inputs:
-  command_executor: { default: "current", description: "AI che esegue tutti i comandi della recipe; current mantiene l'AI che ha avviato la recipe." }
-  issue: { required: true, description: "Numero o URL della issue esecutiva." }
-  branch: { required: true, description: "Branch già implementato." }
-  parent_branch: { required: true, description: "Parent registrato dalla implementazione." }
-  layer: { default: "", description: "JSON opzionale del layer stacked." }
-  correction_instructions: { required: true, description: "Correzioni esplicite dello sviluppatore." }
-  implementation_report: { required: true, description: "Report della recipe 04 aggiornato alla storia corrente del branch." }
-  developer_instructions: { default: "", description: "Vincoli originali." }
-  publish_branch: { default: "true", description: "true pubblica il branch corretto; false conclude senza effetti remoti." }
-  worklog_session_name: { required: true, description: "Percorso canonico della sessione di correzione." }
-  worklog_session_input: { required: true, description: "JSON immutabile con implementazione sorgente, eventuale source_review e correzioni." }
+  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
+  issue: { required: true, description: "Executable issue number or URL." }
+  branch: { required: true, description: "Already implemented branch." }
+  parent_branch: { required: true, description: "Parent recorded by the implementation." }
+  layer: { default: "", description: "Optional JSON of the stacked layer." }
+  correction_instructions: { required: true, description: "Explicit developer corrections." }
+  implementation_report: { required: true, description: "Recipe 04 report updated to the current branch history." }
+  developer_instructions: { default: "", description: "Original constraints." }
+  publish_branch: { default: "true", description: "true publishes the corrected branch; false completes without remote effects." }
+  worklog_session_name: { required: true, description: "Canonical path for the correction session." }
+  worklog_session_input: { required: true, description: "Immutable JSON with the source implementation, optional source_review, and corrections." }
 steps:
   - id: correct_implementation
     uses: acme-cmd-implement-github-issue-correction

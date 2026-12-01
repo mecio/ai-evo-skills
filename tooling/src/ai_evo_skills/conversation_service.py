@@ -9,7 +9,7 @@ import signal
 import stat
 import uuid
 from datetime import datetime, timezone
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,6 +25,7 @@ from .remote_effects import RemoteEffectGate
 from .process_tree import _birth
 from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
+from .conversation_language import translate
 
 
 class AgentPort(Protocol):
@@ -109,7 +110,7 @@ class ConversationService:
     @staticmethod
     def _reply(message: InboundMessage, kind: str, text: str) -> OutboundMessage:
         digest = hashlib.sha256(message.event_id.encode("utf-8")).hexdigest()
-        return OutboundMessage(message.channel, kind, redact_text(text),
+        return OutboundMessage(message.channel, kind, redact_text(translate(text, message.language)),
                                f"turn:{digest}", f"reply:{digest}:{kind}")
 
     def signal_stop(self, binding: IssueBinding, message: InboundMessage) -> str:
@@ -231,6 +232,7 @@ class ConversationService:
         if binding.adapter != message.channel.adapter or binding.conversation_id != message.channel.conversation_id:
             raise ConversationError("message does not match its issue binding")
         store = IssueConversationStore(self.worklog_root, binding.issue)
+        message = replace(message, language=store.language(message.channel))
         try:
             metadata = read_issue_assignees(binding.issue_path, binding.issue)
             repository = metadata["repository"]
@@ -254,7 +256,8 @@ class ConversationService:
             return [self._reply(message, previous["kind"], previous["content"])]
 
         try:
-            if (message.text not in {"/status", "/stop", "/oppose"}
+            if (message.text not in {"/status", "/stop", "/oppose", "/help"}
+                    and not message.text.startswith("/language")
                     and not message.text.startswith("/revoke ")
                     and not store.admit_request(developer.developer_id)):
                 result = self._reply(message, "error", "Troppe richieste per questa issue; riprova tra un minuto.")
@@ -270,6 +273,10 @@ class ConversationService:
                            message: InboundMessage, metadata: dict[str, Any],
                            identities: IdentityDirectory, developer: Any) -> OutboundMessage:
         command = parse_command(message.text)
+        if command and command.name == "language":
+            store.set_language(message.channel, command.argument or "en")
+            message = replace(message, language=command.argument or "en")
+            return self._reply(message, "command_result", f"Language set to {command.argument} for this conversation.")
         is_assignee = identities.assignee(developer, metadata)
         owner = store.snapshot()["owner_channel"]
         if is_assignee and owner is None:
@@ -279,7 +286,7 @@ class ConversationService:
             return self._reply(message, "command_result",
                                "Comandi: /status, /run [supervised-local|supervised-draft-prs], "
                                "/take, /oppose, /stop, /approve <riferimento>, "
-                               "/revoke <riferimento>, /help.")
+                               "/revoke <riferimento>, /language en|it, /help.")
         if command and command.name == "status":
             state = store.snapshot()
             active = "sì" if state["active_work"] else "no"
@@ -381,7 +388,7 @@ class ConversationService:
                    message: InboundMessage, actor: str, profile: str,
                    overrides: dict[str, str] | None = None) -> OutboundMessage:
         inputs = {"issue": str(binding.issue), "profile": profile,
-                  }
+                  "response_language": message.language}
         if overrides:
             inputs["input_overrides"] = json.dumps(overrides, ensure_ascii=False)
         value = self._run(store, message, actor, self.config.supervisor_command, inputs)
@@ -420,7 +427,8 @@ class ConversationService:
                           {"issue": str(binding.issue), "repository": repository,
                            "developer_message": message.text,
                            "conversation_context": json.dumps(context, ensure_ascii=False),
-                           "developer_id": actor}, read_only=True, lock_work=may_operate)
+                           "developer_id": actor, "response_language": message.language},
+                          read_only=True, lock_work=may_operate)
         status, response, proposed = value.get("status"), value.get("response"), value.get("proposed_action")
         if not isinstance(status, str) or status not in {"answered", "clarification-required", "out-of-project", "out-of-issue", "action-proposed"}:
             raise ConversationError("invalid chat classification")

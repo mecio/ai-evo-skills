@@ -1,16 +1,14 @@
 ---
 name: acme-cmd-rebase-git-stack
-description: Simula oppure, con autorizzazione esplicita, ribasa e ripubblica uno stack quando il trunk remoto è avanzato.
+description: Simulate or, with explicit authorization, rebase and republish a stack after remote trunk advances.
 metadata: { ai-evo-kind: command, ai-evo-version: "1.0", ai-evo-recipe-only: false }
 ---
 
-# Rebase di uno stack Git pubblicato
+# Rebase a published Git stack
 
 ## Purpose
 
-Gestire in modo verificabile il caso `stack-rebase-required` causato dall'avanzamento del trunk o dalla
-correzione pubblicata di un layer intermedio. Il comando
-supporta il rebase solo se non produce conflitti e conserva esattamente la sequenza dei `git patch-id --stable`.
+Handle `stack-rebase-required` caused by trunk advancement or a published correction to an intermediate layer in a verifiable way. The command supports rebase only without conflicts and while preserving exactly the `git patch-id --stable` sequence.
 
 ## Interface
 
@@ -22,55 +20,35 @@ execution-policy:
   capabilities: [acme.git-stack-rebase, git.remote-write]
   deny-capabilities: [github.remote-write]
 inputs:
-  issue: { required: true, description: "Issue proprietaria dello stack pubblicato." }
-  publication_authorized: { default: "false", description: "Solo true autorizza il push atomico con lease e il successivo allineamento locale." }
+  issue: { required: true, description: "Issue owning the published stack." }
+  publication_authorized: { default: "false", description: "Only true authorizes atomic push with leases and subsequent local alignment." }
 ```
 
 ## Procedure
 
-Esegui `.ai-evo-prj/scripts/acme-rebase-git-stack rebase '<JSON>'` con `issue` e
-`publication_authorized`. Il valore può essere booleano oppure la stringa letterale `"true"` o `"false"`.
+Run `.ai-evo-prj/scripts/acme-rebase-git-stack rebase '<JSON>'` with `issue` and `publication_authorized`. The value may be a boolean or the literal string `"true"` or `"false"`.
 
-Il comando aggiorna prima i remote-tracking ref dello stack e rilancia il report. Se il report non richiede il
-rebase, restituisce il report invariato. Per un layer intermedio corretto ribasa soltanto il figlio indicato e i
-suoi discendenti, usando come vecchia base l'OID remoto del parent registrato dal figlio.
+The command first refreshes stack remote-tracking refs and reruns the report. If the report does not require rebase, return it unchanged. For a corrected intermediate layer, rebase only the named child and its descendants, using the parent's remote OID recorded by the child as the old base.
 
-Con `publication_authorized=false` crea una worktree temporanea staccata, simula il rebase a cascata e verifica
-linearità, titoli e patch-id. Rimuove poi la worktree e restituisce `stack-rebase-simulated`; non sposta branch,
-non modifica le worktree dello sviluppatore e non scrive ref remoti. Il fetch iniziale può aggiornare i
-remote-tracking ref e la simulazione può creare oggetti Git non referenziati.
+With `publication_authorized=false`, create a temporary detached worktree, simulate a cascading rebase, and verify linearity, subjects, and patch IDs. Remove the worktree and return `stack-rebase-simulated`; do not move branches, change developer worktrees, or write remote refs. The initial fetch may update remote-tracking refs and simulation may create unreachable Git objects.
 
-Con `publication_authorized=true`, dopo gli stessi controlli ricontrolla stato locale e ref remoti, quindi
-esegue un unico `git push --atomic` con un lease per ogni layer interessato. Solo dopo il push verificato porta
-avanti il trunk locale, quando necessario, e allinea i branch locali e le loro worktree. Il comando non crea merge commit,
-non modifica pull request e non scrive nel worklog; la registrazione resta a
-`acme-cmd-republish-rebased-git-stack`.
+With `publication_authorized=true`, repeat the checks, recheck local state and remote refs, then perform one `git push --atomic` with a lease for each affected layer. Only after a verified push, advance local trunk when needed and align local branches and their worktrees. Do not create merge commits, change pull requests, or write the worklog; `acme-cmd-republish-rebased-git-stack` records republication.
 
 ## Expected output
 
-JSON valido rispetto a `references/output.schema.json`: report del workflow, simulazione, conflitto oppure
-diagnostica bloccante. `core.commentChar` diverso da `;` compare in `warnings` e non viene modificato.
+JSON matching `references/output.schema.json`: workflow report, simulation, conflict, or blocking diagnostics. A `core.commentChar` other than `;` appears in `warnings` and is not changed.
 
 ## Constraints
 
-Il push richiede `publication_authorized` letteralmente true. Non usare `gh stack push`, `gh stack sync`,
-submit, merge remoto o modifiche alle PR. Il solo merge ammesso è `git merge --ff-only` nella worktree pulita
-del trunk, dopo il push autorizzato: deve risultare un fast-forward.
+Push requires `publication_authorized` literally true. Do not run `gh stack push`, `gh stack sync`, submit, remote merge, or PR changes. The only allowed merge is `git merge --ff-only` in a clean trunk worktree after authorized push, and it must fast-forward.
 
-In caso di conflitto, patch-id differente, divergenza locale o lease fallito il comando si ferma. Se il push è
-già stato accettato e l'allineamento locale fallisce, non tenta un rollback remoto: l'output riporta OID e
-comandi di recupero da usare soltanto dopo una nuova verifica dello stato.
+Stop on conflicts, changed patch IDs, local divergence, or a failed lease. If the remote accepts the push but local alignment fails, do not roll back remotely; report OIDs and recovery commands for use only after rechecking state.
 
-Se il rebase dei figli incontra conflitti, restituisce `stack-rebase-conflict` con layer, commit e file; la
-risoluzione resta manuale e può essere registrata dal comando di ripubblicazione con il flag esplicito previsto.
-Un'interruzione dopo il push e prima dell'allineamento può lasciare ref locali sui vecchi OID. Gli OID previsti da una simulazione successiva possono
-differire per la data del committer, pur conservando gli stessi patch-id. Il fast-forward del trunk può aggiornare
-una worktree pulita distinta da quelle dello stack, soltanto dopo il push autorizzato.
+If descendant rebase conflicts, return `stack-rebase-conflict` with layer, commit, and files. Resolution is manual and can be recorded by the republication command with its explicit flag. Interruption after push and before alignment may leave local refs at old OIDs. A later simulation may predict different OIDs because of committer dates while preserving patch IDs. Trunk fast-forward may update a clean worktree separate from stack worktrees, but only after authorized push.
 
 ## Success criteria
 
-La simulazione non cambia branch, worktree o ref remoti. L'esecuzione autorizzata pubblica tutti i layer in modo
-atomico, allinea trunk e branch locali e produce un report `stack-republish-required`.
+Simulation changes no branch, worktree, or remote ref. Authorized execution atomically publishes all affected layers, aligns local trunk and branches, and produces a `stack-republish-required` report.
 
 ## Examples
 

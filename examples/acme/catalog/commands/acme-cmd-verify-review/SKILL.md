@@ -1,18 +1,17 @@
 ---
 name: acme-cmd-verify-review
-description: Verifica findings ed evidenze di una code review precedente. Usare per produrre una review finale controllata contro diff e codice corrente.
+description: Verify findings and evidence from a prior code review against the current diff and code.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Verifica della review
+# Verify a code review
 
 ## Purpose
 
-Valutare criticamente una review precedente, scartare findings non sostenuti dal codice e produrre il rapporto
-finale verificato.
+Critically evaluate a prior review, discard findings unsupported by code, and produce a verified final report.
 
 ## Interface
 
@@ -22,76 +21,60 @@ execution-policy:
   network: auto
 inputs:
   work_specification:
-    description: Specifica ready opzionale; se presente fornisce il parent del layer verificato.
+    description: Optional ready specification; when present, supplies the verified layer's parent.
     default: ""
   implementation_instructions:
-    description: Istruzioni esplicite con cui l'implementazione è stata autorizzata.
+    description: Explicit instructions authorizing the implementation.
     default: ""
   previous_review:
-    description: Percorso della review precedente da usare per verificare la chiusura dei finding aperti.
+    description: Path to an earlier review for checking closure of open findings.
     default: ""
   review:
-    description: Report completo prodotto dalla review precedente.
+    description: Complete report from the preceding review.
     required: true
   target:
-    description: Ambito da revisionare; current include commit del branch e modifiche locali rispetto alla base.
+    description: Review scope; current includes branch commits and local changes relative to the base.
     default: "current"
   base:
-    description: Base di confronto; se vuota usare il branch stacked immediatamente sottostante, altrimenti la normale base Git.
+    description: Comparison base; when empty use the immediately underlying stacked branch, otherwise the normal Git base.
     default: ""
   focus:
-    description: Ambito della review; general seleziona le direttive pertinenti, full-directives le considera tutte e security approfondisce la sicurezza.
+    description: Review scope; general selects relevant directives, full-directives considers all, and security deepens security analysis.
     default: "general"
 ```
 
 ## Procedure
 
-1. Quando viene fornito un `ai-evo-execution-handoff`, usare input, policy e profilo già risolti ed eseguire
-   direttamente il task descritto dai passaggi 5-10, senza richiamare planner o `runtime command execute`.
-2. Altrimenti eseguire `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-verify-review`, indicando
-   l'adapter dell'AI corrente, gli input ricevuti e l'eventuale `--ai-effort-profile`.
-3. Fermarsi se pianificazione o validazione falliscono.
-4. Applicare directory di lavoro, modalità, argomenti CLI, `prompt_delivery`, `policy_instructions` e istruzioni
-   del profilo restituiti. In modalità `delegated`, inviare il piano risolto completo tramite standard input a
-   `.ai-evo/bin/ai-evo-skills runtime command execute` e restituirne l'output; in modalità `current`, proseguire.
-5. Se `work_specification` è valorizzata, richiedere stato ready e usare il parent dichiarato come base. Verificare il perimetro come unione di specifica e `implementation_instructions`: gli interventi esplicitamente richiesti sono riportati nella sezione "Interventi richiesti dallo sviluppatore" e non sono finding di perimetro, ma restano soggetti a verifica di correttezza e isolamento. Applicare le direttive secondo il focus: con `general`, selezionarle tramite l'entrypoint e la matrice; con
-   `full-directives`, leggerle tutte e applicare quelle compatibili con la worktree; con `security`, includere
-   sempre `acme-database-e-sicurezza.md` e approfondire i rischi di sicurezza oltre alle direttive normalmente
-   pertinenti.
-6. Se la `base` ricevuta è vuota, risolverla prima della verifica: per un branch stacked usare il branch
-   immediatamente sottostante, identificato dalle informazioni di stack disponibili o dal più vicino branch di
-   lavoro il cui tip sia un antenato stretto del tip revisionato; escludere il target, il suo remote-tracking
-   omonimo e i ref sullo stesso commit. Usare la normale base di integrazione solo in assenza di un branch stacked
-   sottostante e fermarsi se più basi restano plausibili. Verificare che coincida con la base dichiarata nel
-   report precedente.
-7. Se `previous_review` è valorizzato, confrontare i finding aperti con il codice corrente e dichiarare per ciascuno
-   se è chiuso, ancora presente o non più riproducibile. Interpretare `target=current` come l'insieme dei commit del branch e delle modifiche staged, non staged e dei
-   file non tracciati pertinenti rispetto alla base risolta. Confrontare ogni finding con questo insieme e con il
-   codice corrente.
-8. Scartare le osservazioni non riproducibili o non sostenute da evidenze puntuali.
-9. Eseguire soltanto i controlli richiesti dall'effort profile e dal rischio concreto.
-10. Produrre la review finale senza modificare il working tree.
+1. With an `ai-evo-execution-handoff`, use resolved inputs, policy, and profile and perform steps 5–10 directly, without calling the planner or `runtime command execute`.
+2. Otherwise run `.ai-evo/bin/ai-evo-skills runtime command plan acme-cmd-verify-review` with the current AI adapter, inputs, and any `--ai-effort-profile`.
+3. Stop if planning or validation fails.
+4. Apply the returned working directory, mode, CLI arguments, `prompt_delivery`, `policy_instructions`, and profile instructions. In `delegated` mode, pass the full plan on standard input to `.ai-evo/bin/ai-evo-skills runtime command execute` and return its output; in `current` mode, continue.
+5. If `work_specification` is set, require `ready` status and use its declared parent as base. Authorized scope is the union of specification and `implementation_instructions`: list explicitly requested changes under “Developer-requested changes.” They are not scope findings, but still require correctness and isolation checks. Apply directives according to focus: for `general`, select through the entrypoint and matrix; for `full-directives`, read all and apply those compatible with the worktree; for `security`, always include `acme-database-e-sicurezza.md` and examine security risks beyond normally relevant directives.
+6. If `base` is empty, resolve it before verification. For a stacked branch, use the immediately underlying branch from stack data or the nearest work branch whose tip is a strict ancestor of the reviewed tip. Exclude the target, its matching remote-tracking ref, and refs at the same commit. Use the normal integration base only if there is no underlying stacked branch; stop if several bases remain plausible. Check that it matches the base in the earlier report.
+7. If `previous_review` is set, compare each open finding with current code and state whether it is closed, still present, or no longer reproducible. Interpret `target=current` as branch commits plus relevant staged, unstaged, and untracked changes relative to the resolved base. Compare every finding with that set and current code.
+8. Discard observations that cannot be reproduced or lack specific evidence.
+9. Run only checks required by the effort profile and concrete risk.
+10. Produce the final review without changing the working tree.
 
 ## Expected output
 
-Una code review finale in Markdown che identifica target e base risolti, con findings confermati ordinati per
-priorità, riferimenti a file e righe, verifiche eseguite e rischi residui.
+A final Markdown code review identifying resolved target and base, with confirmed findings by priority, file and line references, completed checks, and remaining risks.
 
 ## Constraints
 
-- Non presentare come certo un finding non verificato.
-- Non modificare il working tree.
-- Non ripetere test superati quando codice e ambiente non sono cambiati.
+- Do not present an unverified finding as certain.
+- Do not change the working tree.
+- Do not repeat passing tests when code and environment are unchanged.
 
 ## Success criteria
 
-- Ogni finding pubblicato è stato confrontato con il codice corrente.
-- Il risultato distingue verifiche completate, limiti e rischi residui.
-- La worktree non viene modificata.
-- Tutte le direttive obbligatorie dell'effort profile sono rispettate.
+- Every published finding has been checked against current code.
+- The result distinguishes completed checks, limits, and remaining risks.
+- The worktree remains unchanged.
+- All mandatory effort-profile directives are followed.
 
 ## Examples
 
 ```text
-$acme-cmd-verify-review review="<report precedente>"
+$acme-cmd-verify-review review="<prior report>"
 ```

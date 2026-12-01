@@ -35,7 +35,7 @@ class ProcessLifecycleTest(unittest.TestCase):
                 "if os.environ.get('AI_EVO_DELAY_WORKER') == 'yes':\n"
                 " Path('worker.pid').write_text(str(os.getpid()))\n"
                 f" time.sleep({delay!r})\n")
-            prompt = 'contesto PHP: è valido\n' * 20000 if ending == 'complete' else None
+            prompt = 'PHP context: valid\n' * 20000 if ending == 'complete' else None
             native = (
                 "import sys,time; from pathlib import Path; time.sleep(.35); "
                 "Path('received').write_bytes(sys.stdin.buffer.read())")
@@ -234,7 +234,7 @@ class ProcessLifecycleTest(unittest.TestCase):
         from ai_evo_skills.execution import ExecutionError, run_delegated
         temporary, root = self.repository()
         with temporary:
-            prompt = 'contesto PHP: è valido\n' * 10000
+            prompt = 'PHP context: valid\n' * 10000
             probe = "import os,sys; from pathlib import Path; assert os.environ['AI_EVO_PROBE'] == 'specific'; Path('received').write_text(sys.stdin.read(), encoding='utf-8'); sys.exit(23)"
             arguments = dict(cwd=str(root), env={**os.environ, 'AI_EVO_PROBE': 'specific'}, prompt=prompt, timeout=5)
             self.assertEqual(23, run_delegated([sys.executable, '-c', probe], **arguments))

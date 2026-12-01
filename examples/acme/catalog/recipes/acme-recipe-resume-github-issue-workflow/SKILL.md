@@ -1,44 +1,36 @@
 ---
 name: acme-recipe-resume-github-issue-workflow
-description: Recupera il branch pubblicato di una issue e ricalcola il prossimo passo del workflow.
+description: Recover an issue's published branch and recalculate the next workflow step.
 metadata: { ai-evo-kind: recipe, ai-evo-version: "1.0" }
 ---
 
-# Ripresa di un workflow GitHub
+# Resume a GitHub workflow
 
 ## Purpose
 
-Riprendere una issue da un checkpoint pubblicato senza richiedere allo sviluppatore di eseguire separatamente il
-comando tecnico di recupero del branch.
+Resume an issue from a published checkpoint without requiring the developer to run the technical branch recovery command separately.
 
 ## Interface
 
-Input, step e output sono definiti in [recipe.yaml](recipe.yaml). Il solo input è `issue`.
+Inputs, steps, and outputs are defined in [recipe.yaml](recipe.yaml). The only input is `issue`.
 
 ## Procedure
 
-Avviare questa recipe quando il report restituisce `branch-recovery-required`. Esegue
-`acme-cmd-prepare-git-recipe-branch`, quindi rilancia `acme-cmd-report-github-issue-workflow` e restituisce il
-suo JSON invariato. Se il trunk è avanzato, il recupero effettua comunque il checkout e il report restituisce
-`stack-rebase-required`; dopo rebase e push manuali il report restituisce `stack-republish-required`, da chiudere
-richiede `publication_authorized: true`; la stessa recipe registra internamente la ripubblicazione prima di
-rilanciare il report.
+Start this recipe when the report returns `branch-recovery-required`. It runs `acme-cmd-prepare-git-recipe-branch`, reruns `acme-cmd-report-github-issue-workflow`, and returns its JSON unchanged. If trunk advanced, recovery still checks out the branch and the report returns `stack-rebase-required`. After manual rebase and push, the report returns `stack-republish-required`. Closing that state requires `publication_authorized: true`; this recipe records republication internally before rerunning the report.
 
-La recipe è un raccordo, non una fase sequenziale: non crea sessioni o checkpoint nel worklog e non esegue rebase,
-merge, `gh stack sync`, push o modifiche GitHub.
+This recipe is a bridge, not a sequential phase. It creates no worklog sessions or checkpoints and performs no rebase, merge, `gh stack sync`, push, or GitHub changes.
 
 ## Expected output
 
-Il JSON del report successivo, con la recipe pronta, `stack-rebase-required` oppure una diagnosi bloccante.
+The next report JSON with a ready recipe, `stack-rebase-required`, or a blocking diagnosis.
 
 ## Constraints
 
-Non crea sessioni o checkpoint nel worklog e non esegue rebase, merge, `gh stack sync`, push o modifiche GitHub.
+Do not create worklog sessions or checkpoints or perform rebase, merge, `gh stack sync`, push, or GitHub changes.
 
 ## Success criteria
 
-Il branch pubblicato è disponibile localmente e l'output indica in modo univoco la recipe successiva, il rebase
-necessario o la condizione bloccante.
+The published branch is available locally and output unambiguously identifies the next recipe, needed rebase, or blocking condition.
 
 ## Examples
 

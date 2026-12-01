@@ -1,15 +1,14 @@
 ---
 name: acme-cmd-archive-closed-github-issue-worklogs
-description: Verifica su GitHub le issue con worklog locali e archivia le directory delle issue chiuse.
+description: Check local-worklog issues on GitHub and archive directories for closed issues.
 metadata: { ai-evo-kind: command, ai-evo-version: "1.0", ai-evo-recipe-only: false }
 ---
 
-# Archiviazione dei worklog delle issue chiuse
+# Archive closed issue worklogs
 
 ## Purpose
 
-Spostare sotto `.ai-evo-work/archive/` i worklog principali la cui issue GitHub è chiusa e non contiene attività
-locali in corso, mantenendo consultabile la storia completa.
+Move main worklogs for closed GitHub issues with no active local work under `.ai-evo-work/archive/`, retaining their complete history for inspection.
 
 ## Interface
 
@@ -20,51 +19,32 @@ execution-policy:
   network: enabled
   capabilities: [acme.github-issue-worklogs-archive]
 inputs:
-  dry_run: { default: "true", description: "Con true controlla e mostra il piano senza spostare directory; false applica l'archiviazione." }
+  dry_run: { default: "true", description: "true checks and shows the plan without moving directories; false applies archival." }
 ```
 
 ## Procedure
 
-Dalla checkout applicativa eseguire `.ai-evo-prj/scripts/acme-archive-closed-github-issue-worklogs archive`
-passando un solo JSON con `dry_run`. L'helper considera esclusivamente le directory top-level canoniche
-`.ai-evo-work/issue-<numero>`, legge con `gh` lo stato di ogni issue nello stesso repository e prepara tutti gli
-spostamenti prima di modificare il worklog. Se la radice contiene sub-issue sotto uno o più
-`attempt-*/subissues/issue-<numero>`, una issue principale chiusa è archiviabile soltanto quando anche tutte le
-sub-issue distinte sono `CLOSED`. Con `dry_run: false`, sposta ogni radice archiviabile nel path
-`.ai-evo-work/archive/issue-<numero>`; mantiene al proprio posto le issue principali aperte e le epic con almeno
-una sub-issue aperta.
+From the application checkout, run `.ai-evo-prj/scripts/acme-archive-closed-github-issue-worklogs archive` with one JSON object containing `dry_run`. The helper considers only canonical top-level `.ai-evo-work/issue-<number>` directories, reads each issue's state with `gh` in the same repository, and plans all moves before changing the worklog. If a root contains sub-issues under any `attempt-*/subissues/issue-<number>`, a closed parent is archivable only when every distinct sub-issue is also `CLOSED`. With `dry_run: false`, move each eligible root to `.ai-evo-work/archive/issue-<number>`. Keep open main issues and epics with open sub-issues in place.
 
-Le letture GitHub avvengono senza trattenere il lock globale del worklog e hanno un timeout di 20 secondi per
-issue. Prima delle letture l'helper acquisisce uno snapshot dei path e dei metadati locali; subito prima degli
-spostamenti acquisisce brevemente il lock condiviso e rifiuta l'operazione se lo snapshot non coincide più.
-Se GitHub indica come chiusa una issue ma sessioni o supervisor locali risultano ancora `active`, l'helper mantiene
-la radice al proprio posto con motivo `active-worklog` e riporta le coordinate in `local_blockers`. Non modifica
-mai lo stato delle sessioni, dell'assegnazione o del run supervisor: tali attività devono essere concluse o
-interrotte esplicitamente dal relativo proprietario prima di ripetere l'archiviazione.
+GitHub reads do not hold the global worklog lock and have a 20-second timeout per issue. Before reading, the helper snapshots local paths and metadata. Just before moving, it briefly acquires the shared lock and refuses the operation if the snapshot changed. If GitHub reports an issue closed but local sessions or supervisor remain `active`, keep the root in place with reason `active-worklog` and report coordinates in `local_blockers`. Never alter session, assignment, or supervisor-run state; its owner must explicitly finish or interrupt it before retrying archival.
 
-Le radici `issue-pending*` e il contenuto già archiviato non vengono esaminati. Le sub-issue annidate vengono
-controllate come condizione della radice epic e non vengono spostate separatamente. Se una lettura GitHub fallisce,
-un path è un link simbolico o una destinazione esiste già, il
-comando si ferma prima di spostare directory. Ogni rename è atomico; se uno spostamento successivo fallisce,
-l'helper tenta il rollback di quelli già eseguiti.
+Do not examine `issue-pending*` roots or archived content. Nested sub-issues are checked as a condition of the epic root, not moved separately. If a GitHub read fails, a path is a symlink, or a destination already exists, stop before moving directories. Each rename is atomic; if a later move fails, the helper attempts rollback of earlier moves.
 
 ## Expected output
 
-Un JSON con stato `dry-run` oppure `archived`, conteggi complessivi e una voce per ogni issue principale con
-stato GitHub, sub-issue verificate, eventuali sub-issue aperte, motivazione, azione, origine e destinazione.
+JSON with `dry-run` or `archived` status, aggregate counts, and one entry per main issue including GitHub state, checked sub-issues, any open sub-issues, reason, action, source, and destination.
 
 ## Constraints
 
-- Non eliminare né modificare il contenuto dei worklog.
-- Non modificare issue, branch, pull request o altri dati remoti.
-- Non sovrascrivere una directory già presente nell'archivio.
-- Non applicare gli spostamenti quando `dry_run` è omesso o vale `true`.
-- Non archiviare worklog cambiati durante la verifica remota o con attività locali ancora attive.
+- Do not delete or change worklog content.
+- Do not change issues, branches, pull requests, or other remote data.
+- Do not overwrite an existing archive directory.
+- Do not move directories when `dry_run` is omitted or true.
+- Do not archive worklogs that changed during remote verification or still have active local work.
 
 ## Success criteria
 
-Tutte le issue top-level sono state verificate; in modalità applicativa quelle chiuse, senza sub-issue aperte né
-attività locali in corso, sono sotto `archive`; le altre restano nella radice con una motivazione esplicita.
+Every top-level issue was checked. In apply mode, closed issues without open sub-issues or active local work are under `archive`; others remain at the root with an explicit reason.
 
 ## Examples
 

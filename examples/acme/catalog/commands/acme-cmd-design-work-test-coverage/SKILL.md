@@ -1,17 +1,17 @@
 ---
 name: acme-cmd-design-work-test-coverage
-description: Progetta la copertura di test mancante per un singolo work item, senza modificare file.
+description: Design missing test coverage for one work item without modifying files.
 metadata:
   ai-evo-kind: command
   ai-evo-version: "1.0"
   ai-evo-recipe-only: false
 ---
 
-# Progettazione della copertura di test
+# Design test coverage
 
 ## Purpose
 
-Progetta la copertura di test mancante per un singolo work item, senza modificare file.
+Design missing test coverage for one work item without modifying files.
 
 ## Interface
 
@@ -20,24 +20,24 @@ execution-policy:
   workspace: read-only
   network: auto
 inputs:
-  work_specification: { required: true, description: "Work item ready della sub-issue." }
+  work_specification: { required: true, description: "Ready work item for the sub-issue." }
 ```
 
 ## Procedure
 
-Leggi work item, direttive di qualità, test esistenti e codice interessato. Individua il comportamento non coperto e progetta solo i test necessari prima della modifica: suite, file, fixture, baseline, casi positivi, negativi e regressioni. Per ogni caso che attraversa driver, identifier o model, verifica se la query reale è supportata da JsonDb e, se lo è, pianifica fixture JSON e componenti reali invece di stub o mock; se non lo è, indica il limite e il solo confine da isolare. Se la copertura esistente è sufficiente, dichiaralo con evidenze. Restituisci un piano di copertura pronto da attuare; non modificare codice, test, Git o servizi remoti.
+Read the work item, quality directives, existing tests, and affected code. Identify uncovered behavior and design only the tests needed before the change: suites, files, fixtures, baselines, positive and negative cases, and regressions. For each case crossing a driver, identifier, or model, check whether JsonDb supports the real query. If it does, plan JSON fixtures and real components instead of stubs or mocks. Otherwise state the limit and the single boundary to isolate. If current coverage is sufficient, explain with evidence. Return an actionable coverage plan. Do not modify code, tests, Git, or remote services.
 
 ## Expected output
 
-Piano con suite, file, fixture, baseline e casi di test necessari, oppure evidenze della copertura già sufficiente.
+A plan with needed suites, files, fixtures, baselines, and test cases, or evidence that coverage is already sufficient.
 
 ## Constraints
 
-Non modificare codice, test, Git o servizi remoti.
+Do not modify code, tests, Git, or remote services.
 
 ## Success criteria
 
-Il piano collega i test mancanti ai comportamenti del work item senza duplicare la copertura esistente.
+The plan ties missing tests to work-item behavior without duplicating existing coverage.
 
 ## Examples
 

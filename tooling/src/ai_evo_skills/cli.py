@@ -50,6 +50,7 @@ from .conversation_identity import IdentityDirectory
 from .conversation_crypto import encrypt_identities, decrypt_identities
 from .conversation_models import ChannelRef, ConversationError, InboundMessage
 from .conversation_service import ConversationConfig, ConversationService
+from .conversation_language import translate
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory as conversation_private_directory, _write_json as write_conversation_json
 from .remote_effects import RemoteEffectGate
@@ -1596,6 +1597,11 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         "correction": args.correction,
         "plan": step,
     }
+    response_language = step["with"].get("response_language")
+    if response_language in {"en", "it"}:
+        name = "English" if response_language == "en" else "Italian"
+        envelope["instructions"].append(
+            f"Write user-facing response prose in {name}. Preserve structured keys, identifiers, and quoted source text.")
     prompt = json.dumps(envelope, ensure_ascii=False)
     if delivery == "argument-before-options":
         argv = [*command, prompt, *argv[len(command):]]
@@ -1697,16 +1703,22 @@ def cmd_conversation_cli(args: argparse.Namespace) -> None:
                 challenge = state["challenge"]
                 if (challenge and state["owner_channel"] == "cli"
                         and challenge["request_id"] != seen_challenge):
-                    print(f"\nCambio di canale richiesto per issue-{args.issue}. "
-                          "Rispondi /oppose entro 10 secondi per annullarlo.", flush=True)
+                    print("\n" + translate(
+                        f"Cambio di canale richiesto per issue-{args.issue}. "
+                        "Rispondi /oppose entro 10 secondi per annullarlo.", store.language(channel)), flush=True)
                     seen_challenge = challenge["request_id"]
                 for event in state["handoff_events"]:
                     if event["requester_channel"] == "cli" and event["request_id"] not in seen_events:
-                        print(f"\nCambio di canale {event['status']} per issue-{args.issue}.", flush=True)
+                        print("\n" + translate(
+                            f"Cambio di canale {event['status']} per issue-{args.issue}.",
+                            store.language(channel)), flush=True)
                         seen_events.add(event["request_id"])
             except (ConversationError, OSError):
                 continue
 
+    selected_language = store.language(channel)
+    print(translate(f"Language: {selected_language}. Use /language en|it to change it.",
+                    selected_language))
     watcher = threading.Thread(target=watch_handoffs, daemon=True)
     watcher.start()
     try:

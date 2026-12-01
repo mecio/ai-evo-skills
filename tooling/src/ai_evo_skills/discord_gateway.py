@@ -10,13 +10,14 @@ from .conversation_models import ChannelRef, ConversationError, OutboundMessage
 from .conversation_service import ConversationService
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory, _read_json, _write_json
-from .discord_channel import DiscordConversationSink, normalize_discord_message
+from .discord_channel import DiscordConversationSink, discord_command_text, normalize_discord_message
 from .discord_client import DiscordClientError, DiscordRestClient
 from .discord_publisher import StateError, load_state
 from .worklog_paths import discover_issue_worklogs
 from .remote_effects import RemoteEffectGate
 from .issue_creation import IssueCreationService
 from .conversation_identity import IdentityDirectory, read_issue_assignees
+from .conversation_language import translate
 
 
 class DiscordGatewayBridge:
@@ -174,17 +175,18 @@ class DiscordGatewayBridge:
                     or thread.get("archived") or thread.get("locked")):
                 continue
             store = IssueConversationStore(self.worklog_root, worklog.issue)
+            channel = ChannelRef("discord", thread["id"], self.guild_id, self.parent_id)
+            language = store.language(channel)
             self.service.advance_handoff(worklog.issue)
             state = store.snapshot()
-            channel = ChannelRef("discord", thread["id"], self.guild_id, self.parent_id)
             challenge = state["challenge"]
             if challenge and challenge["owner_channel"] == "discord":
                 key = f"challenge:{worklog.issue}:{challenge['request_id']}"
                 if key not in self._announced:
                     self.sink.send(OutboundMessage(
                         channel, "handoff_request",
-                        f"È stato chiesto il cambio del canale di dialogo per issue #{worklog.issue}. "
-                        "Puoi rispondere /oppose entro 10 secondi; una lavorazione in corso termina prima del cambio.",
+                        translate(f"È stato chiesto il cambio del canale di dialogo per issue #{worklog.issue}. "
+                                  "Puoi rispondere /oppose entro 10 secondi; una lavorazione in corso termina prima del cambio.", language),
                         key, key))
                     self._announced.add(key)
             for event in state["handoff_events"]:
@@ -197,7 +199,7 @@ class DiscordGatewayBridge:
                           "La richiesta di cambio è stata annullata dal canale titolare."
                           if event["status"] == "cancelled" else
                           "La richiesta di cambio è stata annullata: l'attore non è più autorizzato.")
-                self.sink.send(OutboundMessage(channel, "handoff_result", result, key, key))
+                self.sink.send(OutboundMessage(channel, "handoff_result", translate(result, language), key, key))
                 self._announced.add(key)
             pending = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, worklog.issue).pending()
             if pending and pending["status"] == "pending":
@@ -205,12 +207,12 @@ class DiscordGatewayBridge:
                 if key not in self._announced:
                     self.sink.send(OutboundMessage(
                         channel, "approval_request",
-                        f"Conferma richiesta per issue #{worklog.issue}, {pending['attempt']}: "
+                        translate(f"Conferma richiesta per issue #{worklog.issue}, {pending['attempt']}: "
                         f"{pending['effect']} su {pending['target']} "
                         f"(versione {pending['resource_version']}). "
                         f"Riferimento {pending['request_id']}. "
                         "Un Assignee può rispondere con una conferma esplicita che nomina effetto, issue e tentativo, "
-                        "oppure /approve <riferimento>.", key, key))
+                        "oppure /approve <riferimento>.", language), key, key))
                     self._announced.add(key)
 
     async def _ticker(self) -> None:
@@ -267,7 +269,8 @@ class DiscordGatewayBridge:
                 "attachments": [{"id": str(item.id)} for item in message.attachments],
                 "webhook_id": str(message.webhook_id) if message.webhook_id else None,
             }
-            if message.content == "/stop" and self.bot_user_id is not None:
+            command_text = discord_command_text(message.content)
+            if command_text == "/stop" and self.bot_user_id is not None:
                 try:
                     binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
                     normalized = normalize_discord_message(raw, parent_id=self.parent_id,
@@ -277,12 +280,13 @@ class DiscordGatewayBridge:
                         if outcome == "cancellation-requested":
                             acknowledgment = OutboundMessage(
                                 normalized.channel, "command_result",
-                                "Interruzione richiesta. Attendo la riconciliazione prima di dichiarare il turno fermato.",
+                                translate("Interruzione richiesta. Attendo la riconciliazione prima di dichiarare il turno fermato.",
+                                          IssueConversationStore(self.worklog_root, binding.issue).language(normalized.channel)),
                                 f"stop:{normalized.event_id}", f"stop-ack:{normalized.event_id}")
                             await asyncio.to_thread(self.sink.send, acknowledgment)
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The queued command returns the precise denial or recovery result.
-            elif message.content == "/take":
+            elif command_text == "/take":
                 try:
                     binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
                     metadata = read_issue_assignees(binding.issue_path, binding.issue)
@@ -295,14 +299,16 @@ class DiscordGatewayBridge:
                         acknowledgement = OutboundMessage(
                             ChannelRef("discord", raw["channel_id"], self.guild_id, self.parent_id),
                             "handoff_request",
-                            "Richiesta di acquisizione ricevuta e in coda: è in corso una lavorazione "
-                            "o ci sono messaggi precedenti. Riceverai l'esito nell'ordine di arrivo.",
+                            translate("Richiesta di acquisizione ricevuta e in coda: è in corso una lavorazione "
+                                      "o ci sono messaggi precedenti. Riceverai l'esito nell'ordine di arrivo.",
+                                      IssueConversationStore(self.worklog_root, binding.issue).language(
+                                          ChannelRef("discord", raw["channel_id"], self.guild_id, self.parent_id))),
                             f"take-queued:{raw['id']}", f"take-queued:{raw['id']}")
                         await asyncio.to_thread(self.sink.send, acknowledgement)
                 except (ConversationError, DiscordClientError, OSError):
                     pass
-            elif (message.content in {"/status", "/oppose", "/help"}
-                  or message.content.startswith(("/approve ", "/revoke "))):
+            elif (command_text in {"/status", "/oppose", "/help", "/language en", "/language it"}
+                  or command_text.startswith(("/approve ", "/revoke "))):
                 try:
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
                 except (ConversationError, DiscordClientError, OSError):

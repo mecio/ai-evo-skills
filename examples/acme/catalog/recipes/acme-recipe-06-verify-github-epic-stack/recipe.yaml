@@ -4,14 +4,14 @@ input-resolver:
   uses: acme-cmd-report-github-issue-workflow
   with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-06-verify-github-epic-stack" }
 inputs:
-  command_executor: { default: "current", description: "AI che esegue tutti i comandi della recipe; current mantiene l'AI che ha avviato la recipe." }
-  issue: { required: true, description: "Numero o URL dell'issue epic." }
-  epic_analysis: { required: true, description: "Analisi tecnica ready dell’issue principale." }
-  epic_breakdown: { required: true, description: "Mappa epic e sub-issue della recipe 02." }
-  base_branch: { required: true, description: "Branch base dello stack." }
-  verification_evidence: { required: true, description: "Evidenze di review e verifica dei layer delle sub-issue." }
-  worklog_session_name: { required: true, description: "Percorso canonico; se omesso l'agente deriva issue-<numero>/attempt-<nn>/06-verify-epic-attempt-<nn>." }
-  worklog_session_input: { required: true, description: "JSON immutabile degli input funzionali; se omesso l'agente lo costruisce prima del piano." }
+  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
+  issue: { required: true, description: "Epic issue number or URL." }
+  epic_analysis: { required: true, description: "Ready technical analysis of the main issue." }
+  epic_breakdown: { required: true, description: "Epic and sub-issue map from recipe 02." }
+  base_branch: { required: true, description: "Stack base branch." }
+  verification_evidence: { required: true, description: "Review and layer verification evidence for sub-issues." }
+  worklog_session_name: { required: true, description: "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/06-verify-epic-attempt-<nn>." }
+  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
 steps:
   - id: verify_epic
     uses: acme-cmd-verify-github-issue-stack
