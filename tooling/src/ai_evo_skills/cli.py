@@ -50,6 +50,7 @@ from .conversation_identity import IdentityDirectory
 from .conversation_crypto import encrypt_identities, decrypt_identities
 from .conversation_models import ChannelRef, ConversationError, InboundMessage
 from .conversation_service import ConversationConfig, ConversationService
+from .conversation_setup import ConversationSetupError, guided_setup as guided_conversation_setup
 from .conversation_language import translate
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory as conversation_private_directory, _write_json as write_conversation_json
@@ -1851,6 +1852,18 @@ def cmd_conversation_init(args: argparse.Namespace) -> None:
     print(json.dumps({"config": str(config_path), "identities": str(identities_path)}, ensure_ascii=False))
 
 
+def cmd_conversation_setup(args: argparse.Namespace) -> None:
+    if not sys.stdin.isatty():
+        raise EvoError("conversation setup needs an interactive terminal")
+    project = repo_root()
+    root = resolve_worklog_root(project)
+    try:
+        result = guided_conversation_setup(project, root, start=not args.no_start)
+    except ConversationSetupError as exc:
+        raise EvoError(str(exc)) from exc
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+
+
 def cmd_recipe_advance(args: argparse.Namespace) -> None:
     if (args.activity_issue is None) != (args.activity_session is None):
         raise EvoError('--activity-issue and --activity-session must be supplied together')
@@ -2521,6 +2534,11 @@ def parser() -> argparse.ArgumentParser:
     conversation_init.add_argument("--creation-command", help="issue creation command")
     conversation_init.add_argument("--creation-repository", help="GitHub owner/repo for parent-channel creation")
     conversation_init.set_defaults(func=cmd_conversation_init)
+    conversation_setup = conversations_sub.add_parser(
+        "setup", help="guide private identity configuration and first Discord bridge launch")
+    conversation_setup.add_argument("--no-start", action="store_true",
+                                    help="configure and validate without starting the bridge")
+    conversation_setup.set_defaults(func=cmd_conversation_setup)
     conversation_run = conversations_sub.add_parser("run", help="run the Discord conversation bridge in foreground")
     conversation_run.add_argument("--adapter", choices=("discord",), default="discord")
     conversation_run.set_defaults(func=cmd_conversation_discord_run)

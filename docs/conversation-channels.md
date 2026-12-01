@@ -4,7 +4,15 @@ The conversation service uses the same worklogs as recipes. Each managed Discord
 
 ## Setup
 
-The project needs `.ai-evo-work/` and explicit catalog commands for read-only chat and the supervisor. From the project worktree:
+The project needs `.ai-evo-work/` and explicit catalog commands for read-only chat and the supervisor. After configuring the Discord publisher, run the guided setup from an interactive terminal in the project worktree:
+
+```bash
+ai-evo-skills work conversations setup
+```
+
+It suggests the catalog commands and supervisor script, checks the publisher and Discord dependency, offers Git and GitHub identity defaults, asks for the Discord user ID, writes private configuration, and offers to start the bridge. It preserves an existing populated identity map. Use `--no-start` to configure without launching. The publisher remains a separate process: run `work discord run` in another terminal. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
+
+For manual or automated initial configuration, the lower-level command is:
 
 ```bash
 ai-evo-skills work conversations init \
@@ -18,7 +26,7 @@ ai-evo-skills work conversations init \
   --creation-repository owner/repository
 ```
 
-This creates `.ai-evo-work/conversations/config.json` and `identities.json` with directory mode `0700` and file mode `0600`. Adapt command names and paths to the actual catalog. The chat command must enforce `workspace: read-only` and `network: disabled`, have no remote capabilities, and return a JSON object matching its output schema. The conversation runner adds `response_language` (`en` or `it`) to the resolved handoff after catalog planning and instructs the agent to use it for user-facing fields such as `response` and `reason`. English is the default.
+The manual command creates `.ai-evo-work/conversations/config.json` and `identities.json` with directory mode `0700` and file mode `0600`. Adapt command names and paths to the actual catalog. The chat command must enforce `workspace: read-only` and `network: disabled`, have no remote capabilities, and return a JSON object matching its output schema. The conversation runner adds `response_language` (`en` or `it`) to the resolved handoff after catalog planning and instructs the agent to use it for user-facing fields such as `response` and `reason`. English is the default.
 
 Fill in `identities.json` manually:
 

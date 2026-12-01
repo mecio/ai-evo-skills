@@ -271,18 +271,14 @@ chmod 600 .ai-evo-work/discord/secrets.json .ai-evo-work/discord/config.json
 .ai-evo/bin/ai-evo-skills work discord check
 ```
 
-Initialize the conversation configuration once. Edit the generated private `identities.json` to map
-the developer's Git email, GitHub login, and Discord user ID. The GitHub login must be an Assignee in
-the issue's local `issue-metadata.json`. See the [conversation guide](docs/conversation-channels.md)
-for the identity schema and optional issue-creation and supervisor-control settings.
+Run the guided conversation setup from an interactive terminal. It suggests commands from the project
+catalog, reads your Git and GitHub identity when available, asks for your Discord user ID, validates the
+private files and offers to start the bridge. Your GitHub login must be an Assignee in the issue's local
+`issue-metadata.json`. See the [conversation guide](docs/conversation-channels.md) for manual configuration
+and optional issue-creation settings.
 
 ```sh
-.ai-evo/bin/ai-evo-skills work conversations init \
-  --chat-command CHAT_COMMAND_FROM_PROJECT_CATALOG \
-  --supervisor-command acme-cmd-supervise-github-issue-workflow \
-  --ai-adapter codex
-$EDITOR .ai-evo-work/conversations/identities.json
-chmod 600 .ai-evo-work/conversations/identities.json
+.ai-evo/bin/ai-evo-skills work conversations setup
 gh issue view 42 --json number,assignees
 .ai-evo-prj/scripts/PROJECT_METADATA_HELPER 42
 ```
@@ -302,12 +298,11 @@ second terminal in the same application worktree:
 # Terminal 1: publish activity for all active issues.
 .ai-evo/bin/ai-evo-skills work discord run --interval 5 --max-backoff 60
 
-# Terminal 2: receive and answer messages in managed issue threads.
-.ai-evo/bin/ai-evo-skills work conversations start --adapter discord
+# Terminal 2: verify the bridge started by conversation setup.
 .ai-evo/bin/ai-evo-skills work conversations status --adapter discord
 ```
 
-Send `/status` in the test issue thread for the first dialogue check. Stop the bridge with
+Send `!status` in the test issue thread for the first dialogue check. Stop the bridge with
 `work conversations stop --adapter discord`; stop the foreground publisher with Ctrl+C.
 `conversations start` does not publish activity notifications, and `discord run` does not receive dialogue.
 

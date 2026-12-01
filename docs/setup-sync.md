@@ -60,5 +60,6 @@ Exit status is `0` when every provider is ready, fixed or skipped for this run; 
 and `1` for invalid configuration or an operational error. This lets an outer workflow continue analysis after an
 explicit optional skip while stopping with actionable instructions otherwise.
 
-`workspace setup` never invents a secret, sends it to a service, prints it, or stores a skip decision. Add future local
-setup types as providers behind this command instead of adding provider-specific setup commands.
+`workspace setup` never invents a secret, sends it to a service, prints it, or stores a skip decision. It checks
+the Discord publisher prerequisite. To collect conversation identities and launch the bridge interactively, run
+`work conversations setup` after the publisher is configured.
