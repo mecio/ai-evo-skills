@@ -27,10 +27,10 @@ class ExecutionTest(unittest.TestCase):
         step["application"]["mode"] = "delegated"
         return step
 
-    def execute(self, root, step, *args):
+    def execute(self, root, step, *args, environment=None):
         return subprocess.run(
             fixtures.COMMAND + ['runtime', 'command', 'execute', *args], cwd=root,
-            env=fixtures.CLI_ENV, input=json.dumps(step), text=True, capture_output=True,
+            env=environment or fixtures.CLI_ENV, input=json.dumps(step), text=True, capture_output=True,
         )
 
     def test_complete_schema_rejects_missing_fields_before_spawning(self):
@@ -43,6 +43,8 @@ class ExecutionTest(unittest.TestCase):
             validate_plan(step)
             for section in ('application', 'handoff'):
                 for field in step[section]:
+                    if section == 'handoff' and field == 'recipe_coordinator':
+                        continue  # Older resolved plans default to ordinary handoffs.
                     with self.subTest(section=section, field=field):
                         broken = copy.deepcopy(step)
                         del broken[section][field]
@@ -103,6 +105,11 @@ class ExecutionTest(unittest.TestCase):
             self.assertNotEqual(0, launcher_guard.returncode)
             self.assertIn('handoff is already resolved', launcher_guard.stderr)
             step = self.command_plan(root)
+            forged = copy.deepcopy(step)
+            forged['handoff']['recipe_coordinator'] = True
+            from ai_evo_skills.execution import ExecutionError, validate_plan
+            with self.assertRaisesRegex(ExecutionError, 'does not match the command metadata'):
+                validate_plan(forged)
             step['activity'] = make_context(
                 42, 'issue-42/attempt-01/direct', None, None, step['command']
             )
@@ -133,6 +140,57 @@ print('executed without replanning')
             self.assertNotEqual(0, result.returncode)
             self.assertIn('resolve all step output references', result.stderr)
 
+    def test_recipe_coordinator_scope_allows_runtime_and_stays_out_of_children(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, 'codex')
+            self.add_command(root)
+            skill = root / '.ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md'
+            skill.write_text(skill.read_text().replace(
+                'ai-evo-recipe-only: false',
+                'ai-evo-recipe-only: false\n  ai-evo-recipe-coordinator: true',
+            ))
+            step = self.command_plan(root)
+            self.assertIs(True, step['handoff']['recipe_coordinator'])
+            probe = '''import json, os, subprocess, sys
+payload = json.load(sys.stdin)
+assert payload['execution_scope'] == 'recipe-coordinator'
+assert os.environ['AI_EVO_EXECUTION_HANDOFF'] == 'resolved'
+assert os.environ['AI_EVO_EXECUTION_SCOPE'] == 'recipe-coordinator'
+base = [sys.executable, '-m', 'ai_evo_skills.cli', 'runtime']
+for operation in (['recipe', 'plan', 'abc-missing', '--adapter', 'codex'],
+                  ['recipe', 'advance'],
+                  ['recipe', 'recover', '--source-state', 'missing', '--plan', 'missing', '--inspect'],
+                  ['command', 'execute']):
+    result = subprocess.run(base + operation, capture_output=True, text=True, input='{}')
+    assert 'handoff is already resolved' not in result.stderr, result.stderr
+result = subprocess.run(base + ['command', 'plan', 'abc-inspect', '--adapter', 'codex'],
+                        capture_output=True, text=True)
+assert 'handoff is already resolved' in result.stderr, result.stderr
+child = payload['plan']
+child['handoff']['recipe_coordinator'] = False
+child['application']['command'] = [sys.executable, '-c', ''' + repr('''import json, os, subprocess, sys
+payload = json.load(sys.stdin)
+assert 'execution_scope' not in payload
+assert os.environ['AI_EVO_EXECUTION_HANDOFF'] == 'resolved'
+assert 'AI_EVO_EXECUTION_SCOPE' not in os.environ
+for operation in (['recipe', 'plan', 'abc-missing', '--adapter', 'codex'],
+                  ['recipe', 'advance'], ['command', 'execute']):
+    result = subprocess.run([sys.executable, '-m', 'ai_evo_skills.cli', 'runtime', *operation],
+                            capture_output=True, text=True, input='{}')
+    assert 'handoff is already resolved' in result.stderr, result.stderr
+print('child isolated')''') + ''']
+result = subprocess.run(base + ['command', 'execute'], input=json.dumps(child),
+                        capture_output=True, text=True)
+assert result.returncode == 0, result.stderr
+assert 'child isolated' in result.stdout
+print('coordinator allowed')
+'''
+            step['application']['command'] = [sys.executable, '-c', probe]
+            result = self.execute(root, step)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn('coordinator allowed', result.stdout)
+
     def test_recipe_handoff_preserves_sequence_outputs_and_failure(self):
         temporary, root = self.repository()
         with temporary:
@@ -156,10 +214,20 @@ print('executed without replanning')
             self.assertEqual(['claude', 'codex'], [s['application']['executor'] for s in steps])
             for step in steps:
                 self.assertEqual('resolved', step['handoff']['planning']['recipe'])
+                self.assertIs(False, step['handoff']['recipe_coordinator'])
                 self.assertEqual({'workspace': 'read-only', 'network': 'disabled'}, step['application']['execution_policy'])
-            steps[0]['application']['command'] = [sys.executable, '-c', 'print("review result")']
-            first = self.execute(root, steps[0])
+            steps[0]['application']['command'] = [sys.executable, '-c',
+                'import os,subprocess,sys; assert "AI_EVO_EXECUTION_SCOPE" not in os.environ; '
+                'r=subprocess.run([sys.executable,"-m","ai_evo_skills.cli","runtime","recipe","advance"],capture_output=True,text=True); '
+                'assert "handoff is already resolved" in r.stderr; print("review result")']
+            first = self.execute(root, steps[0], environment={**fixtures.CLI_ENV,
+                'AI_EVO_EXECUTION_HANDOFF': 'resolved', 'AI_EVO_EXECUTION_SCOPE': 'recipe-coordinator'})
             self.assertEqual(0, first.returncode, first.stderr)
+            invalid = copy.deepcopy(steps[0])
+            invalid['handoff']['recipe_coordinator'] = True
+            from ai_evo_skills.execution import ExecutionError, validate_plan
+            with self.assertRaisesRegex(ExecutionError, 'recipe steps cannot claim'):
+                validate_plan(invalid)
             steps[1]['with']['review'] = first.stdout.strip()
             steps[1]['application']['command'] = [sys.executable, '-c', 'import json,sys; assert json.load(sys.stdin)["plan"]["with"]["review"] == "review result"; sys.exit(17)']
             second = self.execute(root, steps[1])

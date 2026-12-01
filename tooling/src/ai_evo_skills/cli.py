@@ -103,6 +103,7 @@ class Skill:
     recipe: dict[str, Any] | None = None
     output_schema: dict[str, Any] | None = None
     internal: bool = False
+    recipe_coordinator: bool = False
 
 
 @dataclass
@@ -434,13 +435,16 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 errors.append(f"{path}: unsupported frontmatter fields: {', '.join(sorted(unknown_frontmatter))}")
             valid_metadata = isinstance(front.get("metadata"), dict) and all(
                 isinstance(key, str)
-                and (isinstance(value, str) or (key == "ai-evo-recipe-only" and type(value) is bool))
+                and (type(value) is bool if key in {"ai-evo-recipe-only", "ai-evo-recipe-coordinator"}
+                     else isinstance(value, str))
                 for key, value in metadata.items()
             )
             if not valid_metadata:
                 errors.append(
-                    f"{path}: metadata must map strings to strings, except ai-evo-recipe-only which must be boolean"
+                    f"{path}: metadata must map strings to strings, except ai-evo-recipe-only and ai-evo-recipe-coordinator which must be boolean"
                 )
+            if "ai-evo-recipe-coordinator" in metadata and expected_kind != "command":
+                errors.append(f"{path}: ai-evo-recipe-coordinator is allowed only on commands")
             if kind != expected_kind:
                 errors.append(f"{path}: ai-evo-kind must be {expected_kind}")
             if metadata.get("ai-evo-version") != PROTOCOL_VERSION:
@@ -536,7 +540,8 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                     )
                 errors += validate_references(path.parent, "recipe")
             registry[name] = Skill(
-                name, expected_kind, path, inputs, execution_policy, recipe, output_schema, internal
+                name, expected_kind, path, inputs, execution_policy, recipe, output_schema, internal,
+                metadata.get("ai-evo-recipe-coordinator") is True and expected_kind == "command",
             )
 
     profiles: dict[str, dict[str, Any]] = {}
@@ -1558,6 +1563,7 @@ def resolved_handoff(skill: Skill, recipe: bool) -> dict[str, Any]:
         "version": PROTOCOL_VERSION,
         "planning": {"command": "resolved", "recipe": "resolved" if recipe else "not-applicable"},
         "allow_planning": False,
+        "recipe_coordinator": skill.recipe_coordinator and not recipe,
         "skill_content": skill.path.read_text(encoding="utf-8"),
     }
 
@@ -1587,18 +1593,26 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         argv.extend(value.replace("<session-id>", args.resume_session) for value in resume)
     elif args.correction:
         raise EvoError("--correction requires --resume-session")
+    coordinator = step["handoff"].get("recipe_coordinator", False)
+    instructions = ([
+        "Coordinate the recipe selected by the supervisor decision using recipe plan, runtime recipe advance, runtime recipe recover and runtime command execute.",
+        "Do not invoke command plan. Use only resolved plans and delegated steps accepted by the recipe runtime.",
+        "Keep AI_EVO_EXECUTION_HANDOFF=resolved and AI_EVO_EXECUTION_SCOPE=recipe-coordinator in this process; delegated children do not inherit the coordinator scope.",
+    ] if coordinator else [
+        "Execute this already planned command directly; do not invoke command plan or recipe plan.",
+        "The resolved plan supplies authoritative inputs, working directory, policy, profile and CLI arguments.",
+        "Skip planning and delegation instructions in skill_content; perform its task and return its result.",
+        "Do not remove AI_EVO_EXECUTION_HANDOFF or attempt to bypass the no-replanning guard.",
+    ])
     envelope = {
         "type": "ai-evo-execution-handoff",
         "version": PROTOCOL_VERSION,
-        "instructions": [
-            "Execute this already planned command directly; do not invoke command plan or recipe plan.",
-            "The resolved plan supplies authoritative inputs, working directory, policy, profile and CLI arguments.",
-            "Skip planning and delegation instructions in skill_content; perform its task and return its result.",
-            "Do not remove AI_EVO_EXECUTION_HANDOFF or attempt to bypass the no-replanning guard.",
-        ],
+        "instructions": instructions,
         "correction": args.correction,
         "plan": step,
     }
+    if coordinator:
+        envelope["execution_scope"] = "recipe-coordinator"
     response_language = step["with"].get("response_language")
     if response_language in {"en", "it"}:
         name = "English" if response_language == "en" else "Italian"
@@ -1615,7 +1629,10 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
     extra = {"contract": application["output_contract"], "artifacts_dir": args.artifacts_dir} if runner is execute_structured else {}
     environment = (agent_subprocess_environment(application["executor"], os.environ)
                    if args.conversation_origin else dict(os.environ))
+    environment.pop("AI_EVO_EXECUTION_SCOPE", None)
     environment["AI_EVO_EXECUTION_HANDOFF"] = "resolved"
+    if coordinator:
+        environment["AI_EVO_EXECUTION_SCOPE"] = "recipe-coordinator"
     status = runner(
         argv, cwd=directory, env=environment,
         prompt=prompt if delivery == "stdin" else None, timeout=args.timeout, **extra,
@@ -2794,8 +2811,12 @@ def parser() -> argparse.ArgumentParser:
 def main() -> None:
     try:
         args = parser().parse_args()
-        if os.environ.get("AI_EVO_EXECUTION_HANDOFF") == "resolved" and args.func in (cmd_command_plan, cmd_recipe_plan, cmd_command_execute, cmd_recipe_advance, cmd_recipe_recover):
-            raise EvoError("handoff is already resolved: execute the supplied task without planning or delegating again")
+        if os.environ.get("AI_EVO_EXECUTION_HANDOFF") == "resolved":
+            coordinator = os.environ.get("AI_EVO_EXECUTION_SCOPE") == "recipe-coordinator"
+            if args.func is cmd_command_plan or (not coordinator and args.func in (
+                cmd_recipe_plan, cmd_command_execute, cmd_recipe_advance, cmd_recipe_recover,
+            )):
+                raise EvoError("handoff is already resolved: execute the supplied task without planning or delegating again")
         args.func(args)
     except (EvoError, ConversationError, AutopilotDenied, ExecutionError, ActivityConflict, ProcessTreeError, PublisherError, DiscordClientError, SetupSyncError,
             OSError, KeyError) as exc:

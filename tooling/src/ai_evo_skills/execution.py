@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from jsonschema import Draft202012Validator
+import yaml
 
 from .process_tree import ProcessTree
 
@@ -48,6 +49,23 @@ def validate_step_consistency(step: dict[str, Any]) -> None:
     recipe = 'resolved' if 'uses' in step else 'not-applicable'
     if step['handoff']['planning']['recipe'] != recipe:
         raise ExecutionError('handoff planning status does not match the plan kind')
+    if step['handoff'].get('recipe_coordinator', False) and recipe == 'resolved':
+        raise ExecutionError('recipe steps cannot claim the recipe coordinator scope')
+    if step['handoff'].get('recipe_coordinator', False):
+        content = step['handoff']['skill_content']
+        try:
+            if not content.startswith('---\n'):
+                raise ValueError('missing frontmatter')
+            front = yaml.safe_load(content.split('---', 2)[1])
+            metadata = front['metadata']
+            valid = (front['name'] == step['command']
+                     and metadata['ai-evo-kind'] == 'command'
+                     and metadata['ai-evo-recipe-only'] is False
+                     and metadata['ai-evo-recipe-coordinator'] is True)
+        except (ValueError, KeyError, IndexError, TypeError, yaml.YAMLError):
+            valid = False
+        if not valid:
+            raise ExecutionError('recipe coordinator scope does not match the command metadata snapshot')
     if 'activity' in step:
         from .activity import validate_context
         try:

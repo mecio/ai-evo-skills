@@ -51,6 +51,14 @@ an executor inherits the recipe AI. A step can use a recipe input such as
 The [review, verification and revision example](first-skill.md#compose-skills-into-recipes) shows a complete
 Claude → Codex → Claude recipe.
 
+A command that coordinates a recipe from an already resolved command handoff must declare
+`metadata.ai-evo-recipe-coordinator: true` in its `SKILL.md` frontmatter. The core validates this boolean
+metadata on commands only. Its execution process retains `AI_EVO_EXECUTION_HANDOFF=resolved` and receives
+`AI_EVO_EXECUTION_SCOPE=recipe-coordinator`, allowing `recipe plan`, `runtime recipe advance`,
+`runtime recipe recover` and `runtime command execute`. `command plan` remains blocked. The scope is included
+in the execution envelope and is removed from every delegated child, including one using the same adapter.
+Ordinary commands and recipe steps keep the existing no-replanning guard.
+
 The exchange follows the same protocol for each step:
 
 1. The coordinator supplies the plan and recorded results to `runtime recipe advance`. The core resolves references

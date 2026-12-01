@@ -12,6 +12,7 @@ CODEX_TRANSIENT = frozenset({
 
 def agent_subprocess_environment(provider: str, source: Mapping[str, str]) -> dict[str, str]:
     result = dict(source)
+    result.pop("AI_EVO_EXECUTION_SCOPE", None)
     if provider == "codex":
         for name in CODEX_TRANSIENT:
             result.pop(name, None)

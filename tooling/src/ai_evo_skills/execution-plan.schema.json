@@ -330,6 +330,9 @@
         "allow_planning": {
           "const": false
         },
+        "recipe_coordinator": {
+          "type": "boolean"
+        },
         "skill_content": {
           "type": "string",
           "minLength": 1

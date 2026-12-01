@@ -141,6 +141,9 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual({"GH_TOKEN": "retained", "PATH": "/bin"},
                          agent_subprocess_environment("codex", source))
         self.assertEqual(source, agent_subprocess_environment("claude", source))
+        scoped = {**source, "AI_EVO_EXECUTION_SCOPE": "recipe-coordinator"}
+        self.assertNotIn("AI_EVO_EXECUTION_SCOPE", agent_subprocess_environment("codex", scoped))
+        self.assertNotIn("AI_EVO_EXECUTION_SCOPE", agent_subprocess_environment("claude", scoped))
 
     def test_direct_command_delegates_only_for_conversation_origin(self) -> None:
         case = fixtures.CliIntegrationTest()

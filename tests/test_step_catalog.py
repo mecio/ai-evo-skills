@@ -80,6 +80,31 @@ class StepCatalogTest(unittest.TestCase):
             self.assertEqual(1, result.returncode)
             self.assertIn("ai-evo-recipe-only must be the boolean false for commands", result.stderr)
 
+    def test_recipe_coordinator_metadata_is_boolean_and_command_only(self) -> None:
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "codex")
+            command = root / ".ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md"
+            command.parent.mkdir(parents=True)
+            command.write_text(fixtures.VALID_COMMAND.replace(
+                "ai-evo-recipe-only: false", "ai-evo-recipe-only: false\n  ai-evo-recipe-coordinator: true"
+            ))
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
+            command.write_text(command.read_text().replace("ai-evo-recipe-coordinator: true",
+                                                          'ai-evo-recipe-coordinator: "true"'))
+            invalid = self.run_cli(root, "catalog", "validate")
+            self.assertEqual(1, invalid.returncode)
+            self.assertIn("ai-evo-recipe-coordinator which must be boolean", invalid.stderr)
+            command.unlink()
+            recipe = root / ".ai-evo-prj/skills/catalog/recipes/abc-recipe-flow/SKILL.md"
+            recipe.parent.mkdir(parents=True)
+            recipe.write_text(fixtures.VALID_FLOW_SKILL.replace(
+                'ai-evo-version: "1.0"', 'ai-evo-version: "1.0"\n  ai-evo-recipe-coordinator: false'
+            ))
+            invalid = self.run_cli(root, "catalog", "validate")
+            self.assertEqual(1, invalid.returncode)
+            self.assertIn("ai-evo-recipe-coordinator is allowed only on commands", invalid.stderr)
+
     def test_step_name_requires_the_step_marker(self) -> None:
         temporary, root = self.repository()
         with temporary:
