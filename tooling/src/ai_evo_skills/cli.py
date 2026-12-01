@@ -22,7 +22,7 @@ import yaml
 
 from . import __version__
 from .autopilot import (
-    AutopilotDenied, complete_attempt, phase_status, promote_pending, require_operation,
+    AutopilotDenied, complete_attempt, migrate_pending, phase_status, promote_pending, require_operation,
     set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
 )
 from .yaml_loading import load_strict_yaml
@@ -2030,6 +2030,8 @@ def cmd_autopilot(args: argparse.Namespace) -> None:
             report = set_pending_decision(Path.cwd(), args.session, args.answer)
         elif args.autopilot_command == "promote-pending":
             report = promote_pending(Path.cwd(), args.session, args.issue)
+        elif args.autopilot_command == "migrate-pending":
+            report = migrate_pending(Path.cwd())
         elif args.autopilot_command == "complete":
             report = complete_attempt(Path.cwd(), args.issue)
         elif args.autopilot_command == "phase":
@@ -2554,6 +2556,8 @@ def parser() -> argparse.ArgumentParser:
     promote.add_argument("--session", required=True, help="issue-pending session name")
     promote.add_argument("--issue", type=int, required=True)
     promote.set_defaults(func=cmd_autopilot)
+    migrate = autopilot_sub.add_parser("migrate-pending", help="clean proven promoted pending decisions")
+    migrate.set_defaults(func=cmd_autopilot)
     complete = autopilot_sub.add_parser("complete", help="close the current issue delegation")
     complete.add_argument("--issue", type=int, required=True)
     complete.set_defaults(func=cmd_autopilot)

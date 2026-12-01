@@ -4,9 +4,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ai_evo_skills.autopilot import (
-    AutopilotDenied, complete_attempt, promote_pending, require_operation,
+    AutopilotDenied, complete_attempt, migrate_pending, promote_pending, require_operation,
     phase_status, set_enabled, set_pending_decision, status,
 )
 from ai_evo_skills.activity import append
@@ -102,12 +103,118 @@ class AutopilotTest(unittest.TestCase):
             set_pending_decision(root, "issue-pending", "yes")
             promoted = promote_pending(root, "issue-pending", 42)
             self.assertTrue(promoted["enabled"])
+            self.assertFalse((root / ".ai-evo-work/issue-pending/autopilot.json").exists())
+            receipt = json.loads((root / ".ai-evo-work/issue-42/autopilot-pending.json").read_text())
+            self.assertEqual(promoted["decision_id"], receipt["decision_id"])
             self.assertEqual(promoted, promote_pending(root, "issue-pending", 42))
             with self.assertRaisesRegex(AutopilotDenied, "pending_already_promoted"):
                 promote_pending(root, "issue-pending", 43)
             self.assertEqual("completed", complete_attempt(root, 42)["reason"])
             with self.assertRaisesRegex(AutopilotDenied, "completed_attempt"):
                 set_enabled(root, 42, True)
+
+    def test_pending_root_reuse_does_not_consume_new_decision_on_old_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            (root / ".ai-evo-work").mkdir()
+            set_pending_decision(root, "issue-pending", "yes")
+            promote_pending(root, "issue-pending", 42)
+            set_enabled(root, 42, False)
+            self.assertEqual("disabled", promote_pending(root, "issue-pending", 42)["reason"])
+            fresh = set_pending_decision(root, "issue-pending", "no")
+            self.assertEqual("disabled", promote_pending(root, "issue-pending", 42)["reason"])
+            pending_path = root / ".ai-evo-work/issue-pending/autopilot.json"
+            self.assertEqual(fresh["decision_id"], json.loads(pending_path.read_text())["decision_id"])
+            second = promote_pending(root, "issue-pending", 43)
+            self.assertEqual(fresh["decision_id"], second["decision_id"])
+            self.assertFalse(pending_path.exists())
+
+    def test_pending_promotion_recovers_after_issue_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            (root / ".ai-evo-work").mkdir()
+            decision = set_pending_decision(root, "issue-pending", "yes")
+            from ai_evo_skills import autopilot
+            original = autopilot._write
+
+            def interrupted(path, record):
+                if path.name == "autopilot-pending.json":
+                    raise OSError("interrupted before receipt")
+                return original(path, record)
+
+            with patch.object(autopilot, "_write", side_effect=interrupted):
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    promote_pending(root, "issue-pending", 42)
+            self.assertTrue((root / ".ai-evo-work/issue-pending/autopilot.json").exists())
+            recovered = promote_pending(root, "issue-pending", 42)
+            self.assertEqual(decision["decision_id"], recovered["decision_id"])
+            self.assertFalse((root / ".ai-evo-work/issue-pending/autopilot.json").exists())
+
+    def test_pending_promotion_recovers_after_receipt_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            (root / ".ai-evo-work").mkdir()
+            set_pending_decision(root, "issue-pending", "no")
+            from ai_evo_skills import autopilot
+            with patch.object(autopilot, "_remove_pending_record", side_effect=OSError("interrupted")):
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    promote_pending(root, "issue-pending", 42)
+            self.assertTrue((root / ".ai-evo-work/issue-42/autopilot-pending.json").exists())
+            self.assertEqual("disabled", promote_pending(root, "issue-pending", 42)["reason"])
+            self.assertFalse((root / ".ai-evo-work/issue-pending/autopilot.json").exists())
+
+    def test_missing_pending_decision_does_not_create_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            work.mkdir()
+            with self.assertRaisesRegex(AutopilotDenied, "pending_decision_missing"):
+                promote_pending(root, "issue-pending", 42)
+            self.assertFalse((work / "issue-pending").exists())
+            self.assertFalse((work / "issue-42").exists())
+
+    def test_migrate_pending_cleans_only_proven_legacy_records(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            work.mkdir()
+            set_pending_decision(root, "issue-pending", "yes")
+            promote_pending(root, "issue-pending", 42)
+            receipt = work / "issue-42/autopilot-pending.json"
+            receipt.unlink()
+            legacy = work / "issue-pending/autopilot.json"
+            legacy.write_text(json.dumps({
+                "schema_version": 1, "repository": json.loads(
+                    (work / "issue-42/autopilot.json").read_text())["repository"],
+                "pending_session": "issue-pending", "state": "enabled", "promoted_issue": 42,
+            }))
+            set_pending_decision(root, "issue-pending-2", "no")
+            bad = work / "issue-pending-3"
+            bad.mkdir()
+            (bad / "autopilot.json").write_text(json.dumps({
+                "schema_version": 1, "repository": "other", "pending_session": "issue-pending-3",
+                "promoted_issue": 42,
+            }))
+            result = migrate_pending(root)
+            self.assertEqual(["issue-pending"], result["cleaned"])
+            self.assertEqual(2, len(result["retained"]))
+            self.assertFalse(legacy.exists())
+            self.assertTrue(receipt.exists())
+            self.assertTrue((work / "issue-pending-2/autopilot.json").exists())
+            self.assertEqual([], migrate_pending(root)["cleaned"])
+            cli = subprocess.run([sys.executable, "-m", "ai_evo_skills.cli", "work", "autopilot",
+                                  "migrate-pending"], cwd=root, text=True, capture_output=True, check=True)
+            self.assertEqual([], json.loads(cli.stdout)["cleaned"])
 
     def test_negative_pending_answer_cannot_authorize(self):
         with tempfile.TemporaryDirectory() as temporary:

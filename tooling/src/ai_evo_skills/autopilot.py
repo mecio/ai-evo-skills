@@ -12,12 +12,13 @@ import os
 import re
 import subprocess
 import tempfile
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .activity import worklog_root
-from .worklog_paths import locate_issue_worklog
+from .worklog_paths import discover_issue_worklogs, locate_issue_worklog
 
 
 # Only the recipe-04 initial push has a documented bounded helper so far.
@@ -97,15 +98,43 @@ def _write(path: Path, record: dict) -> None:
             os.unlink(temporary)
 
 
-def _pending_dir(start: Path, session: str) -> Path:
+def _pending_dir(start: Path, session: str, *, create: bool = True) -> Path:
     if not re.fullmatch(r"issue-pending(?:-(?:[2-9]|[1-9][0-9]+))?", session):
         raise ValueError("invalid pending session")
     root = worklog_root(start).resolve(strict=True)
     path = root / session
     if path.is_symlink():
         raise ValueError("pending session must not be a symlink")
-    path.mkdir(exist_ok=True)
+    if create:
+        path.mkdir(exist_ok=True)
     return path
+
+
+def _remove_pending_record(path: Path) -> None:
+    path.unlink()
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _promotion_receipt(identity: str, issue: int, session: str, decision_id: str) -> dict:
+    return {"schema_version": 1, "repository": identity, "issue": issue,
+            "pending_session": session, "decision_id": decision_id}
+
+
+def _session_receipts(root: Path, identity: str, session: str) -> dict[int, dict]:
+    receipts = {}
+    for worklog in discover_issue_worklogs(root):
+        receipt = _read(worklog.path / "autopilot-pending.json")
+        if receipt is not None and receipt.get("pending_session") == session:
+            if (receipt.get("repository") != identity or receipt.get("issue") != worklog.issue
+                    or not isinstance(receipt.get("decision_id"), str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", receipt["decision_id"])):
+                raise ValueError("promotion receipt belongs to another repository or issue")
+            receipts[worklog.issue] = receipt
+    return receipts
 
 
 def _attempt(path: Path) -> str:
@@ -188,12 +217,13 @@ def set_pending_decision(start: Path, session: str, answer: str) -> dict:
         if existing and existing.get("repository") != identity:
             raise ValueError("pending decision belongs to another repository")
         state = "enabled" if answer == "yes" else "disabled"
-        if existing and existing.get("state") == state:
-            return existing
         if existing and existing.get("promoted_issue") is not None:
             raise AutopilotDenied("pending_already_promoted")
+        if existing and existing.get("state") == state:
+            return existing
         record = {"schema_version": 1, "repository": identity, "pending_session": session,
                   "state": state, "operations": sorted(OPERATIONS), "source": "recipe-00",
+                  "decision_id": uuid.uuid4().hex,
                   "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         _write(directory / "autopilot.json", record)
         return record
@@ -201,34 +231,117 @@ def set_pending_decision(start: Path, session: str, answer: str) -> dict:
 
 def promote_pending(start: Path, session: str, issue: int) -> dict:
     """Bind the pending decision to the created issue exactly once."""
-    with _locked_root(start):
-        pending = _pending_dir(start, session)
-        previous = _read(pending / "autopilot.json")
-        if previous is None:
-            raise AutopilotDenied("pending_decision_missing")
+    with _locked_root(start) as root:
+        pending = _pending_dir(start, session, create=False)
+        pending_path = pending / "autopilot.json"
+        previous = _read(pending_path)
         identity = _identity(start)
-        if previous.get("repository") != identity:
+        if previous is not None and (previous.get("repository") != identity
+                                     or previous.get("pending_session") != session):
             raise ValueError("pending decision belongs to another repository")
+        receipts = _session_receipts(root, identity, session)
+        if issue in receipts:
+            if previous is not None and (previous.get("promoted_issue") == issue
+                                         or previous.get("decision_id") == receipts[issue].get("decision_id")):
+                if (previous.get("decision_id") is not None
+                        and previous["decision_id"] != receipts[issue].get("decision_id")):
+                    raise AutopilotDenied("pending_decision_mismatch")
+                _remove_pending_record(pending_path)
+            return status(start, issue)
+        if previous is None:
+            raise AutopilotDenied("pending_already_promoted" if receipts else "pending_decision_missing")
         if previous.get("promoted_issue") is not None:
             if previous["promoted_issue"] != issue:
                 raise AutopilotDenied("pending_already_promoted")
-            return status(start, issue)
         target = _issue_dir(start, issue, create=True)
         attempt = _attempt(target)
         target_record = _read(target / "autopilot.json")
         if target_record is not None:
             if (target_record.get("repository") == identity and target_record.get("issue") == issue
-                    and target_record.get("pending_session") == session):
-                _write(pending / "autopilot.json", {**previous, "promoted_issue": issue})
+                    and target_record.get("pending_session") == session
+                    and (target_record.get("state") == previous.get("state")
+                         or previous.get("promoted_issue") == issue)
+                    and (previous.get("decision_id") is None
+                         or target_record.get("decision_id") == previous["decision_id"])):
+                decision_id = target_record.get("decision_id") or uuid.uuid4().hex
+                _write(target / "autopilot-pending.json",
+                       _promotion_receipt(identity, issue, session, decision_id))
+                _remove_pending_record(pending_path)
                 return status(start, issue)
             raise AutopilotDenied("issue_state_already_exists")
+        if previous.get("promoted_issue") is not None:
+            raise AutopilotDenied("issue_state_missing")
         record = {"schema_version": 1, "repository": identity, "issue": issue,
                   "attempt": attempt, "state": previous["state"],
                   "operations": sorted(OPERATIONS), "source": "recipe-00",
+                  "decision_id": previous.get("decision_id") or uuid.uuid4().hex,
                   "pending_session": session, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         _write(target / "autopilot.json", record)
-        _write(pending / "autopilot.json", {**previous, "promoted_issue": issue})
+        _write(target / "autopilot-pending.json",
+               _promotion_receipt(identity, issue, session, record["decision_id"]))
+        _remove_pending_record(pending_path)
         return {**record, "enabled": record["state"] == "enabled", "reason": record["state"]}
+
+
+def migrate_pending(start: Path) -> dict:
+    """Clean only pending records with a provable completed promotion."""
+    with _locked_root(start) as root:
+        identity = _identity(start)
+        cleaned, retained = [], []
+        for pending in sorted(root.iterdir()):
+            if not re.fullmatch(r"issue-pending(?:-(?:[2-9]|[1-9][0-9]+))?", pending.name):
+                continue
+            if pending.is_symlink() or not pending.is_dir():
+                retained.append({"session": pending.name, "reason": "invalid_pending_directory"})
+                continue
+            record_path = pending / "autopilot.json"
+            try:
+                previous = _read(record_path)
+            except (ValueError, OSError):
+                retained.append({"session": pending.name, "reason": "invalid_pending_record"})
+                continue
+            if previous is None:
+                continue
+            issue = previous.get("promoted_issue")
+            if (previous.get("repository") != identity or previous.get("pending_session") != pending.name
+                    or type(issue) is not int or issue < 1):
+                retained.append({"session": pending.name, "reason": "promotion_unproven"})
+                continue
+            worklog = locate_issue_worklog(root, issue)
+            if worklog is None:
+                retained.append({"session": pending.name, "reason": "issue_state_missing"})
+                continue
+            receipt_path = worklog.path / "autopilot-pending.json"
+            try:
+                receipt = _read(receipt_path)
+            except (ValueError, OSError):
+                retained.append({"session": pending.name, "reason": "invalid_receipt"})
+                continue
+            if receipt is None:
+                try:
+                    current = _read(worklog.path / "autopilot.json")
+                except (ValueError, OSError):
+                    retained.append({"session": pending.name, "reason": "invalid_issue_state"})
+                    continue
+                if (current is None or current.get("repository") != identity
+                        or current.get("issue") != issue
+                        or current.get("pending_session") != pending.name):
+                    retained.append({"session": pending.name, "reason": "promotion_unproven"})
+                    continue
+                receipt = _promotion_receipt(identity, issue, pending.name,
+                                             current.get("decision_id") or uuid.uuid4().hex)
+                _write(receipt_path, receipt)
+            elif (receipt.get("repository") != identity or receipt.get("issue") != issue
+                  or receipt.get("pending_session") != pending.name
+                  or not isinstance(receipt.get("decision_id"), str)
+                  or not re.fullmatch(r"[0-9a-f]{32}", receipt["decision_id"])
+                  or (previous.get("decision_id") is not None
+                      and receipt.get("decision_id") != previous["decision_id"])):
+                retained.append({"session": pending.name, "reason": "receipt_mismatch"})
+                continue
+            _remove_pending_record(record_path)
+            cleaned.append(pending.name)
+        return {"schema_version": 1, "cleaned": cleaned, "retained": retained}
 
 
 def complete_attempt(start: Path, issue: int) -> dict:
