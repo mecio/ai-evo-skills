@@ -175,12 +175,13 @@ class ConversationCoreTest(unittest.TestCase):
     def test_exact_commands_do_not_guess_natural_intent(self) -> None:
         self.assertEqual("run", parse_command("/run supervised-local").name)
         self.assertEqual("supervised-branch-only", parse_command("/run supervised-branch-only").argument)
+        self.assertEqual("rebase-branch", parse_command("/rebase-branch").name)
         self.assertEqual("take", parse_command("/take").name)
         self.assertEqual("revoke", parse_command("/revoke request-123").name)
         self.assertIsNone(parse_command("Puoi fare /take dopo?"))
         self.assertTrue(explicit_opposition("Mi oppongo al cambio"))
         self.assertFalse(explicit_opposition("non so se oppormi"))
-        for text in ("/take please", "/run anything", "/approve", "/approve "):
+        for text in ("/take please", "/run anything", "/rebase-branch now", "/approve", "/approve "):
             with self.subTest(text=text), self.assertRaises(ConversationError):
                 parse_command(text)
 
@@ -237,6 +238,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("/language en|it", send("msg-help", "/help")[0].text)
         self.assertIn("/run [supervised-local|supervised-draft-prs|supervised-branch-only]",
                       send("msg-help-branch", "/help")[0].text)
+        self.assertIn("/rebase-branch", send("msg-help-rebase", "/help")[0].text)
         self.assertEqual("Lingua impostata su it per questa conversazione.",
                          send("msg-language", "/language it")[0].text)
         self.assertIn("IA del dialogo: codex", send("msg-status-it", "/status")[0].text)
@@ -268,6 +270,35 @@ class ConversationCoreTest(unittest.TestCase):
         agent.forced_status = "completed-branch-only"
         self.assertIn("supervisor status does not match the requested profile",
                       send("msg-8", "/run supervised-branch-only")[0].text)
+        self.assertIn("Non risulta un rebase", send("msg-rebase-early", "/rebase-branch")[0].text)
+
+        run_dir = worklog / "supervisor/runs/run-001"
+        run_dir.mkdir(parents=True)
+        (worklog / "supervisor/state.json").write_text(json.dumps({
+            "issue": 42, "status": "released", "current_assignment": "run-001",
+            "profile": "supervised-branch-only"}))
+        (run_dir / "run.json").write_text(json.dumps({"status": "released", "events": 1}))
+        event_path = run_dir / "001-event.json"
+        event_path.write_text(json.dumps({"sequence": 1, "event": {
+            "type": "handoff", "reason": "Trunk advanced; rebase required.",
+            "report": {"issue": 42, "status": "stack-rebase-required",
+                       "missing_inputs": ["publication_authorized"]}}}))
+        status = send("msg-status-rebase", "/status")[0].text
+        self.assertIn("Trunk advanced; rebase required.", status)
+        self.assertIn("/rebase-branch", status)
+        agent.forced_status = "handoff-required"
+        self.assertEqual("workflow_result", send("msg-rebase", "/rebase-branch")[0].kind)
+        self.assertEqual("rebase-branch", agent.calls[-1][1]["requested_action"])
+        self.assertEqual({"publication_authorized": "true"},
+                         json.loads(agent.calls[-1][1]["input_overrides"]))
+        self.assertEqual("supervised-branch-only", agent.calls[-1][1]["profile"])
+        event_path.write_text(json.dumps({"sequence": 1, "event": {
+            "type": "handoff", "reason": "Another publication is blocked.",
+            "report": {"issue": 42, "status": "branch-publish-required",
+                       "missing_inputs": ["publication_authorized"]}}}))
+        calls = len(agent.calls)
+        self.assertIn("Non risulta un rebase", send("msg-rebase-wrong", "/rebase-branch")[0].text)
+        self.assertEqual(calls, len(agent.calls))
         self.assertIsNone(self.store.snapshot()["active_work"])
 
     def test_identity_ciphertext_roundtrip_and_tamper_rejection(self) -> None:
@@ -338,6 +369,9 @@ class ConversationCoreTest(unittest.TestCase):
             guild_id="11111111111111111", bot_user_id="66666666666666666").text)
         self.assertEqual("/status", normalize_discord_message(
             {**raw, "content": "/status"}, parent_id="22222222222222222",
+            guild_id="11111111111111111", bot_user_id="66666666666666666").text)
+        self.assertEqual("/rebase-branch", normalize_discord_message(
+            {**raw, "content": "!rebase-branch"}, parent_id="22222222222222222",
             guild_id="11111111111111111", bot_user_id="66666666666666666").text)
         self.assertEqual("!ordinary text", normalize_discord_message(
             {**raw, "content": "!ordinary text"}, parent_id="22222222222222222",

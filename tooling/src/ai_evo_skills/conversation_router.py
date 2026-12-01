@@ -21,7 +21,8 @@ def parse_command(text: str) -> LocalCommand | None:
     """Return None for natural language, including text merely resembling slash commands."""
     if not isinstance(text, str) or not text.startswith("/"):
         return None
-    if text in {"/status", "/stop", "/take", "/help", "/oppose", "/context"}:
+    if text in {"/status", "/stop", "/take", "/help", "/oppose", "/context",
+                "/rebase-branch"}:
         return LocalCommand(text[1:])
     if text.startswith("/context "):
         value = text[9:]

@@ -119,6 +119,54 @@ class ConversationService:
         return OutboundMessage(message.channel, kind, redact_text(translate(text, message.language)),
                                f"turn:{digest}", f"reply:{digest}:{kind}")
 
+    @staticmethod
+    def _last_supervisor_handoff(store: IssueConversationStore) -> dict[str, Any] | None:
+        """Read the latest released supervisor event as an advisory, never as effect authority."""
+        root = store.issue_root / "supervisor"
+
+        def read(path: Path) -> dict[str, Any]:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 256 * 1024:
+                raise ValueError("unsafe supervisor record")
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(value, dict):
+                raise ValueError("invalid supervisor record")
+            return value
+
+        try:
+            if root.is_symlink():
+                return None
+            state = read(root / "state.json")
+            assignment = state.get("current_assignment")
+            if (state.get("issue") != store.issue or state.get("status") != "released"
+                    or not isinstance(assignment, str)
+                    or not re.fullmatch(r"run-[0-9]{3,}", assignment)):
+                return None
+            run_root = root / "runs" / assignment
+            if (root / "runs").is_symlink() or run_root.is_symlink():
+                return None
+            run = read(run_root / "run.json")
+            sequence = run.get("events")
+            if (run.get("status") != "released" or type(sequence) is not int
+                    or not 1 <= sequence <= 10_000):
+                return None
+            recorded = read(run_root / f"{sequence:03d}-event.json")
+            event = recorded.get("event")
+            if (recorded.get("sequence") != sequence or not isinstance(event, dict)
+                    or event.get("type") != "handoff" or not isinstance(event.get("report"), dict)):
+                return None
+            report = event["report"]
+            missing = report.get("missing_inputs")
+            reason = event.get("reason") or report.get("reason")
+            if (report.get("issue") != store.issue or not isinstance(reason, str) or not reason
+                    or not isinstance(missing, list)
+                    or any(not isinstance(item, str) or not item for item in missing)):
+                return None
+            return {"profile": state.get("profile"), "status": report.get("status"),
+                    "reason": reason, "missing_inputs": missing}
+        except (OSError, ValueError, UnicodeError, KeyError):
+            return None
+
     def signal_stop(self, binding: IssueBinding, message: InboundMessage) -> str:
         """Urgent, authorization-checked cancellation while a worker is busy."""
         if message.text != "/stop" or binding.adapter != message.channel.adapter:
@@ -303,6 +351,7 @@ class ConversationService:
             return self._reply(message, "command_result",
                                "Comandi: /status, /context [id], "
                                "/run [supervised-local|supervised-draft-prs|supervised-branch-only], "
+                               "/rebase-branch, "
                                "/take, /oppose, /stop, /approve <riferimento>, "
                                "/revoke <riferimento>, /language en|it, /help.")
         if command and command.name == "context":
@@ -331,11 +380,36 @@ class ConversationService:
                       f"({pending['request_id']})." if pending else "")
             missing_assignees = (" Mancano Assignee in issue-metadata.json: "
                                  "la issue non è pilotabile." if not metadata.get("assignees") else "")
-            return self._reply(message, "command_result",
-                               f"Issue #{binding.issue}. Canale titolare: {state['owner_channel'] or 'nessuno'}. "
-                               f"Lavorazione attiva: {active}. Richieste in coda: {len(state['queue'])}. "
-                               f"IA del dialogo: {self.config.ai_adapter}."
-                               f"{remote}{missing_assignees}")
+            summary = (f"Issue #{binding.issue}. Canale titolare: {state['owner_channel'] or 'nessuno'}. "
+                       f"Lavorazione attiva: {active}. Richieste in coda: {len(state['queue'])}. "
+                       f"IA del dialogo: {self.config.ai_adapter}."
+                       f"{remote}{missing_assignees}")
+            if state["active_work"] is None:
+                pending_input = store.get_pending()
+                if (isinstance(pending_input, dict)
+                        and pending_input.get("kind") == "supervisor_input"
+                        and pending_input.get("issue") == binding.issue):
+                    missing = pending_input.get("missing_inputs")
+                    if isinstance(missing, list) and missing:
+                        summary += f" Blocco: mancano {', '.join(str(item) for item in missing)}."
+                        if any("authoriz" in str(item).casefold() for item in missing):
+                            summary += " Serve il comando di autorizzazione specifico per l'effetto richiesto."
+                        else:
+                            summary += " Rispondi con il valore richiesto."
+                else:
+                    handoff = self._last_supervisor_handoff(store)
+                    if handoff is not None:
+                        summary += f" Ultimo blocco: {handoff['reason'][:1000]}"
+                        if (handoff["profile"] == "supervised-branch-only"
+                                and isinstance(handoff["status"], str)
+                                and handoff["status"].endswith("rebase-required")
+                                and "publication_authorized" in handoff["missing_inputs"]):
+                            summary += " Risoluzione: usa /rebase-branch per autorizzare il rebase e la ripubblicazione del solo branch, senza PR."
+                        elif handoff["missing_inputs"]:
+                            summary += f" Risolvi gli input mancanti: {', '.join(handoff['missing_inputs'])}."
+                        else:
+                            summary += " Risolvi il blocco indicato prima di riprendere con /run."
+            return self._reply(message, "command_result", summary)
         if not is_assignee:
             if command or explicit_opposition(message.text):
                 missing = metadata.get("assignees")
@@ -386,6 +460,17 @@ class ConversationService:
         if command and command.name == "run":
             return self._supervise(store, binding, message, developer.developer_id,
                                    command.argument or "supervised-local")
+        if command and command.name == "rebase-branch":
+            handoff = self._last_supervisor_handoff(store)
+            if (handoff is None or handoff["profile"] != "supervised-branch-only"
+                    or not isinstance(handoff["status"], str)
+                    or not handoff["status"].endswith("rebase-required")
+                    or "publication_authorized" not in handoff["missing_inputs"]):
+                return self._reply(message, "error",
+                                   "Non risulta un rebase del branch in attesa di autorizzazione per questa issue.")
+            return self._supervise(store, binding, message, developer.developer_id,
+                                   "supervised-branch-only", {"publication_authorized": "true"},
+                                   requested_action="rebase-branch")
         if command and command.name == "stop":
             outcome = self.signal_stop(binding, message)
             return self._reply(message, "command_result",
@@ -423,11 +508,14 @@ class ConversationService:
 
     def _supervise(self, store: IssueConversationStore, binding: IssueBinding,
                    message: InboundMessage, actor: str, profile: str,
-                   overrides: dict[str, str] | None = None) -> OutboundMessage:
+                   overrides: dict[str, str] | None = None,
+                   requested_action: str | None = None) -> OutboundMessage:
         inputs = {"issue": str(binding.issue), "profile": profile,
                   "response_language": message.language}
         if overrides:
             inputs["input_overrides"] = json.dumps(overrides, ensure_ascii=False)
+        if requested_action is not None:
+            inputs["requested_action"] = requested_action
         value = self._run(store, message, actor, self.config.supervisor_command, inputs)
         if value.get("issue") != binding.issue or value.get("profile") != profile:
             raise ConversationError("supervisor returned another issue or profile")
