@@ -4,13 +4,23 @@ The conversation service uses the same worklogs as recipes. Each managed Discord
 
 ## Setup
 
-The project needs `.ai-evo-work/` and explicit catalog commands for read-only chat and the supervisor. After configuring the Discord publisher, run the guided setup from an interactive terminal in the project worktree:
+The project needs `.ai-evo-work/` and a catalog-owned command index at `.ai-evo-prj/skills/config/conversations.yaml`. The source catalog provides `skills/config/conversations.yaml`:
+
+```yaml
+schema_version: 1
+commands:
+  issue_discussion: acme-cmd-discuss-github-issue
+  issue_supervision: acme-cmd-supervise-github-issue-workflow
+supervisor_control_script: scripts/acme-supervisor-github-issue-workflow
+```
+
+The core resolves these roles and checks that the discussion command is read-only and offline, both commands exist, and the control script is executable. After configuring the Discord publisher, run the guided setup from an interactive terminal in the project worktree:
 
 ```bash
 ai-evo-skills work conversations setup
 ```
 
-It suggests the catalog commands and supervisor script, checks the publisher and Discord dependency, offers Git and GitHub identity defaults, asks for the Discord user ID, writes private configuration, and offers to start the bridge. It preserves an existing populated identity map. Use `--no-start` to configure without launching. The publisher remains a separate process: run `work discord run` in another terminal. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
+It reads the catalog index without prompting for internal command or script names, checks the publisher and Discord dependency, offers Git and GitHub identity defaults, asks for the Discord user ID, writes private configuration, and offers to start the bridge. It preserves an existing populated identity map. Use `--no-start` to configure without launching. The publisher remains a separate process: run `work discord run` in another terminal. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
 
 For manual or automated initial configuration, the lower-level command is:
 

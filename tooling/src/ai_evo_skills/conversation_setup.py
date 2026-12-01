@@ -9,12 +9,15 @@ import sys
 from pathlib import Path
 from typing import Callable
 
+import yaml
+
 from .conversation_identity import IdentityDirectory, _record
 from .conversation_models import ConversationError
 from .conversation_service import ConversationConfig
 from .conversation_store import _private_directory, _write_json
 from .discord_publisher import PublisherError, load_global_config, load_secrets
 from .service_supervisor import ConversationLifecycle
+from .yaml_loading import load_strict_yaml
 
 
 class ConversationSetupError(RuntimeError):
@@ -47,18 +50,51 @@ def _ask(prompt: Prompt, label: str, default: str | None = None) -> str:
     return result
 
 
-def _catalog_default(project: Path, pattern: str) -> str | None:
-    directory = project / ".ai-evo-prj" / "skills" / "catalog" / "commands"
-    matches = sorted(path.name for path in directory.glob(pattern)
-                     if (path / "SKILL.md").is_file())
-    return matches[0] if len(matches) == 1 else None
-
-
-def _script_default(project: Path) -> str | None:
-    directory = project / ".ai-evo-prj" / "scripts"
-    matches = sorted(path.name for path in directory.glob("*-supervisor-github-issue-workflow")
-                     if path.is_file())
-    return f"scripts/{matches[0]}" if len(matches) == 1 else None
+def _catalog_commands(project: Path) -> tuple[str, str, str]:
+    """Resolve the catalog-owned conversation roles without developer input."""
+    catalog = project / ".ai-evo-prj" / "skills"
+    index = catalog / "config" / "conversations.yaml"
+    try:
+        if index.is_symlink() or not index.is_file() or index.stat().st_size > 64 * 1024:
+            raise ConversationSetupError(
+                f"catalog conversation index is missing or unsafe: {index}; "
+                "ask the catalog maintainer to provide skills/config/conversations.yaml")
+        value = load_strict_yaml(index.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ConversationSetupError(f"cannot read catalog conversation index: {index}: {exc}") from exc
+    if (not isinstance(value, dict) or set(value) != {"schema_version", "commands", "supervisor_control_script"}
+            or type(value["schema_version"]) is not int or value["schema_version"] != 1
+            or not isinstance(value["commands"], dict)
+            or set(value["commands"]) != {"issue_discussion", "issue_supervision"}):
+        raise ConversationSetupError(f"invalid catalog conversation index: {index}")
+    chat = value["commands"]["issue_discussion"]
+    supervisor = value["commands"]["issue_supervision"]
+    control = value["supervisor_control_script"]
+    if (not all(isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9-]{2,127}", name)
+                for name in (chat, supervisor)) or chat == supervisor
+            or not isinstance(control, str)
+            or not re.fullmatch(r"scripts/[A-Za-z0-9_.-]+", control)):
+        raise ConversationSetupError(f"invalid conversation command or script reference in {index}")
+    commands = catalog / "catalog" / "commands"
+    for role, name in (("issue_discussion", chat), ("issue_supervision", supervisor)):
+        skill = commands / name / "SKILL.md"
+        if skill.is_symlink() or not skill.is_file():
+            raise ConversationSetupError(f"catalog command for {role} is missing: {skill}")
+    skill = commands / chat / "SKILL.md"
+    try:
+        body = skill.read_text(encoding="utf-8")
+        blocks = re.findall(r"```yaml ai-evo-interface\n(.*?)\n```", body, re.S)
+        interface = load_strict_yaml(blocks[0]) if len(blocks) == 1 else None
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ConversationSetupError(f"cannot read discussion command policy: {skill}: {exc}") from exc
+    policy = interface.get("execution-policy") if isinstance(interface, dict) else None
+    if (not isinstance(policy, dict) or policy.get("workspace") != "read-only"
+            or policy.get("network") != "disabled" or policy.get("capabilities")):
+        raise ConversationSetupError(f"issue_discussion must be read-only, offline, and capability-free: {skill}")
+    script = project / ".ai-evo-prj" / control
+    if script.is_symlink() or not script.is_file() or not os.access(script, os.X_OK):
+        raise ConversationSetupError(f"catalog supervisor control script is unavailable: {script}")
+    return chat, supervisor, control
 
 
 def _preflight(root: Path) -> None:
@@ -86,16 +122,9 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
     if os.path.lexists(config_path):
         ConversationConfig.load(config_path)
     else:
-        chat = _ask(prompt, "Read-only chat command", _catalog_default(project, "*-cmd-discuss-github-issue"))
-        supervisor = _ask(prompt, "Supervisor command", _catalog_default(project, "*-cmd-supervise-github-issue-workflow"))
+        chat, supervisor, control = _catalog_commands(project)
         adapter = _ask(prompt, "AI adapter (codex or claude)", "codex").lower()
-        control = _ask(prompt, "Supervisor control script", _script_default(project))
         config = ConversationConfig(chat, supervisor, adapter, control)
-        for command in (chat, supervisor):
-            if not (project / ".ai-evo-prj" / "skills" / "catalog" / "commands" / command / "SKILL.md").is_file():
-                raise ConversationSetupError(f"catalog command is missing: {command}")
-        if not (project / ".ai-evo-prj" / control).is_file():
-            raise ConversationSetupError(f"supervisor control script is missing: {control}")
         config_value = {"schema_version": 1, "chat_command": config.chat_command,
                         "supervisor_command": config.supervisor_command, "ai_adapter": config.ai_adapter,
                         "supervisor_control_script": config.supervisor_control_script}

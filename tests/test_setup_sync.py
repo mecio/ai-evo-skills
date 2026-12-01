@@ -37,9 +37,17 @@ class SetupSyncTest(unittest.TestCase):
         skipped = synchronize(self.root, skipped={"discord-publisher"})
         self.assertEqual((0, "skipped"), (skipped.exit_code, skipped.results[0].status))
         self.assertFalse((self.root / ".ai-evo-work").exists())
-        next_run = synchronize(self.root)
+        self.assertEqual([], synchronize(self.root).results)
+        next_run = synchronize(self.root, selected={"discord-publisher"})
         self.assertEqual((2, "missing"), (next_run.exit_code, next_run.results[0].status))
         self.assertTrue((self.root / ".ai-evo-work/discord/secrets.json").is_file())
+
+    def test_optional_discord_is_not_checked_without_local_use(self) -> None:
+        self.manifest()
+        result = self.invoke()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("READY    no local setup is required", result.stdout)
+        self.assertFalse((self.root / ".ai-evo-work").exists())
 
     def test_cli_skip_exits_successfully_without_state_or_secret_files(self) -> None:
         self.manifest()
@@ -51,7 +59,7 @@ class SetupSyncTest(unittest.TestCase):
 
     def test_missing_setup_prepares_secure_skeleton_and_points_to_guide(self) -> None:
         self.manifest()
-        result = self.invoke()
+        result = self.invoke("--provider", "discord-publisher")
         self.assertEqual(2, result.returncode, result.stderr)
         self.assertIn("MISSING  discord-publisher", result.stdout)
         self.assertIn(".ai-evo/docs/discord-publisher.md#discord-bot-token", result.stdout)
@@ -62,7 +70,7 @@ class SetupSyncTest(unittest.TestCase):
 
     def test_completed_setup_repairs_permissions_and_becomes_ready(self) -> None:
         self.manifest()
-        self.invoke()
+        self.invoke("--provider", "discord-publisher")
         directory = self.root / ".ai-evo-work/discord"
         path = directory / "secrets.json"
         path.write_text(json.dumps({"schema_version": 1, "bot_token": "private"}), encoding="utf-8")
@@ -90,6 +98,10 @@ class SetupSyncTest(unittest.TestCase):
         self.manifest(required=True)
         with self.assertRaisesRegex(SetupSyncError, "cannot be skipped"):
             synchronize(self.root, skipped={"discord-publisher"})
+
+    def test_selected_provider_cannot_be_skipped(self) -> None:
+        with self.assertRaisesRegex(SetupSyncError, "selected and skipped"):
+            synchronize(self.root, selected={"discord-publisher"}, skipped={"discord-publisher"})
 
     def test_global_config_auto_detects_discord_without_manifest(self) -> None:
         config = self.root / ".ai-evo-work/discord/config.json"

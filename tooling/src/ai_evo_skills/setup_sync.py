@@ -117,12 +117,15 @@ def _discord_detected(workspace: Path) -> bool:
     return False
 
 
-def requested_setups(workspace: Path) -> list[SetupRequirement]:
+def requested_setups(workspace: Path, selected: set[str] | None = None) -> list[SetupRequirement]:
+    selected = selected or set()
     declared = load_requirements(workspace)
     by_id = {item.id: item for item in declared}
-    if _discord_detected(workspace) and "discord-publisher" not in by_id:
-        by_id["discord-publisher"] = SetupRequirement("discord-publisher", False)
-    return list(by_id.values())
+    detected = _discord_detected(workspace)
+    if detected or "discord-publisher" in selected:
+        by_id.setdefault("discord-publisher", SetupRequirement("discord-publisher", False))
+    return [item for item in by_id.values() if item.required or item.id in selected
+            or item.id == "discord-publisher" and detected]
 
 
 def _discord_inspect(workspace: Path) -> SetupResult:
@@ -206,13 +209,17 @@ Decision = Callable[[SetupRequirement, SetupResult], str]
 
 
 def synchronize(start: Path, *, skipped: set[str] | None = None,
+                selected: set[str] | None = None,
                 decide: Decision | None = None) -> SetupReport:
     workspace = workspace_root(start)
-    requirements = requested_setups(workspace)
+    selected = selected or set()
     skipped = skipped or set()
-    unknown = sorted(skipped - PROVIDERS)
+    unknown = sorted((skipped | selected) - PROVIDERS)
     if unknown:
-        raise SetupSyncError("unknown setup provider to skip: " + ", ".join(unknown))
+        raise SetupSyncError("unknown setup provider: " + ", ".join(unknown))
+    if overlap := selected & skipped:
+        raise SetupSyncError("setup provider cannot be selected and skipped: " + ", ".join(sorted(overlap)))
+    requirements = requested_setups(workspace, selected)
     requested_ids = {item.id for item in requirements}
     requirements.extend(SetupRequirement(setup_id, False) for setup_id in sorted(skipped - requested_ids))
     results: list[SetupResult] = []

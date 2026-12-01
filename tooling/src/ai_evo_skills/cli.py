@@ -1982,7 +1982,8 @@ def cmd_setup_sync(args: argparse.Namespace) -> None:
                 return "skip"
             if choice in {"q", "quit"}:
                 return "stop"
-    report = synchronize_setup(Path.cwd(), skipped=set(args.skip), decide=decide if sys.stdin.isatty() else None)
+    report = synchronize_setup(Path.cwd(), skipped=set(args.skip), selected=set(args.provider),
+                               decide=decide if sys.stdin.isatty() else None)
     print(render_setup_report(report), end="")
     if report.exit_code:
         raise SystemExit(report.exit_code)
@@ -2425,8 +2426,10 @@ def parser() -> argparse.ArgumentParser:
     publish.set_defaults(func=cmd_sync)
     setup = workspace_sub.add_parser(
         "setup", help="reconcile developer-local providers required by this project",
-        description="Check and prepare the local provider files needed by this project, such as Discord settings. No arguments required.",
+        description="Check required or active local providers; select an optional provider to configure it.",
     )
+    setup.add_argument("--provider", action="append", default=[], metavar="PROVIDER",
+                       help="configure this optional provider now, e.g. discord-publisher; repeat if needed")
     setup.add_argument("--skip", action="append", default=[], metavar="PROVIDER",
                        help="optional: skip a non-required provider for this run; repeat for multiple providers")
     setup.set_defaults(func=cmd_setup_sync)

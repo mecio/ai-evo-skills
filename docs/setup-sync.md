@@ -25,8 +25,9 @@ setups:
     required: false
 ```
 
-`workspace init` creates an empty manifest. Providers may also activate themselves from local evidence; for example, a
-global Discord configuration makes the Discord provider applicable even when it is absent from the manifest.
+`workspace init` creates an empty manifest. A provider with `required: false` is available but is not checked merely
+because it is declared. Providers activate when required, selected explicitly, or detected from local use; for example,
+a global Discord configuration activates the Discord provider even when it is absent from the manifest.
 The manifest contains no secrets. Provider-specific private values remain under `.ai-evo-work`.
 
 ## Results and repair
@@ -39,9 +40,16 @@ The command reports one of these states for each applicable provider:
 - `INVALID`: existing data cannot be repaired without an explicit user decision;
 - `SKIPPED`: an optional provider was skipped for this invocation only.
 
-For a missing optional provider in an interactive terminal, choose instructions, skip for this run or stop. Choosing
-instructions prepares safe directories and skeleton files, then reports the value to complete and its guide. A
-non-interactive invocation prepares the same safe skeleton and exits incomplete unless the provider is skipped:
+When you decide to use Discord, select the provider to prepare its local files:
+
+```sh
+.ai-evo/bin/ai-evo-skills workspace setup --provider discord-publisher
+```
+
+For a selected or detected optional provider with missing configuration in an interactive terminal, choose instructions,
+skip for this run or stop. Choosing instructions prepares safe directories and skeleton files, then reports the value to
+complete and its guide. A non-interactive invocation prepares the same safe skeleton and exits incomplete unless the
+provider is skipped:
 
 ```sh
 .ai-evo/bin/ai-evo-skills workspace setup --skip discord-publisher
@@ -49,8 +57,8 @@ non-interactive invocation prepares the same safe skeleton and exits incomplete 
 
 Skip is deliberately ephemeral. It writes no preference, log, setup state, directory or secret file and performs no
 repair or inspection for that provider. An explicit skip of a known provider is valid even before the provider is
-declared or auto-detected, which lets a fresh checkout continue without creating its files. The next invocation
-checks normally again. A provider declared with `required: true` cannot be skipped.
+declared or auto-detected. An inactive optional provider needs no skip. A provider declared with `required: true`
+cannot be skipped.
 
 If a checkout has only encrypted Discord configuration copies, `workspace setup` points to
 [`discord-publisher config decrypt`](discord-publisher.md#encrypted-copies-for-git) and leaves the missing plaintext

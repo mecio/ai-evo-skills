@@ -21,10 +21,20 @@ class ConversationSetupTest(unittest.TestCase):
         for name in ("demo-cmd-discuss-github-issue", "demo-cmd-supervise-github-issue-workflow"):
             path = commands / name
             path.mkdir(parents=True)
-            (path / "SKILL.md").write_text("# Example\n")
+            policy = "read-only\n  network: disabled" if "discuss" in name else "read-write\n  network: enabled"
+            (path / "SKILL.md").write_text(
+                f"# Example\n```yaml ai-evo-interface\ninputs: {{}}\nexecution-policy:\n  workspace: {policy}\n```\n")
+        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index.parent.mkdir(parents=True)
+        index.write_text("schema_version: 1\ncommands:\n"
+                         "  issue_discussion: demo-cmd-discuss-github-issue\n"
+                         "  issue_supervision: demo-cmd-supervise-github-issue-workflow\n"
+                         "supervisor_control_script: scripts/demo-supervisor-github-issue-workflow\n")
         scripts = self.project / ".ai-evo-prj/scripts"
         scripts.mkdir(parents=True)
-        (scripts / "demo-supervisor-github-issue-workflow").write_text("#!/bin/sh\n")
+        script = scripts / "demo-supervisor-github-issue-workflow"
+        script.write_text("#!/bin/sh\n")
+        script.chmod(0o755)
         self.defaults = {
             ("gh", "api", "user", "--jq", ".login"): "sample-dev",
             ("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"): "demo/project",
@@ -41,7 +51,15 @@ class ConversationSetupTest(unittest.TestCase):
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_guides_first_setup_and_preserves_existing_files(self, _preflight) -> None:
-        result = guided_setup(self.project, self.root, prompt=self.prompt, probe=self.probe, start=False)
+        prompts = []
+
+        def answer(question: str) -> str:
+            prompts.append(question)
+            return self.prompt(question)
+
+        result = guided_setup(self.project, self.root, prompt=answer, probe=self.probe, start=False)
+        self.assertFalse(any("command" in question.lower() or "script" in question.lower()
+                             for question in prompts))
         self.assertEqual(["config.json", "identities.json"], result["created"])
         directory = self.root / "conversations"
         self.assertEqual(0o700, directory.stat().st_mode & 0o777)
@@ -65,6 +83,23 @@ class ConversationSetupTest(unittest.TestCase):
                          probe=self.probe, start=False)
         self.assertFalse((self.root / "conversations/config.json").exists())
         self.assertFalse((self.root / "conversations/identities.json").exists())
+
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_missing_catalog_index_stops_before_prompt_or_write(self, _preflight) -> None:
+        (self.project / ".ai-evo-prj/skills/config/conversations.yaml").unlink()
+        with self.assertRaisesRegex(ConversationSetupError, "catalog conversation index"):
+            guided_setup(self.project, self.root, prompt=lambda _: self.fail("unexpected prompt"),
+                         probe=self.probe, start=False)
+        self.assertFalse((self.root / "conversations/config.json").exists())
+
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_discussion_policy_must_be_read_only(self, _preflight) -> None:
+        skill = self.project / ".ai-evo-prj/skills/catalog/commands/demo-cmd-discuss-github-issue/SKILL.md"
+        skill.write_text(skill.read_text().replace("workspace: read-only", "workspace: read-write"))
+        with self.assertRaisesRegex(ConversationSetupError, "issue_discussion must be read-only"):
+            guided_setup(self.project, self.root, prompt=lambda _: self.fail("unexpected prompt"),
+                         probe=self.probe, start=False)
+        self.assertFalse((self.root / "conversations/config.json").exists())
 
     @patch("ai_evo_skills.conversation_setup.ConversationLifecycle")
     @patch("ai_evo_skills.conversation_setup._preflight")

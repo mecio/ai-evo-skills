@@ -47,8 +47,7 @@ the index while retaining the local copy.
 
 ## Discord bot token
 
-Declare the optional provider in `.ai-evo-prj/setup.yaml` when the project wants Discord prepared before enabling
-the publisher:
+The project may declare the optional provider in `.ai-evo-prj/setup.yaml`:
 
 ```yaml
 version: "1.0"
@@ -57,13 +56,14 @@ setups:
     required: false
 ```
 
-A global Discord configuration also activates this setup automatically. Run the generic synchronizer:
+A global Discord configuration also activates this setup automatically. When starting Discord for the first time,
+select the provider explicitly:
 
 ```sh
-.ai-evo/bin/ai-evo-skills workspace setup
+.ai-evo/bin/ai-evo-skills workspace setup --provider discord-publisher
 ```
 
-Unless Discord is skipped for this run, it creates `.ai-evo-work/discord` with mode `0700` and a
+It creates `.ai-evo-work/discord` with mode `0700` and a
 `.ai-evo-work/discord/secrets.json` skeleton with mode `0600`:
 
 ```json
