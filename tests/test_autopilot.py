@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ai_evo_skills.autopilot import (
-    AutopilotDenied, complete_attempt, derive_child, migrate_pending, promote_pending, require_operation,
+    AutopilotDenied, complete_attempt, derive_child, migrate_goal, migrate_pending, promote_pending, require_operation,
     phase_status, set_enabled, set_pending_decision, status,
 )
 from ai_evo_skills.activity import append
@@ -18,6 +18,93 @@ from ai_evo_skills.remote_effects import RemoteEffectGate
 
 
 class AutopilotTest(unittest.TestCase):
+    def test_goal_persists_and_is_bound_to_attempt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            (root / ".ai-evo-work").mkdir()
+            with self.assertRaisesRegex(AutopilotDenied, "goal_required"):
+                set_pending_decision(root, "issue-pending", "yes")
+            set_pending_decision(root, "issue-pending", "yes", goal="branch-only")
+            with self.assertRaisesRegex(AutopilotDenied, "goal_conflict"):
+                set_pending_decision(root, "issue-pending", "yes", goal="draft-pr")
+            promoted = promote_pending(root, "issue-pending", 42)
+            self.assertEqual("branch-only", promoted["goal"])
+            self.assertEqual("branch-only", status(root, 42)["goal"])
+            self.assertEqual("branch-only", phase_status(root, 42, "attempt-01")["goal"])
+            with self.assertRaisesRegex(AutopilotDenied, "goal_conflict"):
+                set_enabled(root, 42, True, goal="draft-pr")
+            set_enabled(root, 42, False)
+            with self.assertRaisesRegex(AutopilotDenied, "goal_conflict"):
+                set_enabled(root, 42, True, goal="draft-pr")
+            set_enabled(root, 42, True, goal="branch-only")
+            (root / ".ai-evo-work/issue-42/attempt-02").mkdir()
+            self.assertIsNone(status(root, 42)["goal"])
+            self.assertFalse(phase_status(root, 42, "attempt-02")["ready"])
+            with self.assertRaisesRegex(AutopilotDenied, "goal_required"):
+                set_enabled(root, 42, True)
+            self.assertEqual("draft-pr", set_enabled(root, 42, True, goal="draft-pr")["goal"])
+
+    def test_branch_only_pr_requires_manual_confirmation_and_legacy_migration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            issue_root = work / "issue-4"
+            issue_root.mkdir(parents=True)
+            (issue_root / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 4, "repository": "owner/repo", "assignees": ["alice"]}))
+            set_enabled(root, 4, True, goal="branch-only")
+            self.assertEqual("branch-only", require_operation(root, 4, "attempt-01",
+                             "push_branch", 4)["goal"])
+            for operation in ("pr_create", "pr_update", "pr_draft"):
+                with self.assertRaisesRegex(AutopilotDenied, "goal_excludes_pr"):
+                    require_operation(root, 4, "attempt-01", operation, 4)
+            gate = RemoteEffectGate(root, work, 4)
+            target, version = "owner/repo:pr/head/feature/base/main", "a" * 64
+            requested = gate.request("attempt-01", "pr_create", target, version)
+            self.assertEqual("pending", requested["status"])
+            with self.assertRaisesRegex(ConversationError, "goal_excludes_pr"):
+                gate.authorize("autopilot", "attempt-01", "pr_create", target, version)
+            gate.approve(requested["request_id"], "developer")
+            self.assertEqual("approval", gate.authorize(requested["request_id"],
+                             "attempt-01", "pr_create", target, version)["source"])
+            record_path = issue_root / "autopilot.json"
+            record = json.loads(record_path.read_text())
+            del record["goal"]
+            record_path.write_text(json.dumps(record))
+            self.assertIsNone(status(root, 4)["goal"])
+            self.assertEqual("goal_unset", phase_status(root, 4, "attempt-01")["reason"])
+            with self.assertRaisesRegex(AutopilotDenied, "goal_unset"):
+                require_operation(root, 4, "attempt-01", "pr_create", 4)
+            self.assertEqual("draft-pr", migrate_goal(root, 4, "draft-pr")["goal"])
+            with self.assertRaisesRegex(AutopilotDenied, "goal_conflict"):
+                migrate_goal(root, 4, "branch-only")
+
+    def test_preapproved_pr_is_rechecked_against_persisted_goal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            issue_root = work / "issue-4"
+            issue_root.mkdir(parents=True)
+            (issue_root / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 4, "repository": "owner/repo", "assignees": ["alice"]}))
+            set_enabled(root, 4, True, goal="draft-pr")
+            gate = RemoteEffectGate(root, work, 4)
+            target, version = "owner/repo:pr/head/feature/base/main", "a" * 64
+            self.assertEqual("autopilot", gate.request("attempt-01", "pr_create", target, version)["status"])
+            record_path = issue_root / "autopilot.json"
+            record = json.loads(record_path.read_text())
+            record["goal"] = "branch-only"
+            record_path.write_text(json.dumps(record))
+            with self.assertRaisesRegex(ConversationError, "goal_excludes_pr"):
+                gate.authorize("autopilot", "attempt-01", "pr_create", target, version)
+            self.assertEqual("approved", gate.status()["status"])
+
     def test_cli_commands_share_issue_state(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -26,7 +113,8 @@ class AutopilotTest(unittest.TestCase):
             (root / ".ai-evo-work").mkdir()
             def run(action):
                 result = subprocess.run([sys.executable, "-m", "ai_evo_skills.cli", "work",
-                                         "autopilot", action, "--issue", "42"], cwd=root,
+                                         "autopilot", action, "--issue", "42",
+                                         *(["--goal", "draft-pr"] if action == "enable" else [])], cwd=root,
                                         text=True, capture_output=True, check=True)
                 return json.loads(result.stdout)
             self.assertTrue(run("enable")["enabled"])
@@ -63,8 +151,8 @@ class AutopilotTest(unittest.TestCase):
             (root / ".ai-evo-work").mkdir()
             self.assertFalse(status(root, 42)["enabled"])
             self.assertFalse((root / ".ai-evo-work" / "issue-42").exists())
-            first = set_enabled(root, 42, True)
-            self.assertEqual(first, set_enabled(root, 42, True))
+            first = set_enabled(root, 42, True, goal="draft-pr")
+            self.assertEqual(first, set_enabled(root, 42, True, goal="draft-pr"))
             self.assertEqual("enabled", require_operation(root, 42, "attempt-01", "push_branch", 42)["state"])
             with self.assertRaisesRegex(AutopilotDenied, "target_mismatch"):
                 require_operation(root, 42, "attempt-01", "push_branch", 43)
@@ -73,10 +161,10 @@ class AutopilotTest(unittest.TestCase):
             set_enabled(root, 42, False)
             with self.assertRaisesRegex(AutopilotDenied, "disabled"):
                 require_operation(root, 42, "attempt-01", "push_branch", 42)
-            set_enabled(root, 42, True)
+            set_enabled(root, 42, True, goal="draft-pr")
             (root / ".ai-evo-work" / "issue-42" / "attempt-02").mkdir()
             self.assertEqual("stale_attempt", status(root, 42)["reason"])
-            self.assertEqual("attempt-02", set_enabled(root, 42, True)["attempt"])
+            self.assertEqual("attempt-02", set_enabled(root, 42, True, goal="draft-pr")["attempt"])
 
     def test_repository_identity_is_checked(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -86,7 +174,7 @@ class AutopilotTest(unittest.TestCase):
                            cwd=root, check=True)
             (root / ".ai-evo").mkdir()
             (root / ".ai-evo-work").mkdir()
-            set_enabled(root, 5, True)
+            set_enabled(root, 5, True, goal="draft-pr")
             path = root / ".ai-evo-work" / "issue-5" / "autopilot.json"
             self.assertNotIn("secret", path.read_text())
             record = json.loads(path.read_text())
@@ -103,7 +191,7 @@ class AutopilotTest(unittest.TestCase):
             (root / ".ai-evo-work").mkdir()
             with self.assertRaisesRegex(ValueError, "literally yes or no"):
                 set_pending_decision(root, "issue-pending", "sure")
-            set_pending_decision(root, "issue-pending", "yes")
+            set_pending_decision(root, "issue-pending", "yes", goal="draft-pr")
             promoted = promote_pending(root, "issue-pending", 42)
             self.assertTrue(promoted["enabled"])
             self.assertFalse((root / ".ai-evo-work/issue-pending/autopilot.json").exists())
@@ -114,7 +202,7 @@ class AutopilotTest(unittest.TestCase):
                 promote_pending(root, "issue-pending", 43)
             self.assertEqual("completed", complete_attempt(root, 42)["reason"])
             with self.assertRaisesRegex(AutopilotDenied, "completed_attempt"):
-                set_enabled(root, 42, True)
+                set_enabled(root, 42, True, goal="draft-pr")
 
     def test_pending_root_reuse_does_not_consume_new_decision_on_old_retry(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -122,7 +210,7 @@ class AutopilotTest(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             (root / ".ai-evo").mkdir()
             (root / ".ai-evo-work").mkdir()
-            set_pending_decision(root, "issue-pending", "yes")
+            set_pending_decision(root, "issue-pending", "yes", goal="draft-pr")
             promote_pending(root, "issue-pending", 42)
             set_enabled(root, 42, False)
             self.assertEqual("disabled", promote_pending(root, "issue-pending", 42)["reason"])
@@ -140,7 +228,7 @@ class AutopilotTest(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             (root / ".ai-evo").mkdir()
             (root / ".ai-evo-work").mkdir()
-            decision = set_pending_decision(root, "issue-pending", "yes")
+            decision = set_pending_decision(root, "issue-pending", "yes", goal="draft-pr")
             from ai_evo_skills import autopilot
             original = autopilot._write
 
@@ -191,7 +279,7 @@ class AutopilotTest(unittest.TestCase):
             (root / ".ai-evo").mkdir()
             work = root / ".ai-evo-work"
             work.mkdir()
-            set_pending_decision(root, "issue-pending", "yes")
+            set_pending_decision(root, "issue-pending", "yes", goal="draft-pr")
             promote_pending(root, "issue-pending", 42)
             receipt = work / "issue-42/autopilot-pending.json"
             receipt.unlink()
@@ -226,7 +314,7 @@ class AutopilotTest(unittest.TestCase):
             (root / ".ai-evo").mkdir()
             work = root / ".ai-evo-work"
             work.mkdir()
-            decision = set_pending_decision(root, "issue-pending", "yes")
+            decision = set_pending_decision(root, "issue-pending", "yes", goal="draft-pr")
             promote_pending(root, "issue-pending", 42)
             receipt = work / "issue-42/autopilot-pending.json"
             receipt.unlink()
@@ -269,7 +357,7 @@ class AutopilotTest(unittest.TestCase):
             for checkout in (root, other):
                 (checkout / ".ai-evo").mkdir()
                 (checkout / ".ai-evo-work").symlink_to(shared, target_is_directory=True)
-            set_enabled(root, 9, True)
+            set_enabled(root, 9, True, goal="draft-pr")
             self.assertTrue(status(other, 9)["enabled"])
             set_enabled(other, 9, False)
             self.assertEqual("disabled", status(root, 9)["reason"])
@@ -282,7 +370,7 @@ class AutopilotTest(unittest.TestCase):
             archive = root / ".ai-evo-work" / "archive" / "issue-13"
             archive.mkdir(parents=True)
             with self.assertRaisesRegex(AutopilotDenied, "archived_issue"):
-                set_enabled(root, 13, True)
+                set_enabled(root, 13, True, goal="draft-pr")
 
     def test_categorized_archived_issue_is_denied_by_every_autopilot_entry_point(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -294,7 +382,7 @@ class AutopilotTest(unittest.TestCase):
 
             for operation in (
                 lambda: status(root, 13),
-                lambda: set_enabled(root, 13, True),
+                lambda: set_enabled(root, 13, True, goal="draft-pr"),
                 lambda: complete_attempt(root, 13),
                 lambda: require_operation(root, 13, "attempt-02", "push_branch", 13),
             ):
@@ -302,7 +390,7 @@ class AutopilotTest(unittest.TestCase):
                     with self.assertRaisesRegex(AutopilotDenied, "archived_issue"):
                         operation()
             self.assertEqual("archived_issue", phase_status(root, 13, "attempt-02")["reason"])
-            set_pending_decision(root, "issue-pending", "yes")
+            set_pending_decision(root, "issue-pending", "yes", goal="draft-pr")
             with self.assertRaisesRegex(AutopilotDenied, "archived_issue"):
                 promote_pending(root, "issue-pending", 13)
             self.assertFalse((work / "issue-13").exists())
@@ -313,7 +401,7 @@ class AutopilotTest(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             (root / ".ai-evo").mkdir()
             (root / ".ai-evo-work").mkdir()
-            set_enabled(root, 4, True)
+            set_enabled(root, 4, True, goal="draft-pr")
             self.assertTrue(phase_status(root, 4, "attempt-01")["ready"])
             self.assertEqual("attempt_mismatch", phase_status(root, 4, "attempt-02")["reason"])
             set_enabled(root, 4, False)
@@ -325,7 +413,7 @@ class AutopilotTest(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             (root / ".ai-evo").mkdir()
             (root / ".ai-evo-work").mkdir()
-            set_enabled(root, 4, True)
+            set_enabled(root, 4, True, goal="draft-pr")
             scope = {"schema_version": 1, "issue": 4, "attempt": "attempt-01",
                      "operation": "push_branch", "target_issue": 4, "target_kind": "branch",
                      "target_id": "feature", "resource_version": "not_applicable",
@@ -385,7 +473,7 @@ class AutopilotTest(unittest.TestCase):
             (issue_root / "issue-metadata.json").write_text(json.dumps({
                 "schema_version": 1, "issue": 4, "repository": "owner/repo",
                 "assignees": ["alice"]}))
-            set_enabled(root, 4, True)
+            set_enabled(root, 4, True, goal="draft-pr")
             gate = RemoteEffectGate(root, work, 4)
             target = "owner/repo:pr/head/feature/base/main"
             version = "a" * 64
@@ -407,7 +495,7 @@ class AutopilotTest(unittest.TestCase):
             (issue_root / "issue-metadata.json").write_text(json.dumps({
                 "schema_version": 1, "issue": 4, "repository": "owner/repo",
                 "assignees": ["alice"]}))
-            set_enabled(root, 4, True)
+            set_enabled(root, 4, True, goal="draft-pr")
             gate = RemoteEffectGate(root, work, 4)
             cases = (
                 ("issue_label", "owner/repo:issue/4/labels/epic"),
@@ -452,7 +540,7 @@ class AutopilotTest(unittest.TestCase):
                 "trunk": None, "children": []}))
             digest = hashlib.sha256(json.dumps(
                 relation, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-            set_enabled(root, 4, True)
+            set_enabled(root, 4, True, goal="draft-pr")
             gate = RemoteEffectGate(root, work, 4)
             target, version = "owner/repo:issue/4/sub_issue/12345", "a" * 64
             requested = gate.request("attempt-01", "issue_link_child", target, version)
@@ -485,7 +573,7 @@ class AutopilotTest(unittest.TestCase):
             self.assertEqual("parent_disabled", status(root, 5)["reason"])
             with self.assertRaisesRegex(ConversationError, "parent_disabled"):
                 child_gate.authorize("autopilot", "attempt-01", "push_branch", child_target, "b" * 64)
-            set_enabled(root, 4, True)
+            set_enabled(root, 4, True, goal="draft-pr")
             self.assertEqual("parent_disabled", status(root, 5)["reason"])
             with self.assertRaisesRegex(AutopilotDenied, "child_grant_conflict"):
                 derive_child(root, 4, "attempt-01", 5, "attempt-01", "S1", 12345,

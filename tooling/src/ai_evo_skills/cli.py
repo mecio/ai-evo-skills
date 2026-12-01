@@ -22,7 +22,7 @@ import yaml
 
 from . import __version__
 from .autopilot import (
-    AutopilotDenied, complete_attempt, derive_child, migrate_pending, phase_status, promote_pending, require_operation,
+    AutopilotDenied, complete_attempt, derive_child, migrate_goal, migrate_pending, phase_status, promote_pending, require_operation,
     set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
 )
 from .yaml_loading import load_strict_yaml
@@ -2080,13 +2080,16 @@ def cmd_autopilot(args: argparse.Namespace) -> None:
             report = autopilot_status(Path.cwd(), args.issue)
         elif args.autopilot_command in {"enable", "disable"}:
             report = set_autopilot_enabled(Path.cwd(), args.issue,
-                                           args.autopilot_command == "enable", args.source)
+                                           args.autopilot_command == "enable", args.source,
+                                           getattr(args, "goal", None))
         elif args.autopilot_command == "decide-pending":
-            report = set_pending_decision(Path.cwd(), args.session, args.answer)
+            report = set_pending_decision(Path.cwd(), args.session, args.answer, args.goal)
         elif args.autopilot_command == "promote-pending":
             report = promote_pending(Path.cwd(), args.session, args.issue)
         elif args.autopilot_command == "migrate-pending":
             report = migrate_pending(Path.cwd())
+        elif args.autopilot_command == "migrate-goal":
+            report = migrate_goal(Path.cwd(), args.issue, args.goal)
         elif args.autopilot_command == "complete":
             report = complete_attempt(Path.cwd(), args.issue)
         elif args.autopilot_command == "phase":
@@ -2630,10 +2633,14 @@ def parser() -> argparse.ArgumentParser:
         if action != "status":
             item.add_argument("--source", choices=("cli", "recipe-01"), default="cli",
                               help="origin of the explicit decision")
+        if action == "enable":
+            item.add_argument("--goal", choices=("draft-pr", "branch-only"), required=True)
         item.set_defaults(func=cmd_autopilot)
     decide = autopilot_sub.add_parser("decide-pending", help="record a literal recipe-00 answer")
     decide.add_argument("--session", required=True, help="issue-pending session name")
     decide.add_argument("--answer", choices=("yes", "no"), required=True)
+    decide.add_argument("--goal", choices=("draft-pr", "branch-only"),
+                        help="required when answer is yes")
     decide.set_defaults(func=cmd_autopilot)
     promote = autopilot_sub.add_parser("promote-pending", help="bind a pending answer to a created issue")
     promote.add_argument("--session", required=True, help="issue-pending session name")
@@ -2641,6 +2648,10 @@ def parser() -> argparse.ArgumentParser:
     promote.set_defaults(func=cmd_autopilot)
     migrate = autopilot_sub.add_parser("migrate-pending", help="clean proven promoted pending decisions")
     migrate.set_defaults(func=cmd_autopilot)
+    migrate_goal_parser = autopilot_sub.add_parser("migrate-goal", help="classify one legacy decision explicitly")
+    migrate_goal_parser.add_argument("--issue", type=int, required=True)
+    migrate_goal_parser.add_argument("--goal", choices=("draft-pr", "branch-only"), required=True)
+    migrate_goal_parser.set_defaults(func=cmd_autopilot)
     complete = autopilot_sub.add_parser("complete", help="close the current issue delegation")
     complete.add_argument("--issue", type=int, required=True)
     complete.set_defaults(func=cmd_autopilot)

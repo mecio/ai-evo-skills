@@ -37,6 +37,8 @@ OID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 ITEM_RE = re.compile(r"S[1-9][0-9]*")
 CHILD_OPERATIONS = frozenset({"push_branch", "pr_create", "pr_update", "pr_draft"})
+GOALS = frozenset({"draft-pr", "branch-only"})
+PR_OPERATIONS = frozenset({"pr_create", "pr_update", "pr_draft"})
 
 
 class AutopilotDenied(ValueError):
@@ -178,15 +180,18 @@ def status(start: Path, issue: int) -> dict:
     if record is None:
         derived = _read(directory / "autopilot-derived.json")
         if derived is not None:
-            return _derived_status(start, issue, directory, derived)
+            return {"goal": derived.get("goal"), **_derived_status(start, issue, directory, derived)}
         return {"schema_version": 1, "issue": issue, "attempt": current_attempt,
-                "enabled": False, "reason": "not_enabled"}
+                "goal": None, "enabled": False, "reason": "not_enabled"}
     if record.get("repository") != _identity(start) or record.get("issue") != issue:
         raise ValueError("autopilot state belongs to another repository or issue")
     if record.get("attempt") != current_attempt:
-        return {**record, "enabled": False, "reason": "stale_attempt"}
+        return {"schema_version": 1, "issue": issue, "attempt": current_attempt,
+                "goal": None, "enabled": False, "reason": "stale_attempt"}
+    if record.get("goal") not in GOALS | {None}:
+        raise ValueError("invalid autopilot goal")
     return {**record, "enabled": record.get("state") == "enabled",
-            "reason": record.get("state")}
+            "goal": record.get("goal"), "reason": record.get("state")}
 
 
 def _relation_digest(path: Path) -> tuple[dict, str]:
@@ -206,7 +211,8 @@ def _derived_status(start: Path, issue: int, directory: Path, grant: dict) -> di
     if grant.get("state") == "completed":
         return {**grant, "enabled": False, "reason": "completed"}
     if grant.get("attempt") != _attempt(directory):
-        return {**grant, "enabled": False, "reason": "stale_attempt"}
+        return {"schema_version": 1, "issue": issue, "attempt": _attempt(directory),
+                "goal": None, "enabled": False, "reason": "stale_attempt"}
     parent = grant.get("parent_issue")
     if type(parent) is not int or parent < 1 or parent == issue:
         raise ValueError("invalid derived autopilot parent")
@@ -236,6 +242,8 @@ def _derived_status(start: Path, issue: int, directory: Path, grant: dict) -> di
         return {**grant, "enabled": False, "reason": "relation_changed"}
     if not set(grant.get("operations", [])) <= set(parent_record.get("operations", [])):
         return {**grant, "enabled": False, "reason": "parent_scope_changed"}
+    if grant.get("goal") != parent_record.get("goal"):
+        return {**grant, "enabled": False, "reason": "parent_goal_changed"}
     return {**grant, "enabled": True, "reason": "enabled"}
 
 
@@ -298,6 +306,7 @@ def derive_child(start: Path, parent: int, parent_attempt: str, child: int, chil
             raise AutopilotDenied("parent_scope_missing")
         record = {"schema_version": 1, "repository": _identity(start), "issue": child,
                   "attempt": child_attempt, "state": "enabled", "operations": operations,
+                  "goal": parent_record.get("goal"),
                   "source": "derived-child", "parent_issue": parent, "parent_attempt": parent_attempt,
                   "parent_decision_id": parent_record["decision_id"],
                   "item_id": item_id, "github_id": github_id, "link_request_id": link_request_id,
@@ -311,9 +320,14 @@ def derive_child(start: Path, parent: int, parent_attempt: str, child: int, chil
         return _derived_status(start, child, child_dir, record)
 
 
-def set_enabled(start: Path, issue: int, enabled: bool, source: str = "cli") -> dict:
+def set_enabled(start: Path, issue: int, enabled: bool, source: str = "cli",
+                goal: str | None = None) -> dict:
     if source not in {"cli", "recipe-00", "recipe-01"}:
         raise ValueError("invalid autopilot source")
+    if enabled and goal not in GOALS:
+        raise AutopilotDenied("goal_required")
+    if not enabled and goal is not None:
+        raise AutopilotDenied("goal_not_applicable")
     with _locked_root(start):
         directory = _issue_dir(start, issue, create=True)
         old = _read(directory / "autopilot.json")
@@ -327,21 +341,31 @@ def set_enabled(start: Path, issue: int, enabled: bool, source: str = "cli") -> 
             old = None
         if old and old.get("state") == "completed":
             raise AutopilotDenied("completed_attempt")
+        if old and enabled and old.get("goal") in GOALS and old["goal"] != goal:
+            raise AutopilotDenied("goal_conflict")
+        if old and enabled and old.get("goal") is None:
+            raise AutopilotDenied("legacy_goal_requires_migration")
         state = "enabled" if enabled else "disabled"
         if old and old.get("state") == state:
             return status(start, issue)
         record = {"schema_version": 1, "repository": identity, "issue": issue,
                   "attempt": attempt, "state": state, "operations": sorted(OPERATIONS),
+                  "goal": goal if enabled else (old.get("goal") if old else None),
                   "source": source, "decision_id": uuid.uuid4().hex,
                   "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         _write(directory / "autopilot.json", record)
         return {**record, "enabled": enabled, "reason": state}
 
 
-def set_pending_decision(start: Path, session: str, answer: str) -> dict:
+def set_pending_decision(start: Path, session: str, answer: str,
+                         goal: str | None = None) -> dict:
     """Record only a literal yes/no answer from recipe 00."""
     if answer not in {"yes", "no"}:
         raise ValueError("autopilot decision must be literally yes or no")
+    if answer == "yes" and goal not in GOALS:
+        raise AutopilotDenied("goal_required")
+    if answer == "no" and goal is not None:
+        raise AutopilotDenied("goal_not_applicable")
     with _locked_root(start):
         directory = _pending_dir(start, session)
         existing = _read(directory / "autopilot.json")
@@ -351,10 +375,15 @@ def set_pending_decision(start: Path, session: str, answer: str) -> dict:
         state = "enabled" if answer == "yes" else "disabled"
         if existing and existing.get("promoted_issue") is not None:
             raise AutopilotDenied("pending_already_promoted")
+        if existing and existing.get("goal") in GOALS and goal is not None and existing["goal"] != goal:
+            raise AutopilotDenied("goal_conflict")
+        if existing and existing.get("state") == state and state == "enabled" and existing.get("goal") is None:
+            raise AutopilotDenied("legacy_goal_requires_migration")
         if existing and existing.get("state") == state:
             return existing
         record = {"schema_version": 1, "repository": identity, "pending_session": session,
-                  "state": state, "operations": sorted(OPERATIONS), "source": "recipe-00",
+                  "state": state, "goal": goal if goal is not None else (existing.get("goal") if existing else None),
+                  "operations": sorted(OPERATIONS), "source": "recipe-00",
                   "decision_id": uuid.uuid4().hex,
                   "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         _write(directory / "autopilot.json", record)
@@ -390,7 +419,9 @@ def promote_pending(start: Path, session: str, issue: int) -> dict:
         target_record = _read(target / "autopilot.json")
         if target_record is not None:
             if (target_record.get("repository") == identity and target_record.get("issue") == issue
+                    and target_record.get("attempt") == attempt
                     and target_record.get("pending_session") == session
+                    and target_record.get("goal") == previous.get("goal")
                     and (target_record.get("state") == previous.get("state")
                          or previous.get("promoted_issue") == issue)
                     and (previous.get("decision_id") is None
@@ -405,6 +436,7 @@ def promote_pending(start: Path, session: str, issue: int) -> dict:
             raise AutopilotDenied("issue_state_missing")
         record = {"schema_version": 1, "repository": identity, "issue": issue,
                   "attempt": attempt, "state": previous["state"],
+                  "goal": previous.get("goal"),
                   "operations": sorted(OPERATIONS), "source": "recipe-00",
                   "decision_id": previous.get("decision_id") or uuid.uuid4().hex,
                   "pending_session": session, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
@@ -480,6 +512,32 @@ def migrate_pending(start: Path) -> dict:
         return {"schema_version": 1, "cleaned": cleaned, "retained": retained}
 
 
+def migrate_goal(start: Path, issue: int, goal: str) -> dict:
+    """Explicitly classify one legacy decision in its original attempt."""
+    if goal not in GOALS:
+        raise AutopilotDenied("invalid_goal")
+    with _locked_root(start):
+        directory = _issue_dir(start, issue)
+        path = directory / "autopilot.json"
+        record = _read(path)
+        if record is None:
+            raise AutopilotDenied("not_enabled")
+        if record.get("repository") != _identity(start) or record.get("issue") != issue:
+            raise ValueError("autopilot state belongs to another repository or issue")
+        if record.get("attempt") != _attempt(directory):
+            raise AutopilotDenied("stale_attempt")
+        if record.get("goal") in GOALS:
+            if record["goal"] != goal:
+                raise AutopilotDenied("goal_conflict")
+            return status(start, issue)
+        if record.get("goal") is not None or record.get("state") == "completed":
+            raise AutopilotDenied("invalid_legacy_state")
+        record = {**record, "goal": goal,
+                  "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        _write(path, record)
+        return status(start, issue)
+
+
 def complete_attempt(start: Path, issue: int) -> dict:
     """Close the delegation when the issue workflow finishes or is archived."""
     with _locked_root(start):
@@ -553,10 +611,12 @@ def phase_status(start: Path, issue: int, attempt: str) -> dict:
         current = status(start, issue)
     except AutopilotDenied as exc:
         return {"schema_version": 1, "issue": issue, "attempt": attempt,
-                "ready": False, "reason": exc.reason}
+                "goal": None, "ready": False, "reason": exc.reason}
     reason = (current["reason"] if not current["enabled"] else
-              "attempt_mismatch" if current["attempt"] != attempt else "ready")
+              "attempt_mismatch" if current["attempt"] != attempt else
+              "goal_unset" if current.get("goal") is None else "ready")
     return {"schema_version": 1, "issue": issue, "attempt": attempt,
+            "goal": current.get("goal") if current["attempt"] == attempt else None,
             "ready": reason == "ready", "reason": reason}
 
 
@@ -580,4 +640,7 @@ def require_operation(start: Path, issue: int, attempt: str, operation: str,
             raise AutopilotDenied("attempt_mismatch")
     if operation not in record["operations"]:
         raise AutopilotDenied("operation_not_allowed")
+    if operation in PR_OPERATIONS and record.get("goal") != "draft-pr":
+        raise AutopilotDenied("goal_excludes_pr" if record.get("goal") == "branch-only"
+                              else "goal_unset")
     return record

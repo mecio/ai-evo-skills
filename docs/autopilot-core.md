@@ -3,7 +3,7 @@
 Autopilot is revocable state stored in `.ai-evo-work/issue-<N>/autopilot.json` and shared across worktrees. It is bound to the repository identity and the current workflow attempt. `enable` does not start a recipe or grant general Bash or Git access.
 
 ```text
-.ai-evo/bin/ai-evo-skills work autopilot enable --issue N
+.ai-evo/bin/ai-evo-skills work autopilot enable --issue N --goal draft-pr|branch-only
 .ai-evo/bin/ai-evo-skills work autopilot disable --issue N
 .ai-evo/bin/ai-evo-skills work autopilot status --issue N
 ```
@@ -11,11 +11,22 @@ Autopilot is revocable state stored in `.ai-evo-work/issue-<N>/autopilot.json` a
 Recipe 00 must record a separate, literal answer about delegation:
 
 ```text
-.ai-evo/bin/ai-evo-skills work autopilot decide-pending --session issue-pending --answer yes|no
+.ai-evo/bin/ai-evo-skills work autopilot decide-pending --session issue-pending --answer yes --goal draft-pr|branch-only
+.ai-evo/bin/ai-evo-skills work autopilot decide-pending --session issue-pending --answer no
 .ai-evo/bin/ai-evo-skills work autopilot promote-pending --session issue-pending --issue N
 ```
 
 For `issue-pending-2` or a later pending session, use its exact name in both commands. Promote only after verifying the created issue number. Promotion is idempotent for the same issue and rejects a different issue when no new decision exists. After promotion, the pending `autopilot.json` is removed; the issue keeps a minimal `autopilot-pending.json` receipt with the decision ID. A new recipe 00 can then reuse `issue-pending`. A retry for an older issue does not consume a new decision in that root. After an explicit answer, recipe 01 can use `enable` or `disable` with `--source recipe-01`. An absent answer must not trigger a toggle.
+
+`goal` is stored in each yes decision and issue record. `status` and `phase` include `goal` as `draft-pr`, `branch-only`, or `null`. A new attempt reports `null` until its own explicit decision. A goal cannot change within an attempt, including after disable and re-enable. `branch-only` permits branch push delegation but rejects autopilot delegation for `pr_create`, `pr_update`, and `pr_draft` at both effect request and authorization. A developer can still approve an individual PR effect through the normal confirmation flow.
+
+Legacy issue records without `goal` remain readable with `goal: null`; PR autopilot delegation fails with `goal_unset`. Classify an existing record explicitly, in its current attempt, with:
+
+```text
+.ai-evo/bin/ai-evo-skills work autopilot migrate-goal --issue N --goal draft-pr|branch-only
+```
+
+This command preserves the decision ID and operation list, is idempotent for the same goal, and rejects a different goal or a stale attempt. Legacy pending yes records can be promoted, then classified on the issue. The catalog should use the new yes commands for all new decisions.
 
 Before recipe 00 selects a pending root, it can clean proven promoted legacy records:
 
