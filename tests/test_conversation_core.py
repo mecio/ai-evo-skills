@@ -189,6 +189,7 @@ class ConversationCoreTest(unittest.TestCase):
             def __init__(self):
                 self.calls = []
                 self.forced_status = None
+                self.forced_missing_inputs = None
 
             def run(self, turn_id, command, adapter, inputs, artifacts, *, read_only=False,
                     on_start=None, on_finish=None):
@@ -205,7 +206,8 @@ class ConversationCoreTest(unittest.TestCase):
                     "supervised-draft-prs": "completed-draft-prs",
                     "supervised-branch-only": "completed-branch-only",
                 }[inputs["profile"]]), "issue": 42,
-                        "profile": inputs["profile"], "reason": reason}
+                        "profile": inputs["profile"], "reason": reason,
+                        "missing_inputs": self.forced_missing_inputs}
 
         worklog = self.root / "issue-42"
         (worklog / "issue-metadata.json").write_text(json.dumps({
@@ -258,6 +260,14 @@ class ConversationCoreTest(unittest.TestCase):
                       send("msg-6", "/run supervised-draft-prs")[0].text)
         self.assertEqual([True, True, False, False, False, False, False],
                          [call[2] for call in agent.calls])
+        agent.forced_status = "handoff-required"
+        agent.forced_missing_inputs = ["publication_authorized"]
+        handoff = send("msg-7", "/run supervised-branch-only")[0]
+        self.assertEqual("workflow_result", handoff.kind)
+        self.assertEqual("Work completed.", handoff.text)
+        agent.forced_status = "completed-branch-only"
+        self.assertIn("supervisor status does not match the requested profile",
+                      send("msg-8", "/run supervised-branch-only")[0].text)
         self.assertIsNone(self.store.snapshot()["active_work"])
 
     def test_identity_ciphertext_roundtrip_and_tamper_rejection(self) -> None:

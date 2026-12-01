@@ -448,10 +448,14 @@ class ConversationService:
                           "completed-branch-only", "handoff-required", "blocked",
                           "incomplete", "policy-violation"}:
             raise ConversationError("invalid supervisor status")
+        missing = value.get("missing_inputs")
+        if missing is not None and (not isinstance(missing, list)
+                                    or any(not isinstance(item, str) or not item for item in missing)):
+            raise ConversationError("supervisor returned invalid missing inputs")
         if ((status == "completed-local" and profile != "supervised-local")
                 or (status == "completed-draft-prs" and profile != "supervised-draft-prs")
                 or (status == "completed-branch-only" and profile != "supervised-branch-only")
-                or value.get("missing_inputs") not in (None, [])):
+                or (status.startswith("completed-") and missing not in (None, []))):
             raise ConversationError("supervisor status does not match the requested profile")
         store.set_pending(None)
         return self._reply(message, "workflow_result", reason[:64_000])
