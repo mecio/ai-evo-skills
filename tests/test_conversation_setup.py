@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
+from argparse import Namespace
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from ai_evo_skills.conversation_identity import IdentityDirectory
 from ai_evo_skills.conversation_service import ConversationConfig
 from ai_evo_skills.conversation_setup import ConversationSetupError, guided_setup
+from ai_evo_skills.cli import cmd_conversation_lifecycle
 
 
 class ConversationSetupTest(unittest.TestCase):
@@ -116,6 +121,81 @@ class ConversationSetupTest(unittest.TestCase):
         lifecycle.return_value.start.assert_called_once()
         self.assertEqual(0o600, (self.root / "conversations/config.json").stat().st_mode & 0o777)
         self.assertEqual(0o600, (self.root / "conversations/identities.json").stat().st_mode & 0o777)
+
+    @patch("ai_evo_skills.conversation_setup.ConversationLifecycle")
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_start_can_complete_first_setup_without_second_launch_question(self, _preflight, lifecycle) -> None:
+        lifecycle.return_value.status.return_value = {"status": "stopped"}
+        asked = []
+
+        def answer(question: str) -> str:
+            asked.append(question)
+            return self.prompt(question)
+
+        result = guided_setup(self.project, self.root, prompt=answer, probe=self.probe,
+                              confirm_start=False)
+        self.assertEqual("running", result["status"])
+        self.assertFalse(any("Start Discord" in question for question in asked))
+        lifecycle.return_value.start.assert_called_once()
+
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_explicit_override_updates_adapter_and_selected_identity_only(self, _preflight) -> None:
+        guided_setup(self.project, self.root, prompt=self.prompt, probe=self.probe, start=False)
+        directory = self.root / "conversations"
+        config_path = directory / "config.json"
+        config = json.loads(config_path.read_text())
+        config["followups_path"] = ".ai-evo-work/OPEN-FOLLOWUPS.md"
+        config_path.write_text(json.dumps(config))
+        identities_path = directory / "identities.json"
+        identities = json.loads(identities_path.read_text())
+        identities["identities"][0]["can_create_issue"] = True
+        identities["identities"][0]["git_emails"].append("alternate@example.test")
+        identities["identities"][0]["repository_allowlist"].append("demo/other-project")
+        identities["identities"][0]["external_accounts"].append(
+            {"adapter": "discord", "external_user_id": "423456789012345678"})
+        second = json.loads(json.dumps(identities["identities"][0]))
+        second.update({"developer_id": "other-dev", "github_login": "other-dev",
+                       "display_name": "Other Dev", "git_emails": ["other@example.test"],
+                       "git_names": ["Other Dev"],
+                       "external_accounts": [{"adapter": "discord", "external_user_id": "223456789012345678"}]})
+        identities["identities"].append(second)
+        identities_path.write_text(json.dumps(identities))
+
+        def answer(question: str) -> str:
+            if question.startswith("AI adapter"):
+                return "claude"
+            if question.startswith("Update your Discord identity"):
+                return "y"
+            if question.startswith("Discord user ID"):
+                return "323456789012345678"
+            return ""
+
+        result = guided_setup(self.project, self.root, prompt=answer, probe=self.probe,
+                              start=False, override=True)
+        self.assertEqual(["config.json", "identities.json"], result["updated"])
+        saved = ConversationConfig.load(config_path)
+        self.assertEqual("claude", saved.ai_adapter)
+        self.assertEqual(".ai-evo-work/OPEN-FOLLOWUPS.md", saved.followups_path)
+        records = json.loads(identities_path.read_text())["identities"]
+        self.assertTrue(records[0]["can_create_issue"])
+        self.assertEqual("323456789012345678", records[0]["external_accounts"][0]["external_user_id"])
+        self.assertIn("alternate@example.test", records[0]["git_emails"])
+        self.assertIn("demo/other-project", records[0]["repository_allowlist"])
+        self.assertEqual("423456789012345678", records[0]["external_accounts"][1]["external_user_id"])
+        self.assertEqual(second, records[1])
+
+    @patch("ai_evo_skills.cli.ConversationLifecycle")
+    @patch("ai_evo_skills.cli.guided_conversation_setup")
+    @patch("ai_evo_skills.cli.resolve_worklog_root")
+    @patch("ai_evo_skills.cli.repo_root")
+    def test_start_routes_through_setup(self, repo_root, resolve_root, guided, lifecycle) -> None:
+        repo_root.return_value = self.project
+        resolve_root.return_value = self.root
+        lifecycle.return_value.status.return_value = {"status": "running"}
+        with redirect_stdout(StringIO()):
+            cmd_conversation_lifecycle(Namespace(conversation_command="start"))
+        self.assertFalse(guided.call_args.kwargs["confirm_start"])
+        lifecycle.return_value.start.assert_not_called()
 
 
 if __name__ == "__main__":

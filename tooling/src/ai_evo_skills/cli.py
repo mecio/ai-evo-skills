@@ -1773,7 +1773,17 @@ def cmd_conversation_lifecycle(args: argparse.Namespace) -> None:
     root = resolve_worklog_root(project)
     lifecycle = ConversationLifecycle(root)
     if args.conversation_command == "start":
-        value = lifecycle.start((sys.executable, "-m", "ai_evo_skills.cli"), project)
+        def start_prompt(question: str) -> str:
+            if not sys.stdin.isatty():
+                raise ConversationSetupError(
+                    "first conversation start needs an interactive terminal to complete setup")
+            return input(question)
+
+        try:
+            guided_conversation_setup(project, root, prompt=start_prompt, confirm_start=False)
+        except ConversationSetupError as exc:
+            raise EvoError(str(exc)) from exc
+        value = lifecycle.status()
     elif args.conversation_command == "status":
         value = lifecycle.status()
     elif args.conversation_command == "stop":
@@ -1858,7 +1868,7 @@ def cmd_conversation_setup(args: argparse.Namespace) -> None:
     project = repo_root()
     root = resolve_worklog_root(project)
     try:
-        result = guided_conversation_setup(project, root, start=not args.no_start)
+        result = guided_conversation_setup(project, root, start=not args.no_start, override=args.override)
     except ConversationSetupError as exc:
         raise EvoError(str(exc)) from exc
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
@@ -2541,12 +2551,16 @@ def parser() -> argparse.ArgumentParser:
         "setup", help="guide private identity configuration and first Discord bridge launch")
     conversation_setup.add_argument("--no-start", action="store_true",
                                     help="configure and validate without starting the bridge")
+    conversation_setup.add_argument("--override", action="store_true",
+                                    help="update the AI adapter and optionally your Discord identity; stop the bridge first")
     conversation_setup.set_defaults(func=cmd_conversation_setup)
     conversation_run = conversations_sub.add_parser("run", help="run the Discord conversation bridge in foreground")
     conversation_run.add_argument("--adapter", choices=("discord",), default="discord")
     conversation_run.set_defaults(func=cmd_conversation_discord_run)
     for action in ("start", "status", "stop"):
-        item = conversations_sub.add_parser(action, help=f"{action} the detached Discord conversation bridge")
+        summary = ("complete first-run setup and start the detached Discord conversation bridge"
+                   if action == "start" else f"{action} the detached Discord conversation bridge")
+        item = conversations_sub.add_parser(action, help=summary)
         item.add_argument("--adapter", choices=("discord",), default="discord")
         item.set_defaults(func=cmd_conversation_lifecycle)
     conversation_recover = conversations_sub.add_parser("recover", help="reconcile one interrupted issue turn")

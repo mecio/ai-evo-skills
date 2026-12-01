@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
@@ -14,7 +15,7 @@ import yaml
 from .conversation_identity import IdentityDirectory, _record
 from .conversation_models import ConversationError
 from .conversation_service import ConversationConfig
-from .conversation_store import _private_directory, _write_json
+from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_publisher import PublisherError, load_global_config, load_secrets
 from .service_supervisor import ConversationLifecycle
 from .yaml_loading import load_strict_yaml
@@ -48,6 +49,10 @@ def _ask(prompt: Prompt, label: str, default: str | None = None) -> str:
     if not result:
         raise ConversationSetupError(f"{label} is required; no configuration was written")
     return result
+
+
+def _replace_primary(previous: list[str], value: str) -> list[str]:
+    return [value, *(item for item in previous[1:] if item != value)] if previous else [value]
 
 
 def _catalog_commands(project: Path) -> tuple[str, str, str]:
@@ -110,7 +115,8 @@ def _preflight(root: Path) -> None:
 
 
 def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
-                 probe: Probe = _probe, start: bool = True) -> dict:
+                 probe: Probe = _probe, start: bool = True,
+                 confirm_start: bool = True, override: bool = False) -> dict:
     """Create missing private files, validate existing ones, then optionally start the bridge."""
     _preflight(root)
     directory = root / "conversations"
@@ -118,50 +124,94 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
     config_path = directory / "config.json"
     identities_path = directory / "identities.json"
     created: list[str] = []
+    updated: list[str] = []
+    if override and ConversationLifecycle(root).status()["status"] == "running":
+        raise ConversationSetupError("stop the Discord conversation bridge before overriding its configuration")
 
-    if os.path.lexists(config_path):
-        ConversationConfig.load(config_path)
-    else:
+    current_config = ConversationConfig.load(config_path) if os.path.lexists(config_path) else None
+    if current_config is None or override:
         chat, supervisor, control = _catalog_commands(project)
-        adapter = _ask(prompt, "AI adapter (codex or claude)", "codex").lower()
-        config = ConversationConfig(chat, supervisor, adapter, control)
-        config_value = {"schema_version": 1, "chat_command": config.chat_command,
-                        "supervisor_command": config.supervisor_command, "ai_adapter": config.ai_adapter,
-                        "supervisor_control_script": config.supervisor_control_script}
+        adapter = _ask(prompt, "AI adapter (codex or claude)",
+                       current_config.ai_adapter if current_config else "codex").lower()
+        optional = ({key: value for key, value in asdict(current_config).items()
+                     if key not in {"chat_command", "supervisor_command", "ai_adapter",
+                                    "supervisor_control_script"} and value is not None}
+                    if current_config else {})
+        config = ConversationConfig(chat, supervisor, adapter, control, **optional)
+        config_value = {"schema_version": 1, **{key: value for key, value in asdict(config).items()
+                                                if value is not None}}
 
     existing = IdentityDirectory.load(identities_path) if os.path.lexists(identities_path) else None
-    if existing is None or not existing.developers:
-        github = _ask(prompt, "GitHub login", probe(("gh", "api", "user", "--jq", ".login"), project))
-        repository = _ask(prompt, "GitHub repository (owner/name)", probe(
-            ("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"), project))
-        email = _ask(prompt, "Git email", probe(("git", "config", "--get", "user.email"), project))
-        name = _ask(prompt, "Display name", probe(("git", "config", "--get", "user.name"), project) or github)
+    change_identity = existing is None or not existing.developers
+    if override and not change_identity:
+        choice = _ask(prompt, "Update your Discord identity? (y/N)", "N").lower()
+        if choice not in {"y", "yes", "n", "no"}:
+            raise ConversationSetupError("answer y or N to the identity question")
+        change_identity = choice in {"y", "yes"}
+    if change_identity:
+        identity_value = _read_json(identities_path) if existing else {"schema_version": 1, "identities": []}
+        records = identity_value["identities"]
+        suggested_login = probe(("gh", "api", "user", "--jq", ".login"), project)
+        if not suggested_login and existing and len(existing.developers) == 1:
+            suggested_login = existing.developers[0].github_login
+        github = _ask(prompt, "GitHub login", suggested_login)
+        current = next((item for item in records if item["github_login"].casefold() == github.casefold()), None)
+        repository = _ask(prompt, "GitHub repository (owner/name)",
+                          current["repository_allowlist"][0] if current else probe(
+                              ("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"), project))
+        email = _ask(prompt, "Git email", current["git_emails"][0] if current and current["git_emails"] else
+                     probe(("git", "config", "--get", "user.email"), project))
+        name = _ask(prompt, "Display name", current["display_name"] if current else
+                    probe(("git", "config", "--get", "user.name"), project) or github)
+        accounts = current["external_accounts"] if current else []
+        previous_id = next((item["external_user_id"] for item in accounts if item["adapter"] == "discord"), None)
         print("In Discord, enable Developer Mode, right-click your account and select Copy User ID.")
-        discord_id = _ask(prompt, "Discord user ID")
+        discord_id = _ask(prompt, "Discord user ID", previous_id)
         if not re.fullmatch(r"[0-9]{15,22}", discord_id):
             raise ConversationSetupError("Discord user ID must be the numeric ID copied from Discord")
-        record = {"developer_id": github.lower(), "display_name": name, "github_login": github,
-                  "git_emails": [email], "git_names": [name],
-                  "external_accounts": [{"adapter": "discord", "external_user_id": discord_id}],
-                  "role": "developer", "enabled": True, "can_create_issue": False,
-                  "repository_allowlist": [repository]}
-        IdentityDirectory((_record(record),))
-        identity_value = {"schema_version": 1, "identities": [record]}
+        discord_accounts = [item for item in accounts if item["adapter"] == "discord"]
+        record = {"developer_id": current["developer_id"] if current else github.lower(),
+                  "display_name": name, "github_login": github,
+                  "git_emails": _replace_primary(current["git_emails"] if current else [], email),
+                  "git_names": _replace_primary(current["git_names"] if current else [], name),
+                  "external_accounts": [*([item for item in accounts if item["adapter"] != "discord"]),
+                                        {"adapter": "discord", "external_user_id": discord_id},
+                                        *(item for item in discord_accounts[1:]
+                                          if item["external_user_id"] != discord_id)],
+                  "role": current["role"] if current else "developer",
+                  "enabled": current["enabled"] if current else True,
+                  "can_create_issue": current["can_create_issue"] if current else False,
+                  "repository_allowlist": _replace_primary(
+                      current["repository_allowlist"] if current else [], repository)}
+        if current:
+            records[records.index(current)] = record
+        else:
+            records.append(record)
+        IdentityDirectory(tuple(_record(item) for item in records))
 
     launch = False
     if start:
-        choice = _ask(prompt, "Start Discord conversation bridge now? (Y/n)", "Y").lower()
-        if choice not in {"y", "yes", "n", "no"}:
-            raise ConversationSetupError("answer Y or n to the start question")
-        launch = choice in {"y", "yes"}
+        if confirm_start:
+            choice = _ask(prompt, "Start Discord conversation bridge now? (Y/n)", "Y").lower()
+            if choice not in {"y", "yes", "n", "no"}:
+                raise ConversationSetupError("answer Y or n to the start question")
+            launch = choice in {"y", "yes"}
+        else:
+            launch = True
 
     # Validate all inputs before changing an existing configuration.
-    if not os.path.lexists(config_path):
+    if current_config is None:
         _write_json(config_path, config_value)
         created.append("config.json")
-    if existing is None or not existing.developers:
+    elif override and config_value != _read_json(config_path):
+        _write_json(config_path, config_value)
+        updated.append("config.json")
+    if existing is None:
         _write_json(identities_path, identity_value)
         created.append("identities.json")
+    elif change_identity and identity_value != _read_json(identities_path):
+        _write_json(identities_path, identity_value)
+        updated.append("identities.json")
     ConversationConfig.load(config_path)
     IdentityDirectory.load(identities_path)
 
@@ -173,6 +223,6 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
         else:
             lifecycle.start((sys.executable, "-m", "ai_evo_skills.cli"), project)
             status = "running"
-    return {"status": status, "created": created,
+    return {"status": status, "created": created, "updated": updated,
             "publisher_command": ".ai-evo/bin/ai-evo-skills work discord run --interval 5 --max-backoff 60",
             "conversation_command": ".ai-evo/bin/ai-evo-skills work conversations status --adapter discord"}

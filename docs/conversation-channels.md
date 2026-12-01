@@ -20,7 +20,7 @@ The core resolves these roles and checks that the discussion command is read-onl
 ai-evo-skills work conversations setup
 ```
 
-It reads the catalog index without prompting for internal command or script names, checks the publisher and Discord dependency, offers Git and GitHub identity defaults, asks for the Discord user ID, writes private configuration, and offers to start the bridge. It preserves an existing populated identity map. Use `--no-start` to configure without launching. The publisher remains a separate process: run `work discord run` in another terminal. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
+It reads the catalog index without prompting for internal command or script names, checks the publisher and Discord dependency, offers Git and GitHub identity defaults, asks for the Discord user ID, writes private configuration, and offers to start the bridge. It preserves an existing populated identity map. Use `--no-start` to configure without launching. Later, `work conversations start --adapter discord` runs the same first-run setup automatically if configuration is missing; with complete configuration it starts without prompts. Keep `setup` for explicit changes: `setup --override --no-start` lets you change the AI adapter and optionally your Discord identity while preserving other mapped developers. Stop the bridge before overriding its configuration. The publisher remains a separate process: run `work discord run` in another terminal. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
 
 For manual or automated initial configuration, the lower-level command is:
 

@@ -271,14 +271,16 @@ chmod 600 .ai-evo-work/discord/secrets.json .ai-evo-work/discord/config.json
 .ai-evo/bin/ai-evo-skills work discord check
 ```
 
-Run the guided conversation setup from an interactive terminal. It suggests commands from the project
-catalog, reads your Git and GitHub identity when available, asks for your Discord user ID, validates the
-private files and offers to start the bridge. Your GitHub login must be an Assignee in the issue's local
+Start the conversation bridge from an interactive terminal. On first run, `start` completes the guided
+conversation setup; later starts reuse the private configuration without prompts. Keep `work conversations setup
+--override --no-start` for explicit changes to the AI adapter or your Discord identity. The setup reads commands
+from the project catalog, offers Git and GitHub identity defaults, asks for your Discord user ID and validates the
+private files. Your GitHub login must be an Assignee in the issue's local
 `issue-metadata.json`. See the [conversation guide](docs/conversation-channels.md) for manual configuration
 and optional issue-creation settings.
 
 ```sh
-.ai-evo/bin/ai-evo-skills work conversations setup
+.ai-evo/bin/ai-evo-skills work conversations start --adapter discord
 gh issue view 42 --json number,assignees
 .ai-evo-prj/scripts/PROJECT_METADATA_HELPER 42
 ```
