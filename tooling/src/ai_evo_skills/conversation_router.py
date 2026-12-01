@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from .conversation_models import ConversationError
 
 
-PROFILE = re.compile(r"supervised-local|supervised-draft-prs\Z")
+PROFILE = re.compile(r"(?:supervised-local|supervised-draft-prs|supervised-branch-only)\Z")
 REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 
 

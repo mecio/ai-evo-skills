@@ -66,8 +66,11 @@ class AutopilotTest(unittest.TestCase):
             target, version = "owner/repo:pr/head/feature/base/main", "a" * 64
             requested = gate.request("attempt-01", "pr_create", target, version)
             self.assertEqual("pending", requested["status"])
+            self.assertNotEqual("autopilot", requested["request_id"])
             with self.assertRaisesRegex(ConversationError, "goal_excludes_pr"):
                 gate.authorize("autopilot", "attempt-01", "pr_create", target, version)
+            self.assertEqual("pending", gate.status()["status"])
+            self.assertFalse(gate.history_path.exists())
             gate.approve(requested["request_id"], "developer")
             self.assertEqual("approval", gate.authorize(requested["request_id"],
                              "attempt-01", "pr_create", target, version)["source"])

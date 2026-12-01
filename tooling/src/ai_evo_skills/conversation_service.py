@@ -300,7 +300,8 @@ class ConversationService:
             owner = message.channel.channel_key
         if command and command.name == "help":
             return self._reply(message, "command_result",
-                               "Comandi: /status, /context [id], /run [supervised-local|supervised-draft-prs], "
+                               "Comandi: /status, /context [id], "
+                               "/run [supervised-local|supervised-draft-prs|supervised-branch-only], "
                                "/take, /oppose, /stop, /approve <riferimento>, "
                                "/revoke <riferimento>, /language en|it, /help.")
         if command and command.name == "context":
@@ -441,11 +442,13 @@ class ConversationService:
                                "question_at": datetime.now(timezone.utc).isoformat()})
             return self._reply(message, "input_request",
                                f"{reason}\nDati richiesti: {', '.join(missing)}.")
-        if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs", "handoff-required", "blocked",
+        if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs",
+                          "completed-branch-only", "handoff-required", "blocked",
                           "incomplete", "policy-violation"}:
             raise ConversationError("invalid supervisor status")
         if ((status == "completed-local" and profile != "supervised-local")
                 or (status == "completed-draft-prs" and profile != "supervised-draft-prs")
+                or (status == "completed-branch-only" and profile != "supervised-branch-only")
                 or value.get("missing_inputs") not in (None, [])):
             raise ConversationError("supervisor status does not match the requested profile")
         store.set_pending(None)
@@ -493,8 +496,8 @@ class ConversationService:
                                    "non risulti tra gli Assignee in issue-metadata.json.")
             profile = proposed.get("profile") if isinstance(proposed, dict) else None
             if (isinstance(proposed, dict) and proposed.get("kind") == "run_supervisor"
-                    and profile in {"supervised-local", "supervised-draft-prs"}
-                    and (profile != "supervised-draft-prs" or "supervised-draft-prs" in message.text)
+                    and profile in {"supervised-local", "supervised-draft-prs", "supervised-branch-only"}
+                    and (profile == "supervised-local" or profile in message.text)
                     and proposed.get("issue", binding.issue) == binding.issue
                     and not references_another_issue(message.text, binding.issue)
                     and not references_another_repository(message.text, repository)

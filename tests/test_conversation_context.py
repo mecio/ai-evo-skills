@@ -12,6 +12,8 @@ from ai_evo_skills.conversation_models import ConversationError
 from ai_evo_skills.agent_runner import CatalogAgentRunner
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
 from ai_evo_skills.conversation_models import ChannelRef, InboundMessage
+from ai_evo_skills.conversation_binding import IssueBinding
+from ai_evo_skills.discord_channel import normalize_discord_message
 from ai_evo_skills.issue_creation import IssueCreationService
 
 
@@ -156,6 +158,41 @@ else:
         store.start_work.assert_not_called()
         self.contexts.choose_issue(42, "main", "dev", "discord:thread")
         service._run(store, message, "dev", "chat", {}, read_only=True)
+        self.assertEqual(self.project, agent.run.call_args.kwargs["project_root"])
+        self.assertTrue(agent.run.call_args.kwargs["conversation_required"])
+
+    def test_discord_branch_only_run_requires_context_before_ai(self) -> None:
+        private = self.root / "conversations"
+        private.mkdir(mode=0o700, exist_ok=True)
+        identities = private / "identities.json"
+        identities.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "dev", "display_name": "Dev", "github_login": "dev",
+            "git_emails": [], "git_names": [], "external_accounts": [
+                {"adapter": "discord", "external_user_id": "user-1"}],
+            "role": "developer", "enabled": True, "can_create_issue": False,
+            "repository_allowlist": ["owner/repo"]}]}))
+        identities.chmod(0o600)
+        agent = MagicMock()
+        agent.run.return_value = {"status": "completed-branch-only", "issue": 42,
+                                  "profile": "supervised-branch-only", "reason": "Branches published."}
+        service = ConversationService(self.root, identities,
+                                      ConversationConfig("chat", "supervisor", "codex"),
+                                      agent, self.contexts)
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+
+        def send(event: str, text: str):
+            message = normalize_discord_message({
+                "guild_id": "guild", "channel_id": "thread", "id": event,
+                "author": {"id": "user-1", "bot": False}, "content": text,
+                "timestamp": "2026-12-01T10:00:00Z"},
+                parent_id="parent", guild_id="guild", bot_user_id="bot")
+            return service.handle(binding, message)[0]
+
+        self.assertIn("/context", send("1", "!run supervised-branch-only").text)
+        agent.run.assert_not_called()
+        self.assertIn("main", send("2", "!context main").text)
+        self.assertEqual("Branches published.", send("3", "!run supervised-branch-only").text)
+        self.assertEqual("supervised-branch-only", agent.run.call_args.args[3]["profile"])
         self.assertEqual(self.project, agent.run.call_args.kwargs["project_root"])
         self.assertTrue(agent.run.call_args.kwargs["conversation_required"])
 

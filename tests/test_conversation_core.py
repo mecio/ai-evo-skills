@@ -171,6 +171,7 @@ class ConversationCoreTest(unittest.TestCase):
 
     def test_exact_commands_do_not_guess_natural_intent(self) -> None:
         self.assertEqual("run", parse_command("/run supervised-local").name)
+        self.assertEqual("supervised-branch-only", parse_command("/run supervised-branch-only").argument)
         self.assertEqual("take", parse_command("/take").name)
         self.assertEqual("revoke", parse_command("/revoke request-123").name)
         self.assertIsNone(parse_command("Puoi fare /take dopo?"))
@@ -184,6 +185,7 @@ class ConversationCoreTest(unittest.TestCase):
         class Agent:
             def __init__(self):
                 self.calls = []
+                self.forced_status = None
 
             def run(self, turn_id, command, adapter, inputs, artifacts, *, read_only=False,
                     on_start=None, on_finish=None):
@@ -195,8 +197,11 @@ class ConversationCoreTest(unittest.TestCase):
                             "proposed_action": None}
                 reason = ("Work completed." if inputs["response_language"] == "en"
                           else "Lavoro concluso.")
-                return {"status": ("completed-draft-prs" if inputs["profile"] == "supervised-draft-prs"
-                                   else "completed-local"), "issue": 42,
+                return {"status": (self.forced_status or {
+                    "supervised-local": "completed-local",
+                    "supervised-draft-prs": "completed-draft-prs",
+                    "supervised-branch-only": "completed-branch-only",
+                }[inputs["profile"]]), "issue": 42,
                         "profile": inputs["profile"], "reason": reason}
 
         worklog = self.root / "issue-42"
@@ -225,6 +230,8 @@ class ConversationCoreTest(unittest.TestCase):
 
         self.assertIn("Owner channel: discord", send("msg-0", "/status")[0].text)
         self.assertIn("/language en|it", send("msg-help", "/help")[0].text)
+        self.assertIn("/run [supervised-local|supervised-draft-prs|supervised-branch-only]",
+                      send("msg-help-branch", "/help")[0].text)
         self.assertEqual("Lingua impostata su it per questa conversazione.",
                          send("msg-language", "/language it")[0].text)
         self.assertIn("Canale titolare: discord", send("msg-status-it", "/status")[0].text)
@@ -238,7 +245,16 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("Reply about the issue.", send("msg-1", "How is it going?")[0].text)
         self.assertEqual("Work completed.", send("msg-2", "/run")[0].text)
         self.assertEqual("Work completed.", send("msg-3", "/run supervised-draft-prs")[0].text)
-        self.assertEqual([True, True, False, False], [call[2] for call in agent.calls])
+        self.assertEqual("Work completed.", send("msg-4", "/run supervised-branch-only")[0].text)
+        self.assertEqual("supervised-branch-only", agent.calls[-1][1]["profile"])
+        agent.forced_status = "completed-draft-prs"
+        self.assertIn("supervisor status does not match the requested profile",
+                      send("msg-5", "/run supervised-branch-only")[0].text)
+        agent.forced_status = "completed-branch-only"
+        self.assertIn("supervisor status does not match the requested profile",
+                      send("msg-6", "/run supervised-draft-prs")[0].text)
+        self.assertEqual([True, True, False, False, False, False, False],
+                         [call[2] for call in agent.calls])
         self.assertIsNone(self.store.snapshot()["active_work"])
 
     def test_identity_ciphertext_roundtrip_and_tamper_rejection(self) -> None:
