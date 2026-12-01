@@ -244,7 +244,7 @@ when its terminal closes; use a service manager if it must remain active.
 
 Run these commands from an application worktree with `.ai-evo` linked to this core and `.ai-evo-prj`
 linked to the project catalog. Replace `42` with the test issue number.
-The commands below use the Enabu catalog names; adapt them for another catalog. Install and authenticate
+The commands below use the Acme example catalog; configure it for your application. Install and authenticate
 `uv`, `gh`, and the selected AI CLI first. The Discord bot needs access to the parent channel, permission
 to read and send messages and manage its threads, and the `message_content` Gateway intent enabled.
 
@@ -278,13 +278,13 @@ for the identity schema and optional issue-creation and supervisor-control setti
 
 ```sh
 .ai-evo/bin/ai-evo-skills work conversations init \
-  --chat-command enabu-cmd-discuss-github-issue \
-  --supervisor-command enabu-cmd-supervise-github-issue-workflow \
+  --chat-command CHAT_COMMAND_FROM_PROJECT_CATALOG \
+  --supervisor-command acme-cmd-supervise-github-issue-workflow \
   --ai-adapter codex
 $EDITOR .ai-evo-work/conversations/identities.json
 chmod 600 .ai-evo-work/conversations/identities.json
 gh issue view 42 --json number,assignees
-.ai-evo-prj/scripts/enabu-refresh-github-issue-metadata 42
+.ai-evo-prj/scripts/PROJECT_METADATA_HELPER 42
 ```
 
 The catalog metadata command reads Assignees from GitHub only when the metadata file is first created.
@@ -377,7 +377,7 @@ See the [execution reference](docs/execution.md) for delegation, native restrict
 - [Operational-runbooks example](examples/operational-runbooks/README.md): read-only classification of incident
   facts against verified project scenarios, with safe first investigation steps.
 - [Commands that use scripts](docs/command-scripts.md): placement, output contracts, adapter permissions and
-  an inventory of Enabu workflows and script callers.
+  reusable project script patterns.
 - [First skill walkthrough](docs/first-skill.md): installation, a complete review prompt, publication,
   shorter invocations and recipe examples.
 - [Project setup and publication](docs/project-setup.md): directory layout, initialization, configuration,

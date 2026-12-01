@@ -152,7 +152,8 @@ The requested non-interactive form is `config encrypt --password 'YOUR-LONG-PASS
 or `--password-stdin` when that exposure matters.
 
 The parent may be a guild text, announcement, forum or media channel. Text and announcement parents receive a
-public thread; forum and media parents receive a post with a neutral starter message. For a Forum, leave required
+public thread; forum and media parents receive a post whose starter message contains the issue title and description,
+even before activity events exist. For a Forum, leave required
 tags disabled because the publisher does not assign tags. Unsupported channel types fail without changing local
 delivery state.
 
@@ -214,18 +215,16 @@ the condition and never silently creates a replacement. Changing the global `cha
 association exists is also an explicit recovery error; the publisher does not silently migrate or abandon a thread.
 
 Messages contain only modeled event fields: concise activity, status, session, recording time and the recipe
-and command when applicable. The first delivered activity event in each Discord thread is rendered as an issue
-introduction followed by the normal event: issue title and description, issue number, repository, a clickable
-`https://github.com/<owner>/<repository>/issues/<number>` link and milestone. Later events use the compact activity
-format. The introduction is still the same activity event, with the same delivery marker and cursor semantics, so
-retry and crash reconciliation do not require a separate message protocol. A restored issue that receives a new
-thread gets a new introduction on that thread; an existing legacy thread is not modified mid-stream.
+and command when applicable. Forum and media posts start with the issue title and description, issue number,
+repository, a clickable `https://github.com/<owner>/<repository>/issues/<number>` link and milestone.
+Activity events are always published in the compact format. Restoring an issue creates a new post with a new
+starter message; existing threads retain their original messages.
 
 The publisher reads `issue-metadata.json` from the resolved issue root. Schema version 1 requires `issue`,
 `repository` in `owner/name` form and `milestone`; optional `title` and `body` values are preferred when present.
-Otherwise the publisher obtains the title for the thread and the description for its first activity from GitHub,
+Otherwise the publisher obtains the title and description for the post from GitHub before creating it,
 then pins both values in issue-local Discord state. A string milestone is shown as inline code, an explicit `null`
-is shown as `nessuna`, and a missing file omits repository, link and milestone for legacy worklogs. Metadata text is
+is shown as `none`, and a missing file omits repository, link and milestone for legacy worklogs. Metadata text is
 normalized, escaped and bounded with the other fields; it is not part of the delivery key. A direct command note
 has an empty `recipe` and a non-empty `command`; its message shows the command without a recipe line. Raw command
 output and secrets are not part of the feed. REST sends disable all mention parsing.

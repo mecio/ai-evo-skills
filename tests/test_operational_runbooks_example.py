@@ -36,10 +36,13 @@ class OperationalRunbooksExampleTest(unittest.TestCase):
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(invalid, schema)
 
-    def test_example_contains_no_enabu_specific_content(self) -> None:
+    def test_example_contains_no_project_specific_content(self) -> None:
         for path in ROOT.rglob("*"):
             if path.is_file():
-                self.assertNotIn("enabu", path.read_text(encoding="utf-8").lower())
+                content = path.read_text(encoding="utf-8").lower()
+                self.assertNotIn("mulino/", content)
+                self.assertNotIn("torostudio/", content)
+                self.assertNotIn("specs-", content)
 
 
 if __name__ == "__main__":

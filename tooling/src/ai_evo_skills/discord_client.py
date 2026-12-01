@@ -163,10 +163,12 @@ class DiscordRestClient:
     def find_threads(self, channel_id: str, name: str) -> list[dict[str, Any]]:
         return [thread for thread in self.list_threads(channel_id) if thread["name"] == name]
 
-    def create_thread(self, channel_id: str, name: str) -> dict[str, Any]:
+    def create_thread(self, channel_id: str, name: str, starter: str) -> dict[str, Any]:
         channel_id = _snowflake(channel_id, "channel id")
         if not isinstance(name, str) or not 1 <= len(name) <= 100:
             raise ValueError("invalid Discord thread name")
+        if not isinstance(starter, str) or not 1 <= len(starter) <= 2000:
+            raise ValueError("invalid Discord starter message")
         channel = self._request("GET", f"/channels/{channel_id}")
         channel_type = channel.get("type") if isinstance(channel, dict) else None
         payload: dict[str, Any] = {"name": name, "auto_archive_duration": 10080}
@@ -174,7 +176,7 @@ class DiscordRestClient:
             payload["type"] = 11  # public thread
         elif channel_type in {15, 16}:  # forum or media channel
             payload["message"] = {
-                "content": "AI Evo issue activity thread.",
+                "content": starter,
                 "allowed_mentions": {"parse": []},
             }
         else:

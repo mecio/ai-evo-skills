@@ -96,7 +96,7 @@ stdout format, failure statuses and side effects. Preserve exact tokens or JSON 
 The AI executes the helper under its resolved policy; recipes do not support shell steps. Confirm that the
 selected adapter permits the script. The bundled restrictive Claude policies only allow the Git read wrapper,
 so the [runtime-tests example](../examples/runtime-tests/README.md) selects Codex for project-script calls.
-See [command scripts](command-scripts.md) for output contracts, verification and the Enabu use-case inventory.
+See [command scripts](command-scripts.md) for output contracts, verification and reusable patterns.
 
 ## Recipe contract
 

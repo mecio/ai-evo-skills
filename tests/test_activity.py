@@ -39,10 +39,10 @@ class ActivityTest(unittest.TestCase):
             root = Path(temporary)
             (root / '.ai-evo').mkdir()
             (root / '.ai-evo-work').mkdir()
-            first = append(root, 42, 'issue-42/attempt-01/a', 'enabu-recipe-02-analyze', '',
-                           'Prima attività', 'progress', 'note-1')
-            second = append(root, 42, 'issue-42/attempt-01/b', 'enabu-recipe-02-analyze', '',
-                            'Seconda attività', 'progress', 'note-1')
+            first = append(root, 42, 'issue-42/attempt-01/a', 'acme-recipe-02-analyze', '',
+                           'First activity', 'progress', 'note-1')
+            second = append(root, 42, 'issue-42/attempt-01/b', 'acme-recipe-02-analyze', '',
+                            'Second activity', 'progress', 'note-1')
             self.assertEqual(1, first['sequence'])
             self.assertEqual(2, second['sequence'])
 
@@ -55,7 +55,7 @@ class ActivityTest(unittest.TestCase):
                 (work / archived).mkdir(parents=True)
 
                 with self.assertRaisesRegex(ValueError, 'worklog is archived'):
-                    append(root, 42, 'issue-42/attempt-01/a', 'enabu-recipe-02-analyze', '',
+                    append(root, 42, 'issue-42/attempt-01/a', 'acme-recipe-02-analyze', '',
                            'Must not be recorded', 'progress', 'note-1')
 
                 self.assertFalse((work / 'issue-42').exists())
@@ -65,8 +65,8 @@ class ActivityTest(unittest.TestCase):
             root = Path(temporary)
             (root / '.ai-evo').mkdir()
             (root / '.ai-evo-work').mkdir()
-            arguments = (root, 42, 'issue-42/attempt-01/a', 'enabu-recipe-02-analyze',
-                         'enabu-cmd-analyze', 'Prima attività', 'progress', 'note-1')
+            arguments = (root, 42, 'issue-42/attempt-01/a', 'acme-recipe-02-analyze',
+                         'acme-cmd-analyze', 'First activity', 'progress', 'note-1')
             original = append(*arguments)
             self.assertEqual(original, append(*arguments))
             events_path = root / '.ai-evo-work/issue-42/activity/events.jsonl'
@@ -78,12 +78,12 @@ class ActivityTest(unittest.TestCase):
 
     def test_context_token_and_logical_note_identity_are_stable_and_distinct(self):
         session = 'issue-42/attempt-01/04-implement'
-        first = make_context(42, session, 'enabu-recipe-04-implement',
-                             'items.0.apply', 'enabu-cmd-apply')
-        resumed = make_context(42, session, 'enabu-recipe-04-implement',
-                               'items.0.apply', 'enabu-cmd-apply')
-        next_iteration = make_context(42, session, 'enabu-recipe-04-implement',
-                                      'items.1.apply', 'enabu-cmd-apply')
+        first = make_context(42, session, 'acme-recipe-04-implement',
+                             'items.0.apply', 'acme-cmd-apply')
+        resumed = make_context(42, session, 'acme-recipe-04-implement',
+                               'items.0.apply', 'acme-cmd-apply')
+        next_iteration = make_context(42, session, 'acme-recipe-04-implement',
+                                      'items.1.apply', 'acme-cmd-apply')
         self.assertEqual(first, resumed)
         self.assertEqual(first, decode_context(first['note_context']))
         self.assertEqual(note_event_id(first, 'controller-scan'),
@@ -93,7 +93,7 @@ class ActivityTest(unittest.TestCase):
         self.assertNotEqual(note_event_id(first, 'controller-scan'),
                             note_event_id(next_iteration, 'controller-scan'))
         next_attempt = make_context(42, 'issue-42/attempt-02/04-implement',
-                                    'enabu-recipe-04-implement', 'items.0.apply', 'enabu-cmd-apply')
+                                    'acme-recipe-04-implement', 'items.0.apply', 'acme-cmd-apply')
         self.assertNotEqual(note_event_id(first, 'controller-scan'),
                             note_event_id(next_attempt, 'controller-scan'))
 
@@ -102,8 +102,8 @@ class ActivityTest(unittest.TestCase):
             root = Path(temporary)
             (root / '.ai-evo').mkdir()
             (root / '.ai-evo-work').mkdir()
-            recipe = 'enabu-recipe-04-implement-github-issue'
-            command = 'enabu-cmd-implement-work'
+            recipe = 'acme-recipe-04-implement-github-issue'
+            command = 'acme-cmd-implement-work'
             plan = {'recipe': recipe, 'execution': {'steps': [{
                 'id': 'jobs', 'for_each': {'items': '[]'},
                 'steps': [{'id': 'jobs.work', 'uses': command}],
@@ -123,8 +123,8 @@ class ActivityTest(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, '-m', 'ai_evo_skills.cli', 'work', 'activity', 'note',
                  '--issue', '42', '--session', 'issue-42/attempt-01/02-analyze',
-                 '--recipe', 'enabu-recipe-02-analyze-github-issue-code',
-                 '--command', 'enabu-cmd-analyze-github-issue-code',
+                 '--recipe', 'acme-recipe-02-analyze-github-issue-code',
+                 '--command', 'acme-cmd-analyze-github-issue-code',
                  '--event-id', 'note-1', '--status', 'completed',
                  '--message', 'Pull request #123 pubblicata',
                  '--pull-request-url', 'https://github.com/acme/widget/pull/123'],
@@ -160,8 +160,8 @@ class ActivityTest(unittest.TestCase):
             (root / '.ai-evo').mkdir()
             (root / '.ai-evo-work').mkdir()
             context = make_context(
-                42, 'issue-42/attempt-01/02-analyze', 'enabu-recipe-02-analyze',
-                'analyze', 'enabu-cmd-analyze',
+                42, 'issue-42/attempt-01/02-analyze', 'acme-recipe-02-analyze',
+                'analyze', 'acme-cmd-analyze',
             )
             command = [
                 sys.executable, '-m', 'ai_evo_skills.cli', 'work', 'activity', 'note',
@@ -186,8 +186,8 @@ class ActivityTest(unittest.TestCase):
 
     def test_context_note_write_error_is_visible_but_nonblocking(self):
         context = make_context(
-            42, 'issue-42/attempt-01/02-analyze', 'enabu-recipe-02-analyze',
-            'analyze', 'enabu-cmd-analyze',
+            42, 'issue-42/attempt-01/02-analyze', 'acme-recipe-02-analyze',
+            'analyze', 'acme-cmd-analyze',
         )
         args = Namespace(
             context=context['note_context'], note_id='controller-scan', event_id=None,
@@ -342,8 +342,8 @@ class ActivityTest(unittest.TestCase):
             shared.mkdir()
             (root / '.ai-evo-work').symlink_to(shared, target_is_directory=True)
             session = 'issue-42/attempt-01/02-analyze-attempt-01'
-            recipe = 'enabu-recipe-02-analyze-github-issue-code'
-            command = 'enabu-cmd-analyze-github-issue-code'
+            recipe = 'acme-recipe-02-analyze-github-issue-code'
+            command = 'acme-cmd-analyze-github-issue-code'
             step = {'id': 'analyze', 'uses': command}
             request = {'plan': {'recipe': recipe, 'execution': {'steps': [step]}}, 'results': []}
             transition = {'status': 'ready', 'step': step}

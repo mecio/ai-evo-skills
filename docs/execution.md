@@ -50,7 +50,7 @@ The output directory must be new and outside the source runtime directory. It co
 `source-state.json`, `evidence.json` and `recovery.json` with hashes, provenance, stop reason and next step.
 Core recovery does not recreate external effects or application worklogs. A catalog integration must
 verify/import those before exposing the recovered state for execution. It must never mark failed work
-as succeeded or replay writes merely because their earlier result was lost. The Enabu integration
+as succeeded or replay writes merely because their earlier result was lost. A project integration
 recreates successful worklog records in a distinct session and publishes executable state last.
 
 Commands may declare `output-schema: references/result.schema.json` in their `ai-evo-interface`.

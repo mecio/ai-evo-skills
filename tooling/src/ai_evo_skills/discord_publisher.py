@@ -59,7 +59,7 @@ class StateError(PublisherError):
 class DiscordClient(Protocol):
     def list_threads(self, channel_id: str) -> list[dict[str, Any]]: ...
     def find_threads(self, channel_id: str, name: str) -> list[dict[str, Any]]: ...
-    def create_thread(self, channel_id: str, name: str) -> dict[str, Any]: ...
+    def create_thread(self, channel_id: str, name: str, starter: str) -> dict[str, Any]: ...
     def get_thread(self, thread_id: str) -> dict[str, Any]: ...
     def set_thread_name(self, thread_id: str, name: str) -> dict[str, Any]: ...
     def set_thread_state(self, thread_id: str, *, archived: bool, locked: bool) -> dict[str, Any]: ...
@@ -494,19 +494,30 @@ def _issue_intro(issue: int, title: str, description: str,
                  metadata: IssueMetadata | None) -> list[str]:
     lines = [f"## Issue #{issue} · {_bold_inline(title, 300)}"]
     compact_description = " ".join(description.split())
-    lines.append(compact_description or "_Nessuna descrizione._")
+    lines.append(compact_description or "_No description._")
     lines.append(f"Issue: `#{issue}`")
     if metadata is not None:
         lines.append(f"Repository: `{_inline(metadata.repository, 200)}`")
         lines.append(f"GitHub: https://github.com/{metadata.repository}/issues/{issue}")
-        lines.append("Milestone: nessuna" if metadata.milestone is None
+        lines.append("Milestone: none" if metadata.milestone is None
                      else f"Milestone: `{_inline(metadata.milestone, 300)}`")
     return lines
 
 
+def format_issue_starter(issue: int, title: str, description: str,
+                         metadata: IssueMetadata | None) -> str:
+    lines = _issue_intro(issue, title, description, metadata)
+    lines.append("Choose the conversation language with !language en|it (default: en).")
+    fixed = "\n".join((lines[0], *lines[2:]))
+    available = max(0, 2000 - len(fixed) - 1)
+    rendered_description = lines[1][:available].rstrip()
+    if len(lines[1]) > len(rendered_description) and available > 1:
+        rendered_description = rendered_description[:-1].rstrip() + "…"
+    return "\n".join((lines[0], rendered_description, *lines[2:]))
+
+
 def format_event(event: dict[str, Any], marker: str,
-                 milestone: IssueMilestone = (False, None), *,
-                 intro: tuple[str, str, IssueMetadata | None] | None = None) -> str:
+                 milestone: IssueMilestone = (False, None)) -> str:
     status = _inline(event["status"], 20)
     is_recipe_transition = (
         bool(event["recipe"]) and event.get("command") is None
@@ -520,10 +531,10 @@ def format_event(event: dict[str, Any], marker: str,
     ]
     if event.get("pull_request_url"):
         event_lines.append(f"Pull request: {event['pull_request_url']}")
-    milestone_present, milestone_title = milestone if intro is None else (False, None)
+    milestone_present, milestone_title = milestone
     if milestone_present:
         if milestone_title is None:
-            event_lines.append("Milestone: nessuna")
+            event_lines.append("Milestone: none")
         else:
             event_lines.append(f"Milestone: `{_inline(milestone_title, 500)}`")
     if event["recipe"]:
@@ -539,17 +550,7 @@ def format_event(event: dict[str, Any], marker: str,
     if available < 1:
         raise ValueError("delivery marker is too long")
     event_body = "\n".join(event_lines)
-    if intro is None:
-        body = event_body
-    else:
-        title, description, metadata = intro
-        intro_lines = _issue_intro(event["issue"], title, description, metadata)
-        fixed_intro = "\n".join((intro_lines[0], *intro_lines[2:]))
-        description_available = max(0, available - len(event_body) - len(fixed_intro) - 4)
-        rendered_description = intro_lines[1][:description_available].rstrip()
-        if len(intro_lines[1]) > len(rendered_description) and description_available > 1:
-            rendered_description = rendered_description[:-1].rstrip() + "…"
-        body = "\n".join((intro_lines[0], rendered_description, *intro_lines[2:], "", event_body))
+    body = event_body
     if len(body) > available:
         body = body[:available].rstrip()
     return body + suffix
@@ -774,7 +775,9 @@ class DiscordPublisher:
             if found is None:
                 if not issue_path.is_dir() or issue_path.parent != self.root:
                     raise StateError("issue was archived before Discord thread creation")
-                found = self.client.create_thread(intended["channel_id"], intended["name"])
+                description = self._ensure_issue_description(issue, state_path, state, metadata)
+                starter = format_issue_starter(issue, title, description, metadata)
+                found = self.client.create_thread(intended["channel_id"], intended["name"], starter)
                 report["threads_created"] += 1
                 action = "thread-created"
             else:
@@ -866,16 +869,13 @@ class DiscordPublisher:
         atomic_write_json(state_path, state)
         return len(events) - cursor
 
-    def _confirm(self, state_path: Path, state: dict[str, Any], event: dict[str, Any], message_id: str,
-                 *, intro_thread_id: str | None = None) -> None:
+    def _confirm(self, state_path: Path, state: dict[str, Any], event: dict[str, Any], message_id: str) -> None:
         try:
             message_id = _snowflake(message_id, "message id")
         except ConfigurationError as exc:
             raise StateError(str(exc)) from exc
         state["delivery"] = {"last_sequence": event["sequence"], "last_event_id": event["event_id"],
                              "last_message_id": message_id}
-        if intro_thread_id is not None:
-            state["intro_thread_id"] = intro_thread_id
         if state.get("skipped_activity", {}).get("last_sequence", 0) < event["sequence"]:
             state.pop("skipped_activity", None)
         state.pop("pending_delivery", None)
@@ -884,19 +884,12 @@ class DiscordPublisher:
     def _process_active(self, issue: int, issue_path: Path, config: dict[str, Any], state_path: Path,
                         state: dict[str, Any], report: dict[str, Any]) -> None:
         metadata = load_issue_metadata(issue_path, issue)
-        existing_thread_id = state.get("thread", {}).get("id")
         thread = self._ensure_active_thread(issue, issue_path, config, state_path, state, report, metadata)
-        if (existing_thread_id == thread["id"] and state.get("delivery") is not None
-                and "intro_thread_id" not in state):
-            # Legacy threads already contain activity; do not insert an introduction mid-stream.
-            state["intro_thread_id"] = thread["id"]
-            atomic_write_json(state_path, state)
         events = self.reader.read(issue_path / "activity" / "events.jsonl", issue)
         cursor = self._validate_cursor(events, state)
         while cursor < len(events):
             event = events[cursor]
             expected_key = delivery_key(event)
-            needs_intro = state.get("intro_thread_id") != thread["id"]
             pending = state.get("pending_delivery")
             if pending is not None:
                 if (pending["sequence"] != event["sequence"] or pending["event_id"] != event["event_id"]
@@ -905,8 +898,7 @@ class DiscordPublisher:
                 after = state.get("delivery", {}).get("last_message_id")
                 message_id = self.client.find_message(thread["id"], expected_key, after)
                 if message_id is not None:
-                    self._confirm(state_path, state, event, message_id,
-                                  intro_thread_id=thread["id"] if needs_intro else None)
+                    self._confirm(state_path, state, event, message_id)
                     report["reconciled"] += 1
                     cursor += 1
                     continue
@@ -917,12 +909,8 @@ class DiscordPublisher:
             if not issue_path.is_dir() or issue_path.parent != self.root:
                 return
             try:
-                intro = None
-                if needs_intro:
-                    description = self._ensure_issue_description(issue, state_path, state, metadata)
-                    intro = (state["issue_title"], description, metadata)
                 message_id = self.client.send_message(
-                    thread["id"], format_event(event, expected_key, intro=intro),
+                    thread["id"], format_event(event, expected_key),
                 )
             except DiscordClientError:
                 try:
@@ -936,8 +924,7 @@ class DiscordPublisher:
                 except DiscordClientError:
                     pass
                 raise
-            self._confirm(state_path, state, event, message_id,
-                          intro_thread_id=thread["id"] if needs_intro else None)
+            self._confirm(state_path, state, event, message_id)
             report["sent"] += 1
             cursor += 1
 

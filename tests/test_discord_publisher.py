@@ -24,6 +24,7 @@ from ai_evo_skills.discord_publisher import (
     can_delete_archived,
     delivery_key,
     format_event,
+    format_issue_starter,
     load_issue_milestone,
     load_secrets,
     publisher_lock,
@@ -58,8 +59,8 @@ class FakeDiscord:
         return [dict(value) for value in self.threads.values()
                 if value["parent_id"] == channel_id]
 
-    def create_thread(self, channel_id: str, name: str) -> dict[str, Any]:
-        self.calls.append(("create_thread", channel_id, name))
+    def create_thread(self, channel_id: str, name: str, starter: str = "") -> dict[str, Any]:
+        self.calls.append(("create_thread", channel_id, name, starter))
         thread_id = self._id()
         value = {"id": thread_id, "parent_id": channel_id, "name": name,
                  "archived": False, "locked": False}
@@ -143,8 +144,8 @@ class DiscordPublisherTest(unittest.TestCase):
 
     def event(self, issue: int, number: int = 1, *, activity: str | None = None,
               pull_request_url: str | None = None) -> dict[str, Any]:
-        return append(self.root, issue, f"issue-{issue}/attempt-01/02-analyze", "enabu-recipe-02-analyze",
-                      "enabu-cmd-analyze", activity or f"step {number}", "completed", f"event-{number}",
+        return append(self.root, issue, f"issue-{issue}/attempt-01/02-analyze", "acme-recipe-02-analyze",
+                      "acme-cmd-analyze", activity or f"step {number}", "completed", f"event-{number}",
                       pull_request_url=pull_request_url)
 
     def metadata(self, issue: int, milestone: str | None, *, directory: Path | None = None,
@@ -154,7 +155,7 @@ class DiscordPublisherTest(unittest.TestCase):
         value = {
             "schema_version": 1,
             "issue": issue,
-            "repository": "mulino/enabu",
+            "repository": "acme/project",
             "source": "github",
             "milestone": milestone,
             "observed_at": "2026-11-27T17:04:26Z",
@@ -195,8 +196,11 @@ class DiscordPublisherTest(unittest.TestCase):
         messages = self.fake.messages[thread_id]
         self.assertIn(delivery_key(first), messages[0]["content"])
         self.assertIn(delivery_key(second), messages[1]["content"])
-        self.assertEqual("## Issue #42 · Test issue 42", messages[0]["content"].splitlines()[0])
-        self.assertIn("Test description 42", messages[0]["content"])
+        self.assertEqual("🟢 Issue #42 · **step 1** · completed", messages[0]["content"].splitlines()[0])
+        starter = next(call[3] for call in self.fake.calls if call[0] == "create_thread")
+        self.assertEqual("## Issue #42 · Test issue 42", starter.splitlines()[0])
+        self.assertIn("!language en|it (default: en)", starter)
+        self.assertIn("Test description 42", starter)
         self.assertIn("🟢 Issue #42 · **step 1** · completed", messages[0]["content"])
         self.assertEqual("🟢 Issue #42 · **step 2** · completed", messages[1]["content"].splitlines()[0])
         state = self.state(42)
@@ -238,9 +242,10 @@ class DiscordPublisherTest(unittest.TestCase):
         report = self.publisher().process_once()
 
         self.assertEqual([], report["errors"])
+        starter = next(call[3] for call in self.fake.calls if call[0] == "create_thread")
         message = next(iter(self.fake.messages.values()))[0]["content"]
-        self.assertIn("Milestone: `release/18.19.0`", message.splitlines())
-        self.assertIn("GitHub: https://github.com/mulino/enabu/issues/42", message.splitlines())
+        self.assertIn("Milestone: `release/18.19.0`", starter.splitlines())
+        self.assertIn("GitHub: https://github.com/acme/project/issues/42", starter.splitlines())
         self.assertIn(delivery_key(event), message)
 
     def test_null_milestone_is_rendered_explicitly(self) -> None:
@@ -251,10 +256,33 @@ class DiscordPublisherTest(unittest.TestCase):
         report = self.publisher().process_once()
 
         self.assertEqual([], report["errors"])
-        message = next(iter(self.fake.messages.values()))[0]["content"]
-        self.assertIn("Milestone: nessuna", message.splitlines())
+        starter = next(call[3] for call in self.fake.calls if call[0] == "create_thread")
+        self.assertIn("Milestone: none", starter.splitlines())
 
-    def test_first_activity_is_issue_intro_then_later_messages_are_compact(self) -> None:
+    def test_issue_starter_is_prepared_without_activity_events(self) -> None:
+        self.configure(42)
+        self.metadata(42, None, title="Ready issue", body="Description before activity events.")
+
+        report = self.publisher().process_once()
+
+        self.assertEqual((1, 0, []), (report["threads_created"], report["sent"], report["errors"]))
+        starter = next(call[3] for call in self.fake.calls if call[0] == "create_thread")
+        self.assertIn("Ready issue", starter)
+        self.assertIn("Description before activity events.", starter)
+
+    def test_issue_description_is_resolved_when_thread_is_created_without_events(self) -> None:
+        self.configure(42)
+        self.metadata(42, None)
+
+        report = self.publisher().process_once()
+
+        self.assertEqual((1, 0, []), (report["threads_created"], report["sent"], report["errors"]))
+        starter = next(call[3] for call in self.fake.calls if call[0] == "create_thread")
+        self.assertIn("Test issue 42", starter)
+        self.assertIn("Test description 42", starter)
+        self.assertEqual("Test description 42", self.state(42)["issue_description"])
+
+    def test_issue_starter_precedes_activity_and_later_messages_are_compact(self) -> None:
         self.configure(42)
         self.metadata(
             42, "release/18.19.0", title="Cached issue title",
@@ -272,15 +300,17 @@ class DiscordPublisherTest(unittest.TestCase):
 
         self.assertEqual((2, []), (report["sent"], report["errors"]))
         messages = next(iter(self.fake.messages.values()))
-        intro = messages[0]["content"]
+        intro = next(call[3] for call in self.fake.calls if call[0] == "create_thread")
         self.assertEqual("## Issue #42 · Cached issue title", intro.splitlines()[0])
         self.assertIn("Cached issue description with acceptance criteria.", intro)
         self.assertIn("Issue: `#42`", intro)
-        self.assertIn("Repository: `mulino/enabu`", intro)
-        self.assertIn("GitHub: https://github.com/mulino/enabu/issues/42", intro)
+        self.assertIn("Repository: `acme/project`", intro)
+        self.assertIn("GitHub: https://github.com/acme/project/issues/42", intro)
         self.assertIn("Milestone: `release/18.19.0`", intro)
-        self.assertIn("🟢 Issue #42 · **step 1** · completed", intro)
-        self.assertIn(delivery_key(first), intro)
+        self.assertNotIn("🟢 Issue #42", intro)
+        self.assertNotIn(delivery_key(first), intro)
+        self.assertEqual("🟢 Issue #42 · **step 1** · completed", messages[0]["content"].splitlines()[0])
+        self.assertNotIn("Cached issue description", messages[0]["content"])
         compact = messages[1]["content"]
         self.assertEqual("🟢 Issue #42 · **step 2** · completed", compact.splitlines()[0])
         self.assertNotIn("Repository:", compact)
@@ -330,7 +360,7 @@ class DiscordPublisherTest(unittest.TestCase):
         self.assertIn("\nMilestone: `release/", rendered)
         self.assertTrue(rendered.endswith(f"`{marker}`"))
 
-    def test_long_issue_intro_preserves_event_and_delivery_marker(self) -> None:
+    def test_long_issue_starter_is_bounded_and_event_retains_marker(self) -> None:
         event = {
             "issue": 42,
             "session": "s" * 256,
@@ -343,13 +373,13 @@ class DiscordPublisherTest(unittest.TestCase):
         }
         marker = delivery_key(event)
 
-        rendered = format_event(
-            event, marker,
-            intro=("t" * 1024, "d" * (64 * 1024), IssueMetadata("owner/repo", "m" * 1024)),
-        )
+        starter = format_issue_starter(42, "t" * 1024, "d" * (64 * 1024),
+                                       IssueMetadata("owner/repo", "m" * 1024))
+        rendered = format_event(event, marker)
 
-        self.assertLessEqual(len(rendered), 2000)
-        self.assertTrue(rendered.startswith("## Issue #42"))
+        self.assertLessEqual(len(starter), 2000)
+        self.assertTrue(starter.startswith("## Issue #42"))
+        self.assertNotIn("## Issue #42", rendered)
         self.assertIn("🟢 Issue #42", rendered)
         self.assertTrue(rendered.endswith(f"`{marker}`"))
 
@@ -623,7 +653,7 @@ class DiscordPublisherTest(unittest.TestCase):
         activity = self.work / "issue-42/activity"
         activity.mkdir()
         event = {"schema_version": 1, "sequence": 1, "event_id": "partial", "recorded_at": "2026-11-26T10:00:00Z",
-                 "issue": 42, "session": "issue-42/attempt-01/a", "recipe": "enabu-recipe-a",
+                 "issue": 42, "session": "issue-42/attempt-01/a", "recipe": "acme-recipe-a",
                  "recipe_number": None, "command": None, "activity": "partial event", "status": "progress"}
         events = activity / "events.jsonl"
         events.write_text(json.dumps(event), encoding="utf-8")
@@ -846,7 +876,10 @@ class DiscordPublisherTest(unittest.TestCase):
         self.assertNotEqual(thread_id, self.state(42)["thread"]["id"])
         self.assertEqual(1, len(self.fake.threads))
         restored_thread = self.state(42)["thread"]["id"]
+        starter = [call[3] for call in self.fake.calls if call[0] == "create_thread"][-1]
         self.assertEqual("## Issue #42 · Test issue 42",
+                         starter.splitlines()[0])
+        self.assertEqual("🟢 Issue #42 · **must wait** · completed",
                          self.fake.messages[restored_thread][0]["content"].splitlines()[0])
 
     def test_archived_issue_without_thread_is_deletable(self) -> None:
@@ -906,7 +939,7 @@ class DiscordPublisherTest(unittest.TestCase):
 
     def test_pull_request_activity_renders_clickable_url(self) -> None:
         self.configure(42)
-        url = "https://github.com/mulino/enabu/pull/321"
+        url = "https://github.com/acme/project/pull/321"
         event = self.event(42, activity="Pull request #321 pubblicata", pull_request_url=url)
 
         report = self.publisher().process_once()

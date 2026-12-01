@@ -261,8 +261,7 @@ See [how AIs exchange results](recipe-runtime.md#how-ais-exchange-results) for t
 For a workflow combining AI judgment with deterministic tools, try the
 [runtime-tests example](../examples/runtime-tests/README.md): a command calls a script to identify the PHP
 context, the recipe selects applicable test suites, and a reporting command consumes their results.
-The [script guide](command-scripts.md) also inventories implementation verification, failure diagnosis and
-controller extraction workflows from the Enabu catalog.
+The [script guide](command-scripts.md) also describes reusable patterns for project command scripts.
 
 Without `--catalog`, recipes are created under `skills/custom/recipes` and ignored by Git. Commands always
 belong to the shared catalog. Recipe names use `<namespace>-recipe-<name>`; command names use

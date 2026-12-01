@@ -11,7 +11,7 @@
 - Render the first Discord activity event in every issue thread as an introductory issue card with title,
   description, number, repository, clickable GitHub link and locally cached milestone. Keep the event delivery
   marker and cursor unchanged, use compact formatting for later activity, repeat the card for a restored issue's
-  new thread, show `nessuna` for an explicit null milestone and tolerate missing legacy metadata.
+  new thread, show `none` for an explicit null milestone and tolerate missing legacy metadata.
 - Publish a modeled Discord activity note after each newly created pull request is remotely verified. Validate and
   persist its canonical GitHub URL, render a clickable `Pull request:` line, use stable per-PR note identities and
   avoid reporting ordinary updates of preexisting PRs as new publications.
@@ -60,7 +60,7 @@
   attempts, submit-time branch OID guards, selective child-stack rebase/republication, a non-destructive squash
   preview and a separate command for abandoning local sessions. Add schemas, documentation and regression tests.
 - Add a generic operational-runbooks example with scenario matching, a sample delayed-job runbook and a validated
-  structured output contract, without project-specific Enabu content.
+  structured output contract, without project-specific content.
 
 ## 0.1.0-beta.7
 

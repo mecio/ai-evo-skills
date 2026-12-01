@@ -101,50 +101,21 @@ With the bundled adapters:
   A prompt or effort-profile preference cannot add them to the permitted tool set.
 
 The runtime-tests recipe therefore assigns script and test steps to `executor: codex`; Claude may still
-coordinate and summarize. This is an adaptation of the source workflow, not a claim that the Enabu commands
+coordinate and summarize. This is an adaptation of the source workflow, not a claim that project commands
 can run unchanged with restrictive Claude policies. For another adapter, verify its enforcement and native
 permissions before use; do not weaken a command's restrictions merely to make its script run.
 See the [execution reference](execution.md#execution-policies-and-prompt-delivery).
 
-## Use cases from the Enabu catalog
+## Reusable script patterns
 
-The following inventory records patterns observed in the local `specs-enabu` catalog. Source names identify
-the commands and scripts that were inspected. The Acme workflow catalog includes generalized copies with
-placeholder configuration; a project adopting them must configure and validate them before use.
+The [Acme workflow catalog](../examples/acme/README.md) demonstrates project command scripts and
+GitHub issue workflows. The [runtime-tests example](../examples/runtime-tests/README.md) shows a
+context detector, conditional test suites and result reporting. These examples use placeholder
+configuration; adapt and validate their scripts, paths and execution policies for each application.
 
-| Workflow | Commands and data flow in the source catalog | Reusable pattern |
-|---|---|---|
-| Review and verify | `enabu-cmd-review` → `enabu-cmd-verify-review`; full/security recipes fix the review focus. | Pass the complete report to a verifier that checks findings against code. The source selects Claude for both steps; adapters can differ per call. |
-| Delegate implementation | `enabu-cmd-implement-work` → `enabu-cmd-verify-impl`. | Supply conversation summary, specification, acceptance criteria and constraints explicitly; verify the implementation report against those criteria. |
-| Select applicable tests | `enabu-cmd-detect-php-ctx` → legacy tests → conditional Unit tests → `enabu-cmd-report-test-results`. | A script supplies a stable context token; the recipe selects suites and preserves skip semantics. See the [adapted example](../examples/runtime-tests/README.md). |
-| Diagnose failed tests | `enabu-cmd-diagnose-unit-failure` consumes runner output and intended behavior. | Distinguish implementation regression, invalid test, environment/fixture problems and an ambiguous functional contract before recommending a correction. Invoke separately after a failed recipe. |
-| Extract business logic | Prepare a branch → cover the controller with tests → review/commit coverage → analyze → extract a stack → analyze/review/verify the result. | AI selects cohesive work items; deterministic scripts produce names and the ordered branch manifest. Implementation consumes the analysis and verification checks the resulting code. |
-| Commit and publish a stack | `enabu-cmd-commit-current-changes` and the separate `enabu-cmd-submit-git-stack`. | Validate a proposed commit message, inspect stack state, then apply authorized changes. Publication is separate from analysis and local implementation. |
-
-Recipes can also use sequential `for_each` to expand a JSON array into calls to a nested recipe.
-This is ordered execution, not parallel fan-out; see the [authoring guide](authoring.md).
-
-## Script inventory and callers
-
-The source stores these six executable helpers under `.ai-evo-prj/scripts/`. Their shared Python library,
-`scripts/lib/enabu_script_common.py`, supplies configuration, Git and JSON utilities; it is not a command step.
-
-| Source helper | Direct command callers | Output and role |
-|---|---|---|
-| `enabu-worktree-context` | `detect-php-ctx`, `prepare-git-stacked-branch` | JSON context/tool mapping, or a scalar with `--field context`; rejects unknown worktree roots. |
-| `enabu-git-stacked-branch-name` | `prepare-git-stacked-branch`; also called by the stack-plan helper | One normalized, Git-validated branch name; the AI does not reimplement naming rules. |
-| `enabu-git-stack-plan` | `extract-ctrl-biz-stack` | Versioned JSON manifest of ordered items, branch names, parents and existing refs; consumes an ordered methods file. Planning does not create branches. |
-| `enabu-git-stack-state` | `prepare-git-stacked-branch`, `extract-ctrl-biz-stack`, `submit-git-stack` | JSON of local stack refs, ancestry and cleanliness, including `valid` and `errors`; violations exit nonzero. |
-| `enabu-git-commit-check` | `commit-current-changes` | JSON validity/errors for a message file and issue number; does not create the commit and exits nonzero on invalid content. |
-| `enabu-git-stack-upstreams` | `submit-git-stack` | `inspect` produces a remote/local ref manifest; `apply` rechecks it, fetches matching refs and updates local upstream configuration. These operations require network; apply has local side effects. |
-
-Caller names in this table omit the shared `enabu-cmd-` prefix. The source test commands also use existing
-runtime wrappers (`php7testlegacy`, `php8testlegacy`, `php8unittest --testsuite Unit`) rather than reproducing
-test-runner logic. These environment-specific tools are not included among the six specification helpers.
-
-For a new project, maintain the same inventory with its actual helper paths, direct callers, output contracts,
-runtime dependencies and side effects. The `acme-worktree-context.py` example demonstrates the scalar/JSON
-pattern without importing Enabu's VM paths, branch conventions or publication machinery.
+A project script should have an explicit command caller, a stable output contract and tests for
+success, failure and unexpected input. Keep project-specific branch conventions, runtime wrappers
+and remote publication rules in the project catalog, outside this core.
 
 ## Verify the integration
 

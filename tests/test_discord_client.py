@@ -120,7 +120,7 @@ class DiscordRestClientTest(unittest.TestCase):
                 client.send_message(self.THREAD, "hello")
         self.assertEqual([0.1], waits)
 
-    def test_forum_thread_gets_neutral_starter_message(self) -> None:
+    def test_forum_thread_gets_issue_starter_message(self) -> None:
         requests = []
         thread = {"id": self.THREAD, "parent_id": self.CHANNEL, "name": "Issue #42 [abc12345]",
                   "thread_metadata": {"archived": False, "locked": False}}
@@ -132,10 +132,10 @@ class DiscordRestClientTest(unittest.TestCase):
 
         client = DiscordRestClient("private-token")
         with patch("urllib.request.urlopen", side_effect=open_request):
-            created = client.create_thread(self.CHANNEL, thread["name"])
+            created = client.create_thread(self.CHANNEL, thread["name"], "## Issue #42\nDescrizione")
         self.assertEqual(self.THREAD, created["id"])
         payload = json.loads(requests[1].data)
-        self.assertEqual("AI Evo issue activity thread.", payload["message"]["content"])
+        self.assertEqual("## Issue #42\nDescrizione", payload["message"]["content"])
         self.assertEqual([], payload["message"]["allowed_mentions"]["parse"])
         self.assertNotIn("type", payload)
 

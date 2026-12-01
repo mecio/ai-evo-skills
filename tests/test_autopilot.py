@@ -499,7 +499,7 @@ class AutopilotTest(unittest.TestCase):
             (root / ".ai-evo").mkdir()
             work = root / ".ai-evo-work"
             work.mkdir()
-            event = append(root, 4, "issue-4/attempt-01/04", "enabu-recipe-04", "",
+            event = append(root, 4, "issue-4/attempt-01/04", "acme-recipe-04", "",
                            "Waiting for a decision", "waiting", "wait-1")
             (work / "discord").mkdir()
             (work / "discord" / "config.json").write_text(json.dumps({
@@ -517,7 +517,7 @@ class AutopilotTest(unittest.TestCase):
             confirmed = activity_delivery_status(work, 4, "wait-1")
             self.assertEqual("confirmed", confirmed["delivery"])
             self.assertEqual("12345678901234568", confirmed["message_id"])
-            later = append(root, 4, "issue-4/attempt-01/04", "enabu-recipe-04", "",
+            later = append(root, 4, "issue-4/attempt-01/04", "acme-recipe-04", "",
                            "Work resumed", "progress", "resume-1")
             (state_dir / "state.json").write_text(json.dumps({
                 "schema_version": 1, "issue": 4,
@@ -525,7 +525,7 @@ class AutopilotTest(unittest.TestCase):
                              "last_message_id": "12345678901234569"}}))
             self.assertEqual("not_individually_confirmed",
                              activity_delivery_status(work, 4, "wait-1")["delivery"])
-            append(root, 4, "issue-4/attempt-01/05", "enabu-recipe-05", "",
+            append(root, 4, "issue-4/attempt-01/05", "acme-recipe-05", "",
                    "Another wait", "waiting", "wait-1")
             with self.assertRaisesRegex(StateError, "ambiguous"):
                 activity_delivery_status(work, 4, "wait-1")

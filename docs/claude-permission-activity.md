@@ -6,7 +6,7 @@ terminal or its IDE integration. `PreToolUse` records `AskUserQuestion` and `Exi
 waited several seconds. A completed tool, failed tool, resolved tool batch or ended session records that the
 wait ended. The Discord publisher sends those notes like other activity.
 When Claude ends its response with a direct question, the `Stop` hook also records a `waiting` note. This
-covers confirmations written in ordinary chat, such as “Confermi questo push?”, without a tool dialog. The
+covers confirmations written in ordinary chat, such as “Do you confirm this push?”, without a tool dialog. The
 next `UserPromptSubmit` records that the wait ended. This is a text heuristic: a final question can create
 a note even when Claude could continue without an answer, and a request without a final question mark can
 be missed.
@@ -28,7 +28,7 @@ Claude Code reads the same project settings in the terminal and JetBrains IDE in
 
 The hook never guesses an issue from the directory name, branch or newest activity: several issues may share
 one `.ai-evo-work`. For a slash recipe invocation containing one issue number, such as
-`/enabu-recipe-04-implement-github-issue 12543`, `UserPromptSubmit` binds the session before the first workspace
+`/acme-recipe-04-implement-github-issue 12543`, `UserPromptSubmit` binds the session before the first workspace
 question. A prompt with zero or multiple issue numbers is not bound this way. When Claude runs
 `runtime recipe advance` or `runtime command plan` through its Bash tool,
 the `PostToolUse` hook reads the returned JSON and binds the native session to its `activity.note_context`

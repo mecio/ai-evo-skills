@@ -1,6 +1,6 @@
 # Tests selected by a scripted runtime context
 
-This example adapts the Enabu catalog's legacy/Unit test workflow: a script identifies the current
+This example demonstrates a legacy/Unit test workflow: a script identifies the current
 worktree's configured PHP context, the recipe selects applicable suites, and an AI reports their results.
 It contains four commands, one recipe and a Python helper. It uses the `acme` namespace and can coexist
 with the [Acme review catalog](../acme/README.md).
@@ -106,5 +106,5 @@ A failed suite is not a condition-false skip. To diagnose it, invoke a separate 
 the captured failure output after the stopped run; recipe conditions do not implement error handlers.
 The report consumes previous results and does not rerun tests.
 
-See the [script guide and Enabu use-case inventory](../../docs/command-scripts.md) for branch manifests,
+See the [script guide](../../docs/command-scripts.md) for branch manifests,
 commit validators and other applications of the same pattern.

@@ -156,7 +156,7 @@ class ClaudeActivityHookTest(unittest.TestCase):
 
     def test_recipe_prompt_binds_issue_before_workspace_question(self):
         handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "UserPromptSubmit",
-                "prompt": "/enabu-recipe-04-implement-github-issue 12543"})
+                "prompt": "/acme-recipe-04-implement-github-issue 12543"})
         question = {"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "PreToolUse",
                     "tool_name": "AskUserQuestion", "tool_use_id": "tool-1",
                     "tool_input": {"questions": [{"header": "Workspace", "question": "Which workspace?"}]}}
@@ -175,7 +175,7 @@ class ClaudeActivityHookTest(unittest.TestCase):
         self.hook("claude-one", "PermissionRequest")
         self.assertEqual([], self.events(12543))
         handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "UserPromptSubmit",
-                "prompt": "/enabu-recipe-04-implement-github-issue issue=12543"})
+                "prompt": "/acme-recipe-04-implement-github-issue issue=12543"})
         handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "PreToolUse",
                 "tool_name": "ExitPlanMode", "tool_input": {}, "tool_use_id": "tool-2"})
         self.assertIn("plan approval", self.events(12543)[0]["activity"])
@@ -212,7 +212,7 @@ class ClaudeActivityHookTest(unittest.TestCase):
         handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "Stop",
                 "last_assistant_message": "Do you want me to push?"})
         handle({"cwd": str(self.root), "session_id": "claude-one", "hook_event_name": "UserPromptSubmit",
-                "prompt": "/enabu-recipe-04-implement-github-issue 12543"})
+                "prompt": "/acme-recipe-04-implement-github-issue 12543"})
         self.assertEqual(["waiting", "progress"], [event["status"] for event in self.events(42)])
         self.hook("claude-one", "PermissionRequest")
         self.assertEqual("waiting", self.events(12543)[0]["status"])
