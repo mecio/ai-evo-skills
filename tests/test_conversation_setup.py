@@ -262,6 +262,10 @@ class ConversationSetupTest(unittest.TestCase):
         discord_path = self.root / "connectors/discord/accounts.json"
         self.assertEqual(0o600, github_path.stat().st_mode & 0o777)
         self.assertEqual(0o600, discord_path.stat().st_mode & 0o777)
+        for path in (directory / "config.json", github_path, discord_path):
+            contents = path.read_text(encoding="utf-8")
+            self.assertIn("\n  \"", contents)
+            self.assertTrue(contents.endswith("\n"))
         config = ConversationConfig.load(directory / "config.json")
         self.assertEqual("demo-cmd-discuss-github-issue", config.chat_command)
         identity = IdentityDirectory.load(directory / "identities.json").developers[0]
