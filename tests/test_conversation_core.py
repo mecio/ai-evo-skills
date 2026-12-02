@@ -190,6 +190,37 @@ class ConversationCoreTest(unittest.TestCase):
                                                "Use /autopilot enable", "turn", "help"))
         self.assertIn("!autopilot enable", rendered[0][0])
 
+    def test_workspace_choice_hint_and_both_reply_forms(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        metadata = {"repository": "owner/repo", "assignees": ["alice"]}
+        for language in ("it", "en"):
+            request = InboundMessage(channel, "request", "alice", "/run", NOW.isoformat(), language=language)
+            with patch.object(service, "_run", return_value={
+                    "issue": 42, "profile": "supervised-local", "status": "input-required",
+                    "reason": "Choose workspace", "missing_inputs": ["workspace_mode"]}):
+                reply = service._supervise(self.store, binding, request, "alice", "supervised-local")
+            self.assertIn("`isolated`", reply.text)
+            self.assertIn("`current`", reply.text)
+            self.assertIn("`workspace_mode=isolated`", reply.text)
+            for answer in ("isolated", "workspace_mode=isolated"):
+                message = InboundMessage(channel, answer, "alice", answer,
+                    (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(), language=language)
+                with patch.object(service, "_supervise", return_value="resumed") as resume:
+                    result = service._handle_authorized(self.store, binding, message, metadata, identities, developer)
+                self.assertEqual("resumed", result)
+                self.assertEqual({"workspace_mode": "isolated"}, resume.call_args.args[-1])
+            status_message = InboundMessage(channel, "status", "alice", "/status", NOW.isoformat(), language=language)
+            reply = service._handle_authorized(self.store, binding, status_message, metadata, identities, developer)
+            self.assertIn("`workspace_mode=isolated`", reply.text)
+
     def test_exact_commands_do_not_guess_natural_intent(self) -> None:
         self.assertEqual("run", parse_command("/run supervised-local").name)
         self.assertEqual("supervised-branch-only", parse_command("/run supervised-branch-only").argument)

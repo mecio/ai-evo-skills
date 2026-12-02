@@ -127,6 +127,29 @@ class ConversationService:
                                f"turn:{digest}", f"reply:{digest}:{kind}")
 
     @staticmethod
+    def _input_hint(missing: list[str], language: str) -> str:
+        if missing == ["workspace_mode"]:
+            return ("Rispondi con `isolated` (worktree separata) oppure `current` (checkout corrente). "
+                    "Puoi anche scrivere `workspace_mode=isolated` o `workspace_mode=current`. "
+                    "Non serve il prefisso `!`: la risposta riprende il workflow."
+                    if language == "it" else
+                    "Reply with `isolated` (separate worktree) or `current` (current checkout). "
+                    "You can also write `workspace_mode=isolated` or `workspace_mode=current`. "
+                    "No `!` prefix is needed: your reply resumes the workflow.")
+        if any(token in key.casefold() for key in missing
+               for token in ("authoriz", "approv", "publish", "submit")):
+            return ("Usa la richiesta di autorizzazione specifica dell'effetto e il suo riferimento."
+                    if language == "it" else
+                    "Use the specific effect authorization request and its reference.")
+        if len(missing) != 1:
+            return ("Ci sono più dati da chiarire: usa il CLI della issue per specificarli."
+                    if language == "it" else
+                    "Multiple inputs need clarification: use the issue CLI to supply them.")
+        return (f"Rispondi con il solo valore oppure `{missing[0]}=<valore>`, senza prefisso `!`."
+                if language == "it" else
+                f"Reply with the value alone or `{missing[0]}=<value>`, without a `!` prefix.")
+
+    @staticmethod
     def _last_supervisor_pause(store: IssueConversationStore) -> dict[str, Any] | None:
         """Read the latest released supervisor pause as an advisory, never as effect authority."""
         root = store.issue_root / "supervisor"
@@ -478,10 +501,7 @@ class ConversationService:
                     missing = pending_input.get("missing_inputs")
                     if isinstance(missing, list) and missing:
                         summary += f" Blocco: mancano {', '.join(str(item) for item in missing)}."
-                        if any("authoriz" in str(item).casefold() for item in missing):
-                            summary += " Serve il comando di autorizzazione specifico per l'effetto richiesto."
-                        else:
-                            summary += " Rispondi con il valore richiesto."
+                        summary += " " + self._input_hint([str(item) for item in missing], message.language)
                 else:
                     pause = self._last_supervisor_pause(store)
                     if pause is not None:
@@ -680,7 +700,8 @@ class ConversationService:
                                "profile": profile, "missing_inputs": missing,
                                "question_at": datetime.now(timezone.utc).isoformat()})
             return self._reply(message, "input_request",
-                               f"{reason}\nDati richiesti: {', '.join(missing)}.")
+                               f"{reason}\nDati richiesti: {', '.join(missing)}.\n"
+                               + self._input_hint(missing, message.language))
         if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs",
                           "completed-branch-only", "handoff-required", "blocked",
                           "incomplete", "policy-violation"}:
