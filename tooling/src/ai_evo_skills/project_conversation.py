@@ -6,6 +6,7 @@ import uuid
 
 from .conversation_models import ConversationError
 from .conversation_identity import IdentityDirectory
+from .conversation_router import parse_command
 from .conversation_store import IssueConversationStore, _private_directory, _read_json, _write_json
 
 
@@ -53,8 +54,13 @@ def handle_project(service, binding, message):
             response = "Language updated."
         elif text in {"/help", "/status"}:
             response = (f"issue-project: project {config.project_repository}; AI: {config.ai_adapter}. "
-                        "Read-only discussion. Commands: /context [id], /language en|it, /help, /status. "
+                        "Read-only discussion. Commands: /context [id], /language en|it, "
+                        "/skill recipe [name], /skill cmd [name], /help, /status. "
                         "Use a numbered issue conversation for workflow actions.")
+        elif text == "/skill" or text.startswith("/skill "):
+            command = parse_command(text)
+            reply = service._list_skills(message, command.argument)
+            kind, response = reply.kind, reply.text
         elif text == "/context" or text.startswith("/context "):
             candidates = service.contexts.candidates()
             if text == "/context":

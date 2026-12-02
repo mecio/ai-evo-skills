@@ -400,6 +400,33 @@ class ConversationService:
                               event_id=f"{message.event_id}:response", kind=result.kind, content=result.text)
         return [result]
 
+    def _list_skills(self, message: InboundMessage, argument: str | None) -> OutboundMessage:
+        prefix = "!" if message.channel.adapter == "discord" else "/"
+        if argument is None:
+            guidance = (f"Usa **{prefix}skill recipe** per elencare le recipe o "
+                        f"**{prefix}skill cmd** per elencare i comandi." if message.language == "it" else
+                        f"Use **{prefix}skill recipe** to list recipes or "
+                        f"**{prefix}skill cmd** to list commands.")
+            return self._reply(message, "command_result", guidance)
+        if self.contexts is None:
+            return self._reply(message, "error", "Il catalogo delle skill non è configurato.")
+        kind, _, query = argument.partition(" ")
+        names = project_skill_names(self.contexts.project, kind, query or None)
+        if message.language == "it":
+            label = "Recipe" if kind == "recipe" else "Comandi"
+            heading = f"{label} del progetto"
+            suffix = f" con '{query}'" if query else ""
+            empty = f"Nessun risultato per {kind}{suffix}."
+        else:
+            heading = "Project recipes" if kind == "recipe" else "Project commands"
+            suffix = f" containing '{query}'" if query else ""
+            empty = f"No {kind} skills found{suffix}."
+        result = f"{heading} ({len(names)}):\n" + "\n".join(f"- {name}" for name in names) if names else empty
+        result += (f"\nPer eseguire una skill, invia {prefix}<nome> nel thread della issue."
+                   if message.language == "it" else
+                   f"\nTo execute a skill, send {prefix}<name> in the issue thread.")
+        return self._reply(message, "command_result", result)
+
     def _handle_authorized(self, store: IssueConversationStore, binding: IssueBinding,
                            message: InboundMessage, metadata: dict[str, Any],
                            identities: IdentityDirectory, developer: Any) -> OutboundMessage:
@@ -424,31 +451,7 @@ class ConversationService:
             message = replace(message, language=command.argument or "en")
             return self._reply(message, "command_result", f"Language set to {command.argument} for this conversation.")
         if command and command.name == "skill":
-            if command.argument is None:
-                prefix = "!" if message.channel.adapter == "discord" else "/"
-                guidance = (f"Usa **{prefix}skill recipe** per elencare le recipe o "
-                            f"**{prefix}skill cmd** per elencare i comandi." if message.language == "it" else
-                            f"Use **{prefix}skill recipe** to list recipes or "
-                            f"**{prefix}skill cmd** to list commands.")
-                return self._reply(message, "command_result", guidance)
-            if self.contexts is None:
-                return self._reply(message, "error", "Il catalogo delle skill non è configurato.")
-            kind, _, query = (command.argument or "").partition(" ")
-            names = project_skill_names(self.contexts.project, kind, query or None)
-            if message.language == "it":
-                label = "Recipe" if kind == "recipe" else "Comandi"
-                heading = f"{label} del progetto"
-                suffix = f" con '{query}'" if query else ""
-                empty = f"Nessun risultato per {kind}{suffix}."
-            else:
-                heading = "Project recipes" if kind == "recipe" else "Project commands"
-                suffix = f" containing '{query}'" if query else ""
-                empty = f"No {kind} skills found{suffix}."
-            result = f"{heading} ({len(names)}):\n" + "\n".join(f"- {name}" for name in names) if names else empty
-            result += ("\nPer eseguire una skill, invia !<nome> nel thread della issue."
-                       if message.language == "it" else
-                       "\nTo execute a skill, send !<name> in the issue thread.")
-            return self._reply(message, "command_result", result)
+            return self._list_skills(message, command.argument)
         is_assignee = identities.assignee(developer, metadata)
         owner = store.snapshot()["owner_channel"]
         if is_assignee and owner is None:

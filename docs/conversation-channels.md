@@ -138,8 +138,9 @@ Append `--help` to any bridge command, for example `!run --help`, `!autopilot --
 `work conversations cli --project` opens a permanent project discussion without an
 issue number, Assignee list or active issue worklog. `issue-0` is not an alias.
 Mapped identities must have access to the configured repository. Select the eligible
-checkout with `/context <id>`; `/context`, `/status`, `/help` and `/language en|it`
-are available. Workflow commands and direct skill execution require a numbered issue.
+checkout with `/context <id>`; `/context`, `/status`, `/help`, `/language en|it`,
+`/skill recipe [name]` and `/skill cmd [name]` are available. Skill listings work
+before selecting a checkout. Workflow commands and direct skill execution require a numbered issue.
 Project discussion is read-only and offline; action proposals never start a supervisor.
 
 Catalogs may add the optional `commands.project_discussion` role to

@@ -17,6 +17,7 @@ class ProjectConversationTest(unittest.TestCase):
         self.agent = Mock()
         self.agent.run.return_value = {"status": "answered", "response": "Project answer"}
         self.contexts = Mock()
+        self.contexts.project = self.root
         self.contexts.candidates.return_value = [{"context_id": "dev", "trunk_ref": "refs/heads/dev",
                                                 "coordinator_root": str(self.root)}]
         self.service = ConversationService(self.root, self.root / "identities.json",
@@ -52,6 +53,31 @@ class ProjectConversationTest(unittest.TestCase):
             self.assertEqual("error", self.send(command).kind)
         self.contexts.candidates.return_value = []
         self.assertEqual("error", self.send("Explain project").kind)
+        self.agent.run.assert_not_called()
+
+    def test_skill_catalog_is_available_without_context_but_execution_is_blocked(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_channel import discord_command_text
+
+        recipe = self.root / ".ai-evo-prj/skills/catalog/recipes/demo-recipe-resume-work"
+        recipe.mkdir(parents=True)
+        (recipe / "SKILL.md").write_text(
+            "---\nname: demo-recipe-resume-work\ndescription: Example\n"
+            "metadata: { ai-evo-kind: recipe, ai-evo-version: '1.0' }\n---\n")
+        self.assertIn("/skill recipe", self.send("/help").text)
+        self.assertIn("/skill recipe", self.send("/skill").text)
+        self.assertIn("demo-recipe-resume-work", self.send("/skill recipe").text)
+        self.assertIn("demo-recipe-resume-work", self.send("/skill recipe RESUME").text)
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        discord_message = InboundMessage(ChannelRef("discord", "123"), "discord-1", "user-1",
+                                         discord_command_text("!skill recipe"),
+                                         "2026-12-02T12:00:00+00:00")
+        discord_reply = self.service.handle(ProjectBinding("discord", "123"), discord_message)[0]
+        self.assertEqual("command_result", discord_reply.kind)
+        self.assertIn("demo-recipe-resume-work", discord_reply.text)
+        self.assertIn("!<name>", discord_reply.text)
+        self.assertEqual("error", self.send("/demo-recipe-resume-work").kind)
+        self.assertEqual("error", self.send("/skill recipe two words").kind)
         self.agent.run.assert_not_called()
 
     def test_identity_required_and_history_persistent(self):
