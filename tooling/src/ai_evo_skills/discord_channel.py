@@ -14,6 +14,12 @@ _COMMAND = re.compile(r"^!(status|run|rebase-branch|take|oppose|stop|approve|rev
 _DISPLAY_COMMAND = re.compile(
     r"(?<![A-Za-z0-9_])/(status|run|rebase-branch|take|oppose|stop|approve|revoke|language|context|help|new-issue)\b"
 )
+_KIND_SYMBOL = {
+    "activity": "🔵", "assistant_response": "🔵", "command_result": "🔵",
+    "workflow_result": "🟦", "handoff_result": "🟦",
+    "input_request": "🟡", "approval_request": "🟣", "handoff_request": "🟣",
+    "pull_request_created": "🟢", "error": "🔴",
+}
 
 
 def discord_command_text(content: str) -> str:
@@ -54,7 +60,7 @@ def render_parts(message: OutboundMessage) -> list[tuple[str, str]]:
     digest = hashlib.sha256(message.idempotency_key.encode("utf-8")).hexdigest()[:24]
     # Reserve enough space for the part index and a visible delivery marker.
     width = 1800
-    text = _discord_command_display(message.text) + (
+    text = _KIND_SYMBOL[message.kind] + " " + _discord_command_display(message.text) + (
         "\n" + "\n".join(message.links) if message.links else "")
     pieces: list[str] = []
     while text:
