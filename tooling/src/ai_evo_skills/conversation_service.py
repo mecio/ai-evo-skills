@@ -290,13 +290,129 @@ class ConversationService:
         except (OSError, ValueError, UnicodeError) as exc:
             raise ConversationError("Non risulta un'assegnazione interrotta e coerente per questa issue.") from exc
 
+    @staticmethod
+    def _checkpoint_supervisor_profile(store: IssueConversationStore) -> str:
+        """Accept a released recovery segment only when its durable cursor matches that run."""
+        issue_root = store.issue_root
+        supervisor_root = issue_root / "supervisor"
+
+        def read(path: Path) -> dict[str, Any]:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+                raise ValueError("unsafe recovery record")
+            value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+            if not isinstance(value, dict) or value.get("schema_version") != 1:
+                raise ValueError("invalid recovery record")
+            return value
+
+        if (issue_root.is_symlink() or supervisor_root.is_symlink()
+                or (supervisor_root / "runs").is_symlink()):
+            raise ConversationError("Il checkpoint di recovery non è verificabile.")
+        try:
+            state = read(supervisor_root / "state.json")
+            assignment_id = state.get("current_assignment")
+            profile = state.get("profile")
+            if (state.get("issue") != store.issue or state.get("status") != "released"
+                    or not isinstance(assignment_id, str)
+                    or re.fullmatch(r"run-[0-9]{3,}", assignment_id) is None
+                    or profile not in {"supervised-local", "supervised-branch-only", "supervised-draft-prs"}
+                    or not isinstance(state.get("supervisor"), str) or not state["supervisor"]):
+                raise ValueError("no released recovery assignment")
+            run_root = supervisor_root / "runs" / assignment_id
+            if run_root.is_symlink():
+                raise ValueError("unsafe recovery run")
+            assignment = read(run_root / "assignment.json")
+            run = read(run_root / "run.json")
+            turn_id = assignment.get("turn_id")
+            if (assignment.get("issue") != store.issue or assignment.get("assignment_id") != assignment_id
+                    or assignment.get("status") != "released" or assignment.get("profile") != profile
+                    or assignment.get("supervisor") != state["supervisor"]
+                    or not isinstance(turn_id, str) or re.fullmatch(r"[0-9a-f]{32}", turn_id) is None
+                    or not isinstance(assignment.get("release_reason"), str) or not assignment["release_reason"]
+                    or run.get("assignment_id") != assignment_id or run.get("status") != "released"):
+                raise ValueError("inconsistent released recovery assignment")
+
+            attempt = _attempt(issue_root)
+            attempt_root = issue_root / attempt
+            cursor_path = attempt_root / "04-implementation-recovery.json"
+            if attempt_root.is_symlink():
+                raise ValueError("unsafe recovery attempt")
+            cursor = read(cursor_path)
+            session = cursor.get("implementation_session")
+            session_prefix = f"issue-{store.issue}/{attempt}/"
+            if isinstance(session, str) and session.startswith(session_prefix):
+                session = session[len(session_prefix):]
+            worktree = cursor.get("worktree")
+            updated_at = cursor.get("updated_at")
+            updated = datetime.fromisoformat(updated_at.replace("Z", "+00:00")) if isinstance(updated_at, str) else None
+            if (cursor.get("kind") != "implementation-recovery" or cursor.get("issue") != store.issue
+                    or cursor.get("attempt") != attempt or cursor.get("profile") != profile
+                    or cursor.get("previous_assignment_id") != assignment_id
+                    or cursor.get("previous_turn_id") != turn_id
+                    or cursor.get("status") != "incomplete" or cursor.get("remote_effects") != "none-verified"
+                    or not isinstance(session, str)
+                    or re.fullmatch(r"04-implement-attempt-[0-9]{2,}", session) is None
+                    or not isinstance(cursor.get("branch"), str) or not cursor["branch"]
+                    or len(cursor["branch"]) > 256 or any(char in cursor["branch"] for char in "\r\n\x00")
+                    or not isinstance(worktree, str) or not Path(worktree).is_absolute()
+                    or len(worktree) > 4096 or any(char in worktree for char in "\r\n\x00")
+                    or not isinstance(cursor.get("base_oid"), str)
+                    or re.fullmatch(r"[0-9a-f]{40}", cursor["base_oid"]) is None
+                    or any(not isinstance(cursor.get(key), str) or not cursor[key]
+                           or len(cursor[key]) > 120 or any(ord(char) < 32 for char in cursor[key])
+                           for key in ("completed_phase", "remaining_phase"))
+                    or updated is None or updated.tzinfo is None or updated.utcoffset().total_seconds() != 0):
+                raise ValueError("invalid implementation recovery checkpoint")
+            session_path = attempt_root / session
+            if session_path.is_symlink():
+                raise ValueError("unsafe implementation session")
+            session_record = session_path / "session.json"
+            if session_record.exists() or session_record.is_symlink():
+                info = session_record.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+                    raise ValueError("unsafe implementation session record")
+                value = json.loads(session_record.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+                if not isinstance(value, dict) or value.get("complete") is True:
+                    raise ValueError("implementation already completed")
+
+            previous = assignment.get("previous_assignment")
+            seen = {assignment_id}
+            for _ in range(100):
+                if not isinstance(previous, str) or re.fullmatch(r"run-[0-9]{3,}", previous) is None or previous in seen:
+                    raise ValueError("recovery is not linked to an interrupted run")
+                seen.add(previous)
+                prior_root = supervisor_root / "runs" / previous
+                if prior_root.is_symlink():
+                    raise ValueError("unsafe prior supervisor run")
+                prior = read(prior_root / "assignment.json")
+                prior_run = read(prior_root / "run.json")
+                if (prior.get("issue") != store.issue or prior.get("assignment_id") != previous
+                        or prior.get("profile") != profile or prior_run.get("assignment_id") != previous
+                        or prior_run.get("status") != prior.get("status")):
+                    raise ValueError("inconsistent recovery ancestry")
+                if prior["status"] == "interrupted":
+                    return profile
+                if prior["status"] != "released":
+                    raise ValueError("recovery ancestry has another outcome")
+                previous = prior.get("previous_assignment")
+            raise ValueError("recovery ancestry is too long")
+        except (OSError, ValueError, UnicodeError, ConversationError) as exc:
+            raise ConversationError("Non risulta un checkpoint di recovery coerente per questa issue.") from exc
+
+    @classmethod
+    def _resumable_supervisor_profile(cls, store: IssueConversationStore) -> str:
+        try:
+            return cls._interrupted_supervisor_profile(store)
+        except ConversationError:
+            return cls._checkpoint_supervisor_profile(store)
+
     def _status_recovery_hint(self, store: IssueConversationStore, state: dict[str, Any],
                               message: InboundMessage, *, is_assignee: bool) -> str:
         """Recommend a next step only when the recorded state supports it."""
         supervisor_state, _ = _supervisor_status(self.worklog_root, store.issue, message.language)
         english = message.language == "en"
         lead = "- 🟡 Next: " if english else "- 🟡 Prossimo passo: "
-        if supervisor_state not in {"active", "interrupted"}:
+        if supervisor_state not in {"active", "interrupted", "released"}:
             if state["active_work"] is None and unfinished_activity(self.worklog_root, store.issue):
                 return lead + ("A workflow step has no recorded outcome, but there is no interrupted assignment to resume; inspect the worklog."
                                if english else "Un passaggio non ha esito registrato, ma non c'è un'assegnazione interrotta da riprendere; controlla il worklog.")
@@ -314,16 +430,21 @@ class ConversationService:
             return lead + ("Answer the pending supervisor question before /resume."
                            if english else "Rispondi alla domanda pendente del supervisor prima di /resume.")
         try:
-            self._interrupted_supervisor_profile(store)
+            self._resumable_supervisor_profile(store)
         except ConversationError:
-            return lead + ("The interrupted assignment records are inconsistent; inspect the worklog before resuming."
-                           if english else "I record dell'assegnazione interrotta sono incoerenti; controlla il worklog prima di riprendere.")
+            if supervisor_state == "released" and not unfinished_activity(self.worklog_root, store.issue):
+                return ""
+            return lead + ("The recovery records are inconsistent or missing; inspect the worklog before resuming."
+                           if english else "I record di recovery sono incoerenti o mancanti; controlla il worklog prima di riprendere.")
         if not is_assignee:
             return lead + ("The issue Assignee must request recovery."
                            if english else "La ripresa deve essere richiesta dall'Assignee della issue.")
         if state["owner_channel"] != message.channel.channel_key:
             return lead + ("Request ownership with /take before /resume."
                            if english else "Chiedi il controllo con /take prima di /resume.")
+        if supervisor_state == "released":
+            return lead + ("Use /resume to continue from the verified recovery checkpoint."
+                           if english else "Usa /resume per continuare dal checkpoint di recovery verificato.")
         return lead + ("Use /resume to verify and continue the interrupted recipe without discarding local changes."
                        if english else "Usa /resume per verificare e continuare la recipe interrotta senza scartare modifiche locali.")
 
@@ -663,6 +784,17 @@ class ConversationService:
             recovery_hint = self._status_recovery_hint(store, state, message, is_assignee=is_assignee)
             if recovery_hint:
                 summary += "\n" + recovery_hint
+            checkpoint_resumable = False
+            supervisor_state, _ = _supervisor_status(self.worklog_root, binding.issue, message.language)
+            unfinished_released = (supervisor_state == "released"
+                                   and unfinished_activity(self.worklog_root, binding.issue))
+            if state["active_work"] is None and store.get_pending() is None:
+                try:
+                    self._checkpoint_supervisor_profile(store)
+                except ConversationError:
+                    pass
+                else:
+                    checkpoint_resumable = True
             waiting_for_input = False
             if state["active_work"] is None:
                 notice = store.supervisor_notice()
@@ -683,7 +815,9 @@ class ConversationService:
                         pause_reason = self._status_reason(store, message, developer.developer_id,
                                                            metadata["repository"], pause["reason"])
                         summary += f" {label}: {pause_reason[:1000]}"
-                        if (pause["event_type"] == "handoff"
+                        if checkpoint_resumable or unfinished_released:
+                            pass
+                        elif (pause["event_type"] == "handoff"
                                 and pause["profile"] == "supervised-branch-only"
                                 and isinstance(pause["status"], str)
                                 and pause["status"].endswith("rebase-required")
@@ -776,7 +910,7 @@ class ConversationService:
                 return self._reply(message, "error", "La richiesta di stop richiede recovery prima di /resume.")
             if store.get_pending() is not None:
                 return self._reply(message, "error", "Rispondi alla domanda pendente prima di /resume.")
-            profile = self._interrupted_supervisor_profile(store)
+            profile = self._resumable_supervisor_profile(store)
             return self._supervise(store, binding, message, developer.developer_id, profile,
                                    requested_action="resume-interrupted-implementation")
         if command and command.name == "rebase-branch":

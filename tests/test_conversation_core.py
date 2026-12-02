@@ -200,7 +200,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("error", send("other-channel", "!resume", "user-unknown").kind)
         assignment["profile"] = "supervised-local"
         assignment_path.write_text(json.dumps(assignment))
-        self.assertIn("assignment records are inconsistent", send("status-wrong-profile", "!status").text)
+        self.assertIn("recovery records are inconsistent", send("status-wrong-profile", "!status").text)
         self.assertNotIn("Use /resume", send("status-wrong-profile-2", "!status").text)
         self.assertEqual("error", send("wrong-profile", "!resume").kind)
         self.assertEqual([], agent.calls)
@@ -242,6 +242,106 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertNotIn("Use /resume", send("status-pending-2", "!status").text)
         self.assertEqual("error", send("resume-pending", "!resume").kind)
         self.assertEqual(1, len(agent.calls))
+
+        self.store.set_pending(None)
+        next_turn = agent.calls[0][1]["turn_id"]
+        next_owner = agent.calls[0][1]["owner"]
+        next_run = worklog / "supervisor/runs/run-003"
+        next_run.mkdir()
+        state.update(status="released", current_assignment="run-003", supervisor=next_owner)
+        (worklog / "supervisor/state.json").write_text(json.dumps(state))
+        (next_run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-003",
+            "status": "released", "profile": "supervised-draft-prs",
+            "supervisor": next_owner, "turn_id": next_turn,
+            "previous_assignment": "run-002", "release_reason": "Recovery segment incomplete"}))
+        (next_run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-003", "status": "released"}))
+        attempt = worklog / "attempt-01"
+        session = attempt / "04-implement-attempt-01"
+        session.mkdir(parents=True)
+        (session / "session.json").write_text(json.dumps({"complete": False}))
+        cursor_path = attempt / "04-implementation-recovery.json"
+        cursor = {"schema_version": 1, "kind": "implementation-recovery", "issue": 42,
+                  "attempt": "attempt-01", "implementation_session": "04-implement-attempt-01",
+                  "profile": "supervised-draft-prs", "previous_assignment_id": "run-003",
+                  "previous_turn_id": next_turn, "branch": "feature/issue-42",
+                  "worktree": str(self.root), "base_oid": "a" * 40,
+                  "completed_phase": "pre-tests-completed", "remaining_phase": "implementation",
+                  "status": "incomplete", "remote_effects": "none-verified",
+                  "updated_at": NOW.isoformat()}
+        activity_path = worklog / "activity/events.jsonl"
+        activity_path.parent.mkdir()
+        activity_path.write_text(json.dumps({
+            "schema_version": 1, "sequence": 1, "event_id": "recovery:step:implement_issue:started",
+            "recorded_at": NOW.isoformat(), "issue": 42, "session": "recovery",
+            "recipe": "test-recipe", "command": "test-command", "activity": "implement_issue",
+            "status": "started"}) + "\n")
+        (next_run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-003", "status": "released", "events": 1}))
+        (next_run / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "sequence": 1, "event": {
+                "type": "waiting", "reason": "Recovery segment incomplete"}}))
+        no_checkpoint_status = send("status-no-checkpoint", "!status").text
+        self.assertNotIn("Use /resume", no_checkpoint_status)
+        self.assertNotIn("/run supervised-draft-prs", no_checkpoint_status)
+        self.assertEqual("error", send("resume-no-checkpoint", "!resume").kind)
+        self.assertEqual(1, len(agent.calls))
+        cursor_path.write_text(json.dumps(cursor))
+        checkpoint_status = send("status-checkpoint", "!status").text
+        self.assertIn("Use /resume to continue from the verified recovery checkpoint", checkpoint_status)
+        self.assertNotIn("/run supervised-draft-prs", checkpoint_status)
+        second = send("resume-checkpoint", "!resume")
+        self.assertEqual("workflow_result", second.kind)
+        self.assertEqual(2, len(agent.calls))
+        self.assertEqual("resume-interrupted-implementation", agent.calls[1][1]["requested_action"])
+        self.assertEqual("supervised-draft-prs", agent.calls[1][1]["profile"])
+        self.assertNotEqual(next_turn, agent.calls[1][1]["turn_id"])
+        self.assertEqual("discord", self.store.snapshot()["owner_channel"])
+
+        third_turn = agent.calls[1][1]["turn_id"]
+        third_owner = agent.calls[1][1]["owner"]
+        third_run = worklog / "supervisor/runs/run-004"
+        third_run.mkdir()
+        state.update(current_assignment="run-004", supervisor=third_owner)
+        (worklog / "supervisor/state.json").write_text(json.dumps(state))
+        (third_run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-004",
+            "status": "released", "profile": "supervised-draft-prs",
+            "supervisor": third_owner, "turn_id": third_turn,
+            "previous_assignment": "run-003", "release_reason": "Recovery segment incomplete"}))
+        (third_run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-004", "status": "released"}))
+        cursor.update(previous_assignment_id="run-004", previous_turn_id=third_turn,
+                      completed_phase="implementation", remaining_phase="consolidation-tests")
+        cursor_path.write_text(json.dumps(cursor))
+        self.assertEqual("workflow_result", send("resume-third-segment", "!resume").kind)
+        self.assertEqual(3, len(agent.calls))
+        self.assertEqual("resume-interrupted-implementation", agent.calls[2][1]["requested_action"])
+
+        for field, invalid in (("previous_turn_id", "b" * 32), ("previous_assignment_id", "run-002"),
+                               ("base_oid", "invalid"), ("profile", "supervised-local"),
+                               ("remote_effects", "uncertain"), ("attempt", "attempt-02")):
+            with self.subTest(field=field):
+                changed = {**cursor, field: invalid}
+                cursor_path.write_text(json.dumps(changed))
+                with self.assertRaises(ConversationError):
+                    service._checkpoint_supervisor_profile(self.store)
+        cursor_path.write_text(json.dumps(cursor))
+        (session / "session.json").write_text(json.dumps({"complete": True}))
+        with self.assertRaises(ConversationError):
+            service._checkpoint_supervisor_profile(self.store)
+        (session / "session.json").write_text(json.dumps({"complete": False}))
+        (run_root / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-002", "status": "completed"}))
+        with self.assertRaises(ConversationError):
+            service._checkpoint_supervisor_profile(self.store)
+        (run_root / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-002", "status": "interrupted"}))
+        cursor_path.unlink()
+        cursor_path.symlink_to(session / "session.json")
+        with self.assertRaises(ConversationError):
+            service._checkpoint_supervisor_profile(self.store)
 
     def test_owner_persists_and_transfer_requires_request_and_ten_seconds(self) -> None:
         self.assertEqual("cli", self.store.initialize_owner("cli")["owner_channel"])
