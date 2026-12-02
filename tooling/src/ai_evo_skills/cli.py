@@ -54,7 +54,6 @@ from .conversation_context import ConversationContexts
 from .conversation_setup import ConversationSetupError, guided_setup as guided_conversation_setup
 from .conversation_language import translate
 from .conversation_store import IssueConversationStore
-from .conversation_store import _private_directory as conversation_private_directory, _write_json as write_conversation_json
 from .remote_effects import RemoteEffectGate
 from .service_supervisor import ConversationLifecycle
 from .discord_gateway import DiscordGatewayBridge
@@ -1872,32 +1871,6 @@ def cmd_conversation_identity_crypto(args: argparse.Namespace) -> None:
     print(json.dumps({"path": str(result)}, ensure_ascii=False))
 
 
-def cmd_conversation_init(args: argparse.Namespace) -> None:
-    root = resolve_worklog_root(repo_root())
-    directory = root / "conversations"
-    conversation_private_directory(directory)
-    config = ConversationConfig(args.chat_command, args.supervisor_command, args.ai_adapter,
-                                args.supervisor_control_script, args.followups_path,
-                                args.creation_step_command, args.creation_command,
-                                args.creation_repository)
-    config_path = directory / "config.json"
-    identities_path = directory / "identities.json"
-    if os.path.lexists(config_path) or os.path.lexists(identities_path):
-        raise EvoError("conversation configuration already exists; edit private files manually")
-    write_conversation_json(config_path, {
-        "schema_version": 1, "chat_command": config.chat_command,
-        "supervisor_command": config.supervisor_command, "ai_adapter": config.ai_adapter,
-        **({"supervisor_control_script": config.supervisor_control_script}
-           if config.supervisor_control_script else {}),
-        **({"followups_path": config.followups_path} if config.followups_path else {}),
-        **({"creation_step_command": config.creation_step_command,
-            "creation_command": config.creation_command,
-            "creation_repository": config.creation_repository}
-           if config.creation_step_command else {})})
-    write_conversation_json(identities_path, {"schema_version": 1, "identities": []})
-    print(json.dumps({"config": str(config_path), "identities": str(identities_path)}, ensure_ascii=False))
-
-
 def cmd_conversation_setup(args: argparse.Namespace) -> None:
     if not sys.stdin.isatty():
         raise EvoError("conversation setup needs an interactive terminal")
@@ -2575,17 +2548,6 @@ def parser() -> argparse.ArgumentParser:
     conversation_cli.add_argument("--issue", type=int, required=True)
     conversation_cli.add_argument("--text", help="send one turn and exit; otherwise use interactive mode")
     conversation_cli.set_defaults(func=cmd_conversation_cli)
-    conversation_init = conversations_sub.add_parser("init", help="create private conversation configuration")
-    conversation_init.add_argument("--chat-command", required=True)
-    conversation_init.add_argument("--supervisor-command", required=True)
-    conversation_init.add_argument("--ai-adapter", choices=("codex", "claude"), required=True)
-    conversation_init.add_argument("--supervisor-control-script",
-                                   help="project-relative executable for assignment interruption")
-    conversation_init.add_argument("--followups-path", help="local Markdown file for deferred work")
-    conversation_init.add_argument("--creation-step-command", help="read-only issue design step command")
-    conversation_init.add_argument("--creation-command", help="issue creation command")
-    conversation_init.add_argument("--creation-repository", help="GitHub owner/repo for parent-channel creation")
-    conversation_init.set_defaults(func=cmd_conversation_init)
     conversation_setup = conversations_sub.add_parser(
         "setup", help="guide private identity configuration and first Discord bridge launch")
     conversation_setup.add_argument("--no-start", action="store_true",

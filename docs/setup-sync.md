@@ -70,4 +70,5 @@ explicit optional skip while stopping with actionable instructions otherwise.
 
 `workspace setup` never invents a secret, sends it to a service, prints it, or stores a skip decision. It checks
 the Discord publisher prerequisite. To collect conversation identities and launch the bridge interactively, run
-`work conversations setup` after the publisher is configured.
+`work conversations setup` after the publisher is configured. That command installs the locked Discord Python
+extra into `.ai-evo` when it is missing, using `uv` on the computer running the bridge.

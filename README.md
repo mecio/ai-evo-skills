@@ -254,8 +254,11 @@ command -v uv gh codex
 gh auth status
 gh repo view --json nameWithOwner
 .ai-evo/bin/ai-evo-skills core install
-uv sync --frozen --extra discord --project .ai-evo
 ```
+
+`work conversations setup` and the first `work conversations start` install the locked Discord extra into
+`.ai-evo` automatically if it is missing. This requires `uv` and package download access on the computer
+running the bridge.
 
 Create the private Discord files with the JSON values described in the
 [publisher guide](docs/discord-publisher.md). Set `secrets.json` to `{"schema_version":1,"bot_token":"..."}`

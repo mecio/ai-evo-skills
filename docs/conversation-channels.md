@@ -20,25 +20,17 @@ The core resolves these roles and checks that the discussion command is read-onl
 ai-evo-skills work conversations setup
 ```
 
-It reads the catalog index without prompting for internal command or script names, checks the publisher and Discord dependency, offers Git and GitHub identity defaults, asks for the Discord user ID, writes private configuration, and offers to start the bridge. It preserves an existing populated identity map. Use `--no-start` to configure without launching. Later, `work conversations start --adapter discord` runs the same first-run setup automatically if configuration is missing; with complete configuration it starts without prompts. Keep `setup` for explicit changes: `setup --override --no-start` lets you change the AI adapter and optionally your Discord identity while preserving other mapped developers. Stop the bridge before overriding its configuration. The publisher remains a separate process: run `work discord run` in another terminal. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
-
-For manual or automated initial configuration, the lower-level command is:
+It reads the catalog index without prompting for internal command or script names, checks the publisher, installs the locked Discord extra if needed, offers Git and GitHub identity defaults, asks for the Discord user ID, writes private configuration, and offers to start the bridge. It preserves an existing populated identity map. To configure without launching, run:
 
 ```bash
-ai-evo-skills work conversations init \
-  --chat-command CHAT_COMMAND_FROM_PROJECT_CATALOG \
-  --supervisor-command acme-cmd-supervise-github-issue-workflow \
-  --ai-adapter codex \
-  --supervisor-control-script scripts/acme-supervisor-github-issue-workflow \
-  --followups-path .ai-evo-work/OPEN-FOLLOWUPS.md \
-  --creation-step-command CREATION_STEP_COMMAND_FROM_PROJECT_CATALOG \
-  --creation-command acme-cmd-create-github-issue \
-  --creation-repository owner/repository
+ai-evo-skills work conversations setup --no-start
 ```
 
-The manual command creates `.ai-evo-work/conversations/config.json` and `identities.json` with directory mode `0700` and file mode `0600`. Adapt command names and paths to the actual catalog. The chat command must enforce `workspace: read-only` and `network: disabled`, have no remote capabilities, and return a JSON object matching its output schema. The conversation runner adds `response_language` (`en` or `it`) to the resolved handoff after catalog planning and instructs the agent to use it for user-facing fields such as `response` and `reason`. English is the default.
+Later, `work conversations start --adapter discord` runs the same first-run setup automatically if configuration is missing; with complete configuration it starts without prompts. Keep `setup` for explicit changes: `setup --override --no-start` lets you change the AI adapter and optionally your Discord identity while preserving other mapped developers. Stop the bridge before overriding its configuration. The publisher remains a separate process: run `work discord run` in another terminal. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
 
-Fill in `identities.json` manually:
+Setup creates `.ai-evo-work/conversations/config.json` and `identities.json` with directory mode `0700` and file mode `0600`. The chat command must enforce `workspace: read-only` and `network: disabled`, have no remote capabilities, and return a JSON object matching its output schema. The conversation runner adds `response_language` (`en` or `it`) to the resolved handoff after catalog planning and instructs the agent to use it for user-facing fields such as `response` and `reason`. English is the default.
+
+The guided setup fills in your identity. For additional identities or manual changes, the file format is:
 
 ```json
 {
@@ -92,7 +84,7 @@ Free text first goes through a read-only catalog command. A work proposal for th
 
 ## Discord
 
-First configure the Discord publisher as described in [discord-publisher.md](discord-publisher.md). The bot needs the `message_content` Gateway intent enabled in the Discord application settings. Install the package's `discord` extra (`pip install '.[discord]'`) in the bridge environment, then run:
+First configure the Discord publisher as described in [discord-publisher.md](discord-publisher.md). The bot needs the `message_content` Gateway intent enabled in the Discord application settings. Run `work conversations setup` to prepare the bridge environment, then run:
 
 ```bash
 ai-evo-skills work conversations run --adapter discord

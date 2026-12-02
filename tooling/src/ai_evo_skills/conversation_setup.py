@@ -115,9 +115,18 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
     return chat, supervisor, control
 
 
-def _preflight(root: Path) -> None:
+def _preflight(project: Path, root: Path) -> None:
     if importlib.util.find_spec("discord") is None:
-        raise ConversationSetupError("Discord package is missing; run uv sync --frozen --extra discord --project .ai-evo")
+        command = ("uv", "sync", "--frozen", "--extra", "discord", "--project", str(project / ".ai-evo"))
+        try:
+            result = subprocess.run(command, cwd=project, check=False)
+        except OSError as exc:
+            raise ConversationSetupError(f"cannot install Discord support: {exc}; install uv and retry") from exc
+        if result.returncode != 0 or importlib.util.find_spec("discord") is None:
+            raise ConversationSetupError(
+                "Discord support could not be installed in .ai-evo. "
+                "Resolve the uv error above, then retry work conversations setup or start"
+            )
     try:
         load_secrets(root)
         config = load_global_config(root / "discord" / "config.json")
@@ -131,7 +140,7 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
                  probe: Probe = _probe, start: bool = True,
                  confirm_start: bool = True, override: bool = False) -> dict:
     """Create missing private files, validate existing ones, then optionally start the bridge."""
-    _preflight(root)
+    _preflight(project, root)
     directory = root / "conversations"
     _private_directory(directory)
     config_path = directory / "config.json"

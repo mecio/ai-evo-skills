@@ -4,15 +4,16 @@ import json
 import tempfile
 import unittest
 from argparse import Namespace
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ai_evo_skills.conversation_identity import IdentityDirectory
 from ai_evo_skills.conversation_service import ConversationConfig
-from ai_evo_skills.conversation_setup import ConversationSetupError, guided_setup
-from ai_evo_skills.cli import cmd_conversation_lifecycle
+from ai_evo_skills.conversation_setup import ConversationSetupError, _preflight, guided_setup
+from ai_evo_skills.cli import cmd_conversation_lifecycle, parser
 
 
 class ConversationSetupTest(unittest.TestCase):
@@ -53,6 +54,29 @@ class ConversationSetupTest(unittest.TestCase):
     @staticmethod
     def prompt(question: str) -> str:
         return "123456789012345678" if question.startswith("Discord user ID") else ""
+
+    @patch("ai_evo_skills.conversation_setup.importlib.util.find_spec", side_effect=[None, object()])
+    @patch("ai_evo_skills.conversation_setup.subprocess.run", return_value=SimpleNamespace(returncode=0))
+    @patch("ai_evo_skills.conversation_setup.load_secrets")
+    @patch("ai_evo_skills.conversation_setup.load_global_config", return_value={"enabled": True})
+    def test_preflight_installs_missing_discord_extra(self, _config, _secrets, run, _spec) -> None:
+        _preflight(self.project, self.root)
+        run.assert_called_once_with(
+            ("uv", "sync", "--frozen", "--extra", "discord", "--project",
+             str(self.project / ".ai-evo")), cwd=self.project, check=False)
+
+    @patch("ai_evo_skills.conversation_setup.importlib.util.find_spec", return_value=None)
+    @patch("ai_evo_skills.conversation_setup.subprocess.run", return_value=SimpleNamespace(returncode=2))
+    def test_preflight_reports_failed_discord_install(self, _run, _spec) -> None:
+        with self.assertRaisesRegex(ConversationSetupError, "Resolve the uv error"):
+            _preflight(self.project, self.root)
+
+    def test_setup_without_start_is_available_and_init_is_removed(self) -> None:
+        arguments = parser().parse_args(["work", "conversations", "setup", "--no-start"])
+        self.assertTrue(arguments.no_start)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as failure:
+            parser().parse_args(["work", "conversations", "init"])
+        self.assertEqual(2, failure.exception.code)
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_guides_first_setup_and_preserves_existing_files(self, _preflight) -> None:
