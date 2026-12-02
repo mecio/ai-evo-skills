@@ -19,6 +19,7 @@ from ai_evo_skills.conversation_router import explicit_opposition, explicit_remo
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
 from ai_evo_skills.conversation_activity_status import workflow_status
+from ai_evo_skills.conversation_language import translate
 from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identities
 from ai_evo_skills.discord_channel import DiscordConversationSink, render_parts, normalize_discord_message, discord_command_text
 from ai_evo_skills.remote_effects import RemoteEffectGate
@@ -45,6 +46,22 @@ class ConversationCoreTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
+
+    def test_english_replies_translate_legacy_italian_messages(self) -> None:
+        cases = {
+            "Il catalogo delle skill non è configurato.": "The skill catalog is not configured.",
+            "La scelta del contesto non è configurata.": "Context selection is not configured.",
+            "Solo l'Assignee titolare può scegliere il contesto.":
+                "Only the owning Assignee may select the context.",
+            "Scegli il contesto della issue con /context prima di proseguire.":
+                "Select the issue context with /context before continuing.",
+            "Skill del progetto non trovata: acme-recipe-missing.":
+                "Project skill not found: acme-recipe-missing.",
+        }
+        for italian, english in cases.items():
+            with self.subTest(message=italian):
+                self.assertEqual(english, translate(italian, "en"))
+                self.assertEqual(italian, translate(italian, "it"))
 
     def test_workflow_status_separates_last_event_from_unfinished_step(self) -> None:
         path = self.root / "issue-42/activity/events.jsonl"
@@ -602,7 +619,7 @@ class ConversationCoreTest(unittest.TestCase):
         agent.forced_status = "completed-branch-only"
         self.assertIn("supervisor status does not match the requested profile",
                       send("msg-8", "/run supervised-branch-only")[0].text)
-        self.assertIn("Non risulta un rebase", send("msg-rebase-early", "/rebase-branch")[0].text)
+        self.assertIn("No branch rebase is awaiting authorization", send("msg-rebase-early", "/rebase-branch")[0].text)
 
         run_dir = worklog / "supervisor/runs/run-001"
         run_dir.mkdir(parents=True)
@@ -629,14 +646,14 @@ class ConversationCoreTest(unittest.TestCase):
             "report": {"issue": 42, "status": "branch-publish-required",
                        "missing_inputs": ["publication_authorized"]}}}))
         calls = len(agent.calls)
-        self.assertIn("Non risulta un rebase", send("msg-rebase-wrong", "/rebase-branch")[0].text)
+        self.assertIn("No branch rebase is awaiting authorization", send("msg-rebase-wrong", "/rebase-branch")[0].text)
         self.assertEqual(calls, len(agent.calls))
         event_path.write_text(json.dumps({"sequence": 1, "event": {
             "type": "waiting", "reason": "Branch republished; review remains."}}))
         waiting = send("msg-status-waiting", "/status")[0].text
         self.assertIn("Branch republished; review remains.", waiting)
         self.assertIn("/run supervised-branch-only", waiting)
-        self.assertIn("Non risulta un rebase", send("msg-rebase-repeat", "/rebase-branch")[0].text)
+        self.assertIn("No branch rebase is awaiting authorization", send("msg-rebase-repeat", "/rebase-branch")[0].text)
         self.assertIsNone(self.store.snapshot()["active_work"])
 
     def test_identity_ciphertext_roundtrip_and_tamper_rejection(self) -> None:

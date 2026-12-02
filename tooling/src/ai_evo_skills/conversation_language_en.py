@@ -61,6 +61,16 @@ EXACT = {
         "Skill request received. I will check authorization and context; a result or error will follow.",
     "Richiesta di rebase e ripubblicazione del branch ricevuta. Verifico autorizzazioni e contesto; seguirà l'esito del turno o un errore.":
         "Rebase and branch republication request received. I will check authorization and context; a result or error will follow.",
+    "Il catalogo delle skill non è configurato.": "The skill catalog is not configured.",
+    "La scelta del contesto non è configurata.": "Context selection is not configured.",
+    "Solo l'Assignee titolare può scegliere il contesto.":
+        "Only the owning Assignee may select the context.",
+    "Scegli il contesto della issue con /context prima di proseguire.":
+        "Select the issue context with /context before continuing.",
+    "Non risulta un rebase del branch in attesa di autorizzazione per questa issue.":
+        "No branch rebase is awaiting authorization for this issue.",
+    "La skill non ha restituito un risultato valido.": "The skill returned an invalid result.",
+    "Skill completata senza output.": "Skill completed without output.",
 }
 
 
@@ -97,6 +107,8 @@ def render(text: str) -> str:
         (r"^Il dialogo della issue è sul canale (.+)\. Usa /take per chiedere il bastone\.$",
          r"The issue conversation is on channel \1. Use /take to request ownership."),
         (r"^Specifica il valore di (.+)\.$", r"Specify the value of \1."),
+        (r"^Skill del progetto non trovata: (.+)\.$", r"Project skill not found: \1."),
+        (r"^Nome skill ambiguo: (.+)\.$", r"Ambiguous skill name: \1."),
         (r"^(.+)\nDati richiesti: (.+)\.$", r"\1\nRequired inputs: \2."),
     )
     for pattern, replacement in substitutions:

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +13,7 @@ import yaml
 
 ENGINE = Path(__file__).resolve().parents[1]
 CLI_ENV = {**os.environ, "PYTHONPATH": str(ENGINE / "tooling/src")}
-COMMAND = ["python3", "-m", "ai_evo_skills.cli"]
+COMMAND = [sys.executable, "-m", "ai_evo_skills.cli"]
 VALID_COMMAND = """---
 name: abc-inspect
 description: Inspect a target and report the result.

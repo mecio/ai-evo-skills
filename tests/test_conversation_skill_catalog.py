@@ -167,7 +167,7 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.assertEqual(2, len(agent.calls))
         unknown = send("msg-4", "!demo-recipe-unknown-work")
         self.assertEqual("error", unknown.kind)
-        self.assertIn("non trovata", unknown.text)
+        self.assertIn("Project skill not found", unknown.text)
 
 
 if __name__ == "__main__":

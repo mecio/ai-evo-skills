@@ -186,10 +186,14 @@ class IssueCreationService:
                         except ConversationError as exc:
                             response = str(exc)
                         else:
-                            response = f"Contesto bozza: {binding['context_id']}. Descrivi ora la issue."
+                            response = (f"Contesto bozza: {binding['context_id']}. Descrivi ora la issue."
+                                        if message.language == "it" else
+                                        f"Draft context: {binding['context_id']}. Describe the issue now.")
                     else:
                         choices = ", ".join(item["context_id"] for item in self.contexts.candidates())
-                        response = f"Contesti disponibili: {choices or 'nessuno'}. Usa /context <id>."
+                        response = (f"Contesti disponibili: {choices or 'nessuno'}. Usa /context <id>."
+                                    if message.language == "it" else
+                                    f"Available contexts: {choices or 'none'}. Use /context <id>.")
                     current["last_event"] = message.event_id
                     current["last_response"] = response
                     _write_json(path, current)
@@ -197,7 +201,9 @@ class IssueCreationService:
                 binding = self.contexts.bound_draft(draft_id)
                 if binding is None:
                     choices = ", ".join(item["context_id"] for item in self.contexts.candidates())
-                    response = f"Scegli il contesto della bozza: {choices or 'nessuno'}. Usa /context <id>."
+                    response = (f"Scegli il contesto della bozza: {choices or 'nessuno'}. Usa /context <id>."
+                                if message.language == "it" else
+                                f"Select the draft context: {choices or 'none'}. Use /context <id>.")
                     current["last_event"] = message.event_id
                     current["last_response"] = response
                     _write_json(path, current)

@@ -460,30 +460,45 @@ class ConversationService:
                 return self._discuss(store, binding, message, developer.developer_id,
                                      metadata["repository"], may_operate=False, diagnostics=evidence)
         if command and command.name == "help":
-            return self._reply(message, "command_result",
-                               "Comandi: /status, /context [id], "
-                               "/run [supervised-local|supervised-draft-prs|supervised-branch-only], "
-                               "/rebase-branch, "
-                               "/take, /oppose, /stop, /approve <riferimento>, "
-                               "/revoke <riferimento>, /language en|it, "
-                               "/autopilot enable|disable|status, /skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help. Aggiungi --help a un comando per i dettagli.")
+            if message.language == "it":
+                text = ("Comandi: /status, /context [id], "
+                        "/run [supervised-local|supervised-draft-prs|supervised-branch-only], "
+                        "/rebase-branch, "
+                        "/take, /oppose, /stop, /approve <riferimento>, "
+                        "/revoke <riferimento>, /language en|it, "
+                        "/autopilot enable|disable|status, /skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help. Aggiungi --help a un comando per i dettagli.")
+            else:
+                text = ("Commands: /status, /context [id], "
+                        "/run [supervised-local|supervised-draft-prs|supervised-branch-only], "
+                        "/rebase-branch, "
+                        "/take, /oppose, /stop, /approve <reference>, "
+                        "/revoke <reference>, /language en|it, "
+                        "/autopilot enable|disable|status, /skill recipe [name], /skill cmd [name], /<skill-name>, /help. Add --help to a command for details.")
+            return self._reply(message, "command_result", text)
         if command and command.name == "context":
             if self.contexts is None:
                 return self._reply(message, "error", "La scelta del contesto non è configurata.")
             if command.argument is None:
                 current = self.contexts.bound_issue(binding.issue)
                 choices = self.contexts.candidates()
-                names = ", ".join(item["context_id"] for item in choices) or "nessuno"
-                return self._reply(message, "command_result",
-                                   f"Contesto issue #{binding.issue}: "
-                                   f"{current['context_id'] if current else 'da scegliere'}. "
-                                   f"Disponibili: {names}. Usa /context <id> per scegliere.")
+                names = ", ".join(item["context_id"] for item in choices)
+                if message.language == "it":
+                    text = (f"Contesto issue #{binding.issue}: "
+                            f"{current['context_id'] if current else 'da scegliere'}. "
+                            f"Disponibili: {names or 'nessuno'}. Usa /context <id> per scegliere.")
+                else:
+                    text = (f"Issue #{binding.issue} context: "
+                            f"{current['context_id'] if current else 'not selected'}. "
+                            f"Available: {names or 'none'}. Use /context <id> to select one.")
+                return self._reply(message, "command_result", text)
             if not is_assignee or owner != message.channel.channel_key:
                 return self._reply(message, "error", "Solo l'Assignee titolare può scegliere il contesto.")
             selected = self.contexts.choose_issue(binding.issue, command.argument,
                                                   developer.developer_id, message.channel.channel_key)
+            label = "Contesto issue" if message.language == "it" else "Issue"
+            suffix = "" if message.language == "it" else " context"
             return self._reply(message, "command_result",
-                               f"Contesto issue #{binding.issue}: {selected['context_id']} "
+                               f"{label} #{binding.issue}{suffix}: {selected['context_id']} "
                                f"({selected['trunk_ref']}).")
         if command and command.name == "autopilot":
             if command.argument != "status" and (not is_assignee or owner != message.channel.channel_key):
@@ -509,18 +524,28 @@ class ConversationService:
             return self._reply(message, "command_result", text)
         if command and command.name == "status":
             state = store.snapshot()
-            active = "sì" if state["active_work"] else "no"
+            active = ("sì" if message.language == "it" else "yes") if state["active_work"] else "no"
             pending = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, binding.issue).status()
-            remote = (f" Conferma {pending['status']}: {pending['effect']} su {pending['target']} per {pending['attempt']} "
-                      f"({pending['request_id']})." if pending else "")
-            missing_assignees = (" Mancano Assignee in issue-metadata.json: "
-                                 "la issue non è pilotabile." if not metadata.get("assignees") else "")
+            if message.language == "it":
+                remote = (f" Conferma {pending['status']}: {pending['effect']} su {pending['target']} per {pending['attempt']} "
+                          f"({pending['request_id']})." if pending else "")
+                missing_assignees = (" Mancano Assignee in issue-metadata.json: "
+                                     "la issue non è pilotabile." if not metadata.get("assignees") else "")
+            else:
+                remote = (f" Confirmation {pending['status']}: {pending['effect']} on {pending['target']} for {pending['attempt']} "
+                          f"({pending['request_id']})." if pending else "")
+                missing_assignees = (" No Assignees in issue-metadata.json: "
+                                     "this issue cannot be controlled." if not metadata.get("assignees") else "")
             conversation_icon = "🟡" if state["active_work"] else "🔵"
-            summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "
-                       f"turno attivo: {active}; richieste in coda: {len(state['queue'])}; "
-                       f"IA del dialogo: {self.config.ai_adapter}."
-                       f"{remote}{missing_assignees}\n"
-                       f"{workflow_status(self.worklog_root, binding.issue, message.language)}")
+            if message.language == "it":
+                summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "
+                           f"turno attivo: {active}; richieste in coda: {len(state['queue'])}; "
+                           f"IA del dialogo: {self.config.ai_adapter}.")
+            else:
+                summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversation: Owner channel: {state['owner_channel'] or 'none'}; "
+                           f"active turn: {active}; queued requests: {len(state['queue'])}; "
+                           f"Conversation AI: {self.config.ai_adapter}.")
+            summary += f"{remote}{missing_assignees}\n{workflow_status(self.worklog_root, binding.issue, message.language)}"
             waiting_for_input = False
             if state["active_work"] is None:
                 notice = store.supervisor_notice()
@@ -531,25 +556,35 @@ class ConversationService:
                     missing = pending_input.get("missing_inputs")
                     if isinstance(missing, list) and missing:
                         waiting_for_input = True
-                        summary += f" Blocco: mancano {', '.join(str(item) for item in missing)}."
+                        label = "Blocco: mancano" if message.language == "it" else "Blocked: missing"
+                        summary += f" {label} {', '.join(str(item) for item in missing)}."
                         summary += "\n\n" + self._input_hint([str(item) for item in missing], message.language)
                 else:
                     pause = self._last_supervisor_pause(store)
                     if pause is not None:
-                        summary += f" Ultima pausa: {pause['reason'][:1000]}"
+                        label = "Ultima pausa" if message.language == "it" else "Latest pause"
+                        summary += f" {label}: {pause['reason'][:1000]}"
                         if (pause["event_type"] == "handoff"
                                 and pause["profile"] == "supervised-branch-only"
                                 and isinstance(pause["status"], str)
                                 and pause["status"].endswith("rebase-required")
                                 and "publication_authorized" in pause["missing_inputs"]):
-                            summary += " Risoluzione: usa /rebase-branch per autorizzare il rebase e la ripubblicazione del solo branch, senza PR."
+                            summary += (" Risoluzione: usa /rebase-branch per autorizzare il rebase e la ripubblicazione del solo branch, senza PR."
+                                        if message.language == "it" else
+                                        " Resolution: use /rebase-branch to authorize rebasing and republishing the branch without a PR.")
                         elif pause["event_type"] == "waiting" and pause["profile"] in {
                                 "supervised-local", "supervised-branch-only", "supervised-draft-prs"}:
-                            summary += f" Risoluzione: usa /run {pause['profile']} per riprendere dal worklog."
+                            summary += (f" Risoluzione: usa /run {pause['profile']} per riprendere dal worklog."
+                                        if message.language == "it" else
+                                        f" Resolution: use /run {pause['profile']} to resume from the worklog.")
                         elif pause["missing_inputs"]:
-                            summary += f" Risolvi gli input mancanti: {', '.join(pause['missing_inputs'])}."
+                            summary += (f" Risolvi gli input mancanti: {', '.join(pause['missing_inputs'])}."
+                                        if message.language == "it" else
+                                        f" Supply the missing inputs: {', '.join(pause['missing_inputs'])}.")
                         else:
-                            summary += " Risolvi il blocco indicato prima di riprendere con /run."
+                            summary += (" Risolvi il blocco indicato prima di riprendere con /run."
+                                        if message.language == "it" else
+                                        " Resolve the reported blocker before resuming with /run.")
                 if notice is not None and notice["waiting"]:
                     waiting_for_input = True
                     label = ("**In attesa di una tua decisione**" if message.language == "it"
@@ -715,9 +750,13 @@ class ConversationService:
         store.finish_work(turn_id)
         if store.cancel_request() is not None:
             self.recover_issue(binding.issue)
-        output = value["output"].strip() or "Skill completata senza output."
+        output = value["output"].strip() or ("Skill completata senza output." if message.language == "it"
+                                              else "Skill completed without output.")
         if len(output) > 64_000:
-            output = output[:64_000] + "\n[Output troncato; risultato completo negli artifact privati.]"
+            suffix = ("\n[Output troncato; risultato completo negli artifact privati.]"
+                      if message.language == "it" else
+                      "\n[Output truncated; full result is in the private artifacts.]")
+            output = output[:64_000] + suffix
         return self._reply(message, "workflow_result", f"{name}:\n{output}")
 
     def _supervise(self, store: IssueConversationStore, binding: IssueBinding,

@@ -189,9 +189,10 @@ else:
                 parent_id="parent", guild_id="guild", bot_user_id="bot")
             return service.handle(binding, message)[0]
 
-        self.assertIn("/context", send("1", "!run supervised-branch-only").text)
+        self.assertEqual("Select the issue context with /context before continuing.",
+                         send("1", "!run supervised-branch-only").text)
         agent.run.assert_not_called()
-        self.assertIn("main", send("2", "!context main").text)
+        self.assertIn("Issue #42 context: main", send("2", "!context main").text)
         self.assertEqual("Branches published.", send("3", "!run supervised-branch-only").text)
         self.assertEqual("supervised-branch-only", agent.run.call_args.args[3]["profile"])
         self.assertEqual(self.project, agent.run.call_args.kwargs["project_root"])
@@ -219,13 +220,14 @@ else:
 
         with patch("ai_evo_skills.issue_creation.IdentityDirectory.load", return_value=identities):
             first = service.handle(message("1", "/new-issue"))
-            self.assertIn("/context", first[0].text)
+            self.assertEqual("Select the draft context: main. Use /context <id>.", first[0].text)
             agent.run.assert_not_called()
             state_path = next((self.root / "conversations/creation").glob("*.json"))
             draft_id = json.loads(state_path.read_text())["draft_id"]
             guard = self.contexts.verify_draft(draft_id, "", str(self.project), "main", "refs/heads/master")
             self.assertEqual("unbound", guard["status"])
-            service.handle(message("2", "/context main"))
+            self.assertEqual("Draft context: main. Describe the issue now.",
+                             service.handle(message("2", "/context main"))[0].text)
             guard = self.contexts.verify_draft(draft_id, "", str(self.project), "main", "refs/heads/master")
             self.assertEqual("verified", guard["status"])
             service.handle(message("3", "Create a migration issue"))
