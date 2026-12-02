@@ -515,7 +515,8 @@ class ConversationService:
                       f"({pending['request_id']})." if pending else "")
             missing_assignees = (" Mancano Assignee in issue-metadata.json: "
                                  "la issue non è pilotabile." if not metadata.get("assignees") else "")
-            summary = (f"Issue #{binding.issue}. Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "
+            conversation_icon = "🟡" if state["active_work"] else "🔵"
+            summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "
                        f"turno attivo: {active}; richieste in coda: {len(state['queue'])}; "
                        f"IA del dialogo: {self.config.ai_adapter}."
                        f"{remote}{missing_assignees}\n"

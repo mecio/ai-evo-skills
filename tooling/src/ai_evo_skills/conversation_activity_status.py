@@ -7,7 +7,8 @@ from .discord_publisher import EventReader, PublisherError
 
 
 def _label(value: str) -> str:
-    return " ".join(value.split())[:120]
+    normalized = " ".join(value.split())
+    return normalized if len(normalized) <= 120 else normalized[:119].rstrip() + "…"
 
 
 def workflow_status(root: Path, issue: int, language: str) -> str:
@@ -16,13 +17,13 @@ def workflow_status(root: Path, issue: int, language: str) -> str:
     try:
         events = EventReader().read(root / f"issue-{issue}" / "activity" / "events.jsonl", issue)
     except (PublisherError, OSError, ValueError):
-        return ("Issue workflow: activity feed unavailable; check the local worklog. "
-                "AI process state is unverified." if english else
-                "Workflow issue: feed activity non leggibile; controlla il worklog locale. "
-                "Stato del processo AI non verificato.")
+        return ("- 🔴 Workflow: activity feed unavailable; check the local worklog.\n"
+                "- ⚪ AI process: unverified." if english else
+                "- 🔴 Workflow: feed activity non leggibile; controlla il worklog locale.\n"
+                "- ⚪ Processo AI: non verificato.")
     if not events:
-        return ("Issue workflow: no recorded activity. AI process state is unverified." if english else
-                "Workflow issue: nessuna attività registrata. Stato del processo AI non verificato.")
+        return ("- ⚪ Workflow: no recorded activity.\n- ⚪ AI process: unverified." if english else
+                "- ⚪ Workflow: nessuna attività registrata.\n- ⚪ Processo AI: non verificato.")
 
     open_recipes: dict[str, dict] = {}
     open_steps: dict[tuple[str, str], dict] = {}
@@ -49,25 +50,30 @@ def workflow_status(root: Path, issue: int, language: str) -> str:
                       "waiting": "waiting", "progress": "progress"} if english else
                      {"started": "avviato", "completed": "completato", "failed": "fallito",
                       "waiting": "in attesa", "progress": "avanzamento"})
-    last = (f"Last recorded activity: {_label(latest['activity'])} "
-            f"({status_labels[latest['status']]}, {latest['recorded_at']})." if english else
-            f"Ultima attività registrata: {_label(latest['activity'])} "
-            f"({status_labels[latest['status']]}, {latest['recorded_at']}).")
+    icons = {"started": "🔵", "progress": "🟡", "completed": "🟢",
+             "failed": "🔴", "waiting": "🟣"}
+    last = (f"- {icons[latest['status']]} Latest event: {_label(latest['activity'])} — "
+            f"{status_labels[latest['status']]} at {_label(latest['recorded_at'])}." if english else
+            f"- {icons[latest['status']]} Ultimo evento: {_label(latest['activity'])} — "
+            f"{status_labels[latest['status']]} alle {_label(latest['recorded_at'])}.")
     open_event = max(open_steps.values(), key=lambda event: event["sequence"], default=None)
     if open_event is None:
         open_event = max(open_recipes.values(), key=lambda event: event["sequence"], default=None)
     if open_event is not None:
-        pending = (f" Step without a recorded outcome: {_label(open_event['activity'])}." if english else
-                   f" Passaggio senza esito registrato: {_label(open_event['activity'])}.")
+        workflow = (f"- 🟡 Workflow: in progress (recorded) — {_label(open_event['activity'])}; "
+                    "no outcome recorded." if english else
+                    f"- 🟡 Workflow: in corso (stato registrato) — {_label(open_event['activity'])}; "
+                    "nessun esito registrato.")
     else:
-        pending = ""
+        workflow = ("- ⚪ Workflow: no step without a recorded outcome." if english else
+                    "- ⚪ Workflow: nessun passaggio senza esito registrato.")
     if last_note is not None and last_note["sequence"] != latest["sequence"]:
-        note = (f" Last recorded note: {_label(last_note['activity'])} "
-                f"({status_labels[last_note['status']]}, {last_note['recorded_at']})." if english else
-                f" Ultima nota registrata: {_label(last_note['activity'])} "
-                f"({status_labels[last_note['status']]}, {last_note['recorded_at']}).")
+        note = (f"\n- {icons[last_note['status']]} Last note (historical): {_label(last_note['activity'])} — "
+                f"{status_labels[last_note['status']]} at {_label(last_note['recorded_at'])}." if english else
+                f"\n- {icons[last_note['status']]} Ultima nota (storica): {_label(last_note['activity'])} — "
+                f"{status_labels[last_note['status']]} alle {_label(last_note['recorded_at'])}.")
     else:
         note = ""
-    liveness = (" AI process state is unverified." if english else
-                " Stato del processo AI non verificato.")
-    return ("Issue workflow: " if english else "Workflow issue: ") + last + pending + note + liveness
+    liveness = ("- ⚪ AI process: unverified by activity records." if english else
+                "- ⚪ Processo AI: non verificato dalle activity.")
+    return workflow + "\n" + last + note + "\n" + liveness

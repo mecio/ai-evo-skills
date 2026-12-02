@@ -65,13 +65,24 @@ class ConversationCoreTest(unittest.TestCase):
                     "activity": activity, "status": status,
                 }) + "\n")
         summary = workflow_status(self.root, 42, "en")
-        self.assertIn("Last recorded activity: sync_base (completed", summary)
-        self.assertIn("Step without a recorded outcome: implement_issue", summary)
-        self.assertIn("Last recorded note: Code changes (progress", summary)
-        self.assertIn("AI process state is unverified", summary)
-        self.assertNotIn("active", summary)
-        self.assertIn("Passaggio senza esito registrato: implement_issue",
+        self.assertIn("- 🟡 Workflow: in progress (recorded) — implement_issue", summary)
+        self.assertIn("- 🟢 Latest event: sync_base — completed", summary)
+        self.assertIn("- 🟡 Last note (historical): Code changes — progress", summary)
+        self.assertIn("- ⚪ AI process: unverified by activity records", summary)
+        self.assertIn("- 🟡 Workflow: in corso (stato registrato) — implement_issue",
                       workflow_status(self.root, 42, "it"))
+
+    def test_workflow_status_marks_truncated_note(self) -> None:
+        path = self.root / "issue-42/activity/events.jsonl"
+        path.parent.mkdir()
+        path.write_text(json.dumps({
+            "schema_version": 1, "sequence": 1, "event_id": "note:v1:long",
+            "recorded_at": "2026-12-02T13:39:20Z", "issue": 42,
+            "session": "main", "recipe": "test-recipe", "command": "test-command",
+            "activity": "Decision needed (" + "x" * 200, "status": "waiting",
+        }) + "\n")
+        summary = workflow_status(self.root, 42, "en")
+        self.assertIn("… — waiting at 2026-12-02T13:39:20Z", summary)
 
     def test_owner_persists_and_transfer_requires_request_and_ten_seconds(self) -> None:
         self.assertEqual("cli", self.store.initialize_owner("cli")["owner_channel"])
@@ -552,7 +563,9 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("supervised-branch-only", reply.text)
         self.assertEqual("command-help", parse_command("/autopilot enable --help").name)
         self.assertIn("Conversation AI: codex", send("msg-0", "/status")[0].text)
-        self.assertIn("Issue workflow: no recorded activity", send("msg-0-workflow", "/status")[0].text)
+        idle_status = send("msg-0-workflow", "/status")[0].text
+        self.assertIn("- 🔵 Conversation: Owner channel: discord; active turn: no", idle_status)
+        self.assertIn("- ⚪ Workflow: no recorded activity", idle_status)
         self.assertIn("/language en|it", send("msg-help", "/help")[0].text)
         self.assertIn("/run [supervised-local|supervised-draft-prs|supervised-branch-only]",
                       send("msg-help-branch", "/help")[0].text)
