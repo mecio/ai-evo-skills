@@ -29,7 +29,7 @@ from .conversation_language import translate
 from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help
-from .conversation_activity_status import workflow_status
+from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
@@ -289,6 +289,43 @@ class ConversationService:
             return profile
         except (OSError, ValueError, UnicodeError) as exc:
             raise ConversationError("Non risulta un'assegnazione interrotta e coerente per questa issue.") from exc
+
+    def _status_recovery_hint(self, store: IssueConversationStore, state: dict[str, Any],
+                              message: InboundMessage, *, is_assignee: bool) -> str:
+        """Recommend a next step only when the recorded state supports it."""
+        supervisor_state, _ = _supervisor_status(self.worklog_root, store.issue, message.language)
+        english = message.language == "en"
+        lead = "- 🟡 Next: " if english else "- 🟡 Prossimo passo: "
+        if supervisor_state not in {"active", "interrupted"}:
+            if state["active_work"] is None and unfinished_activity(self.worklog_root, store.issue):
+                return lead + ("A workflow step has no recorded outcome, but there is no interrupted assignment to resume; inspect the worklog."
+                               if english else "Un passaggio non ha esito registrato, ma non c'è un'assegnazione interrotta da riprendere; controlla il worklog.")
+            return ""
+        if state["active_work"] is not None:
+            return lead + ("A conversation turn is recorded as active; check its process and use /status again."
+                           if english else "Un turno è ancora registrato come attivo; verifica il processo e ripeti /status.")
+        if store.cancel_request() is not None:
+            return lead + ("A stop request still needs recovery before /resume."
+                           if english else "Una richiesta di stop richiede recovery prima di /resume.")
+        if supervisor_state == "active":
+            return lead + ("The supervisor is still marked active while the conversation is idle; reconcile its assignment before resuming."
+                           if english else "Il supervisor risulta attivo ma la conversazione è ferma; riconcilia l'assegnazione prima di riprendere.")
+        if store.get_pending() is not None:
+            return lead + ("Answer the pending supervisor question before /resume."
+                           if english else "Rispondi alla domanda pendente del supervisor prima di /resume.")
+        try:
+            self._interrupted_supervisor_profile(store)
+        except ConversationError:
+            return lead + ("The interrupted assignment records are inconsistent; inspect the worklog before resuming."
+                           if english else "I record dell'assegnazione interrotta sono incoerenti; controlla il worklog prima di riprendere.")
+        if not is_assignee:
+            return lead + ("The issue Assignee must request recovery."
+                           if english else "La ripresa deve essere richiesta dall'Assignee della issue.")
+        if state["owner_channel"] != message.channel.channel_key:
+            return lead + ("Request ownership with /take before /resume."
+                           if english else "Chiedi il controllo con /take prima di /resume.")
+        return lead + ("Use /resume to verify and continue the interrupted recipe without discarding local changes."
+                       if english else "Usa /resume per verificare e continuare la recipe interrotta senza scartare modifiche locali.")
 
     def signal_stop(self, binding: IssueBinding, message: InboundMessage) -> str:
         """Urgent, authorization-checked cancellation while a worker is busy."""
@@ -623,6 +660,9 @@ class ConversationService:
                            f"active turn: {active}; queued requests: {len(state['queue'])}; "
                            f"Conversation AI: {self.config.ai_adapter}.")
             summary += f"{remote}{missing_assignees}\n{workflow_status(self.worklog_root, binding.issue, message.language)}"
+            recovery_hint = self._status_recovery_hint(store, state, message, is_assignee=is_assignee)
+            if recovery_hint:
+                summary += "\n" + recovery_hint
             waiting_for_input = False
             if state["active_work"] is None:
                 notice = store.supervisor_notice()

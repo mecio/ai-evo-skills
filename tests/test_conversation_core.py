@@ -88,6 +88,12 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("- ⚪ AI process: unverified by activity records", summary)
         self.assertIn("- 🟡 Workflow: in corso (stato registrato) — implement_issue",
                       workflow_status(self.root, 42, "it"))
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), object())
+        message = InboundMessage(ChannelRef("discord", "thread-1"), "status", "user-1",
+                                 "/status", NOW.isoformat())
+        self.assertIn("no interrupted assignment to resume", service._status_recovery_hint(
+            self.store, self.store.snapshot(), message, is_assignee=True))
 
     def test_workflow_status_marks_truncated_note(self) -> None:
         path = self.root / "issue-42/activity/events.jsonl"
@@ -129,12 +135,12 @@ class ConversationCoreTest(unittest.TestCase):
         italian = workflow_status(self.root, 42, "it")
         self.assertIn("Workflow: interrotto durante implement_issue", italian)
         self.assertIn("Supervisor: interrotto (timeout dell'esecuzione) alle 2026-12-02T21:53:01Z", italian)
-        self.assertIn("usa /resume per verificare e continuare", italian)
+        self.assertNotIn("/resume", italian)
         self.assertNotIn("secret details", italian)
         english = workflow_status(self.root, 42, "en")
         self.assertIn("Workflow: interrupted during implement_issue", english)
         self.assertIn("Supervisor: interrupted (execution timed out) at 2026-12-02T21:53:01Z", english)
-        self.assertIn("use /resume to check and continue", english)
+        self.assertNotIn("/resume", english)
 
         diagnostic.unlink()
         self.assertIn("turno fermato o terminato in errore", workflow_status(self.root, 42, "it"))
@@ -194,10 +200,32 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("error", send("other-channel", "!resume", "user-unknown").kind)
         assignment["profile"] = "supervised-local"
         assignment_path.write_text(json.dumps(assignment))
+        self.assertIn("assignment records are inconsistent", send("status-wrong-profile", "!status").text)
+        self.assertNotIn("Use /resume", send("status-wrong-profile-2", "!status").text)
         self.assertEqual("error", send("wrong-profile", "!resume").kind)
         self.assertEqual([], agent.calls)
         assignment["profile"] = "supervised-draft-prs"
         assignment_path.write_text(json.dumps(assignment))
+
+        self.assertIn("Use /resume", send("status-resumable", "!status").text)
+        state_for_hint = self.store.snapshot()
+        status_message = InboundMessage(channel, "status-hint", "user-1", "/status", NOW.isoformat())
+        self.assertIn("Request ownership with /take", service._status_recovery_hint(
+            self.store, {**state_for_hint, "owner_channel": "cli"}, status_message,
+            is_assignee=True))
+        self.assertIn("issue Assignee must request recovery", service._status_recovery_hint(
+            self.store, state_for_hint, status_message, is_assignee=False))
+        self.store.start_work("discord", "alice", "active-turn")
+        self.assertIn("conversation turn is recorded as active", send("status-active", "!status").text)
+        self.assertNotIn("Use /resume", send("status-active-2", "!status").text)
+        self.store.finish_work("active-turn")
+
+        state["status"] = "active"
+        (worklog / "supervisor/state.json").write_text(json.dumps(state))
+        self.assertIn("supervisor is still marked active", send("status-active-assignment", "!status").text)
+        self.assertNotIn("Use /resume", send("status-active-assignment-2", "!status").text)
+        state["status"] = "interrupted"
+        (worklog / "supervisor/state.json").write_text(json.dumps(state))
 
         response = send("resume", "!resume")
         self.assertEqual("workflow_result", response.kind)
@@ -210,6 +238,8 @@ class ConversationCoreTest(unittest.TestCase):
         self.store.set_pending({"schema_version": 1, "issue": 42, "kind": "supervisor_input",
                                 "profile": "supervised-draft-prs", "missing_inputs": ["branch"],
                                 "question_at": NOW.isoformat()})
+        self.assertIn("Answer the pending supervisor question", send("status-pending", "!status").text)
+        self.assertNotIn("Use /resume", send("status-pending-2", "!status").text)
         self.assertEqual("error", send("resume-pending", "!resume").kind)
         self.assertEqual(1, len(agent.calls))
 

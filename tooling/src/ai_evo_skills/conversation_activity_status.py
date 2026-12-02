@@ -62,35 +62,17 @@ def _supervisor_status(root: Path, issue: int, language: str) -> tuple[str | Non
         if english:
             reason = "execution timed out" if timed_out else "turn stopped or crashed"
             line = f"- 🔴 Supervisor: interrupted ({reason}){when_label}{profile_label}."
-            action = "- 🟡 Next: use /resume to check and continue the interrupted recipe without discarding local changes."
         else:
             reason = "timeout dell'esecuzione" if timed_out else "turno fermato o terminato in errore"
             line = f"- 🔴 Supervisor: interrotto ({reason}){when_label}{profile_label}."
-            action = "- 🟡 Prossimo passo: usa /resume per verificare e continuare la recipe interrotta senza scartare modifiche locali."
-        return status, line + "\n" + action
+        return status, line
     label = ({"active": "active", "released": "paused", "completed": "completed"} if english else
              {"active": "attivo", "released": "in pausa", "completed": "completato"})[status]
     icon = "🟡" if status == "active" else "🟣" if status == "released" else "🟢"
     return status, f"- {icon} Supervisor: {label}{when_label}{profile_label}."
 
 
-def workflow_status(root: Path, issue: int, language: str) -> str:
-    """Describe recorded workflow activity without inferring process liveness."""
-    english = language == "en"
-    supervisor_state, supervisor_line = _supervisor_status(root, issue, language)
-    try:
-        events = EventReader().read(root / f"issue-{issue}" / "activity" / "events.jsonl", issue)
-    except (PublisherError, OSError, ValueError):
-        base = ("- 🔴 Workflow: activity feed unavailable; check the local worklog.\n"
-                "- ⚪ AI process: unverified." if english else
-                "- 🔴 Workflow: feed activity non leggibile; controlla il worklog locale.\n"
-                "- ⚪ Processo AI: non verificato.")
-        return base + ("\n" + supervisor_line if supervisor_line else "")
-    if not events:
-        base = ("- ⚪ Workflow: no recorded activity.\n- ⚪ AI process: unverified." if english else
-                "- ⚪ Workflow: nessuna attività registrata.\n- ⚪ Processo AI: non verificato.")
-        return base + ("\n" + supervisor_line if supervisor_line else "")
-
+def _activity_progress(events: list[dict]) -> tuple[dict | None, dict | None]:
     open_recipes: dict[str, dict] = {}
     open_steps: dict[tuple[str, str], dict] = {}
     last_note: dict | None = None
@@ -110,7 +92,39 @@ def workflow_status(root: Path, issue: int, language: str) -> str:
             open_steps.pop((session, activity), None)
         else:
             last_note = event
+    open_event = max(open_steps.values(), key=lambda event: event["sequence"], default=None)
+    if open_event is None:
+        open_event = max(open_recipes.values(), key=lambda event: event["sequence"], default=None)
+    return open_event, last_note
 
+
+def unfinished_activity(root: Path, issue: int) -> bool:
+    """Whether the recorded activity has a step or recipe without a terminal event."""
+    try:
+        events = EventReader().read(root / f"issue-{issue}" / "activity" / "events.jsonl", issue)
+    except (PublisherError, OSError, ValueError):
+        return False
+    return _activity_progress(events)[0] is not None
+
+
+def workflow_status(root: Path, issue: int, language: str) -> str:
+    """Describe recorded workflow activity without inferring process liveness."""
+    english = language == "en"
+    supervisor_state, supervisor_line = _supervisor_status(root, issue, language)
+    try:
+        events = EventReader().read(root / f"issue-{issue}" / "activity" / "events.jsonl", issue)
+    except (PublisherError, OSError, ValueError):
+        base = ("- 🔴 Workflow: activity feed unavailable; check the local worklog.\n"
+                "- ⚪ AI process: unverified." if english else
+                "- 🔴 Workflow: feed activity non leggibile; controlla il worklog locale.\n"
+                "- ⚪ Processo AI: non verificato.")
+        return base + ("\n" + supervisor_line if supervisor_line else "")
+    if not events:
+        base = ("- ⚪ Workflow: no recorded activity.\n- ⚪ AI process: unverified." if english else
+                "- ⚪ Workflow: nessuna attività registrata.\n- ⚪ Processo AI: non verificato.")
+        return base + ("\n" + supervisor_line if supervisor_line else "")
+
+    open_event, last_note = _activity_progress(events)
     latest = events[-1]
     status_labels = ({"started": "started", "completed": "completed", "failed": "failed",
                       "waiting": "waiting", "progress": "progress"} if english else
@@ -122,9 +136,6 @@ def workflow_status(root: Path, issue: int, language: str) -> str:
             f"{status_labels[latest['status']]} at {_label(latest['recorded_at'])}." if english else
             f"- {icons[latest['status']]} Ultimo evento: {_label(latest['activity'])} — "
             f"{status_labels[latest['status']]} alle {_label(latest['recorded_at'])}.")
-    open_event = max(open_steps.values(), key=lambda event: event["sequence"], default=None)
-    if open_event is None:
-        open_event = max(open_recipes.values(), key=lambda event: event["sequence"], default=None)
     if open_event is not None:
         if supervisor_state == "interrupted":
             workflow = (f"- 🔴 Workflow: interrupted during {_label(open_event['activity'])}; "
