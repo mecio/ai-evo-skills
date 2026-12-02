@@ -18,6 +18,7 @@ from ai_evo_skills.conversation_store import redact_text
 from ai_evo_skills.conversation_router import explicit_opposition, explicit_remote_confirmation, parse_command
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
+from ai_evo_skills.conversation_activity_status import workflow_status
 from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identities
 from ai_evo_skills.discord_channel import DiscordConversationSink, render_parts, normalize_discord_message, discord_command_text
 from ai_evo_skills.remote_effects import RemoteEffectGate
@@ -44,6 +45,33 @@ class ConversationCoreTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
+
+    def test_workflow_status_separates_last_event_from_unfinished_step(self) -> None:
+        path = self.root / "issue-42/activity/events.jsonl"
+        path.parent.mkdir()
+        records = [
+            ("main:recipe:start", "main", "recipe", "started"),
+            ("main:step:implement_issue:started", "main", "implement_issue", "started"),
+            ("main:note:progress", "main", "Code changes", "progress"),
+            ("sync:step:sync_base:started", "sync", "sync_base", "started"),
+            ("sync:step:sync_base:completed", "sync", "sync_base", "completed"),
+        ]
+        with path.open("w", encoding="utf-8") as stream:
+            for sequence, (event_id, session, activity, status) in enumerate(records, 1):
+                stream.write(json.dumps({
+                    "schema_version": 1, "sequence": sequence, "event_id": event_id,
+                    "recorded_at": "2026-12-02T13:39:20Z", "issue": 42,
+                    "session": session, "recipe": "test-recipe", "command": "test-command",
+                    "activity": activity, "status": status,
+                }) + "\n")
+        summary = workflow_status(self.root, 42, "en")
+        self.assertIn("Last recorded activity: sync_base (completed", summary)
+        self.assertIn("Step without a recorded outcome: implement_issue", summary)
+        self.assertIn("Last recorded note: Code changes (progress", summary)
+        self.assertIn("AI process state is unverified", summary)
+        self.assertNotIn("active", summary)
+        self.assertIn("Passaggio senza esito registrato: implement_issue",
+                      workflow_status(self.root, 42, "it"))
 
     def test_owner_persists_and_transfer_requires_request_and_ten_seconds(self) -> None:
         self.assertEqual("cli", self.store.initialize_owner("cli")["owner_channel"])
@@ -524,6 +552,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("supervised-branch-only", reply.text)
         self.assertEqual("command-help", parse_command("/autopilot enable --help").name)
         self.assertIn("Conversation AI: codex", send("msg-0", "/status")[0].text)
+        self.assertIn("Issue workflow: no recorded activity", send("msg-0-workflow", "/status")[0].text)
         self.assertIn("/language en|it", send("msg-help", "/help")[0].text)
         self.assertIn("/run [supervised-local|supervised-draft-prs|supervised-branch-only]",
                       send("msg-help-branch", "/help")[0].text)

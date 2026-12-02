@@ -29,6 +29,7 @@ from .conversation_language import translate
 from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help
+from .conversation_activity_status import workflow_status
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
@@ -514,10 +515,11 @@ class ConversationService:
                       f"({pending['request_id']})." if pending else "")
             missing_assignees = (" Mancano Assignee in issue-metadata.json: "
                                  "la issue non è pilotabile." if not metadata.get("assignees") else "")
-            summary = (f"Issue #{binding.issue}. Canale titolare: {state['owner_channel'] or 'nessuno'}. "
-                       f"Lavorazione attiva: {active}. Richieste in coda: {len(state['queue'])}. "
+            summary = (f"Issue #{binding.issue}. Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "
+                       f"turno attivo: {active}; richieste in coda: {len(state['queue'])}; "
                        f"IA del dialogo: {self.config.ai_adapter}."
-                       f"{remote}{missing_assignees}")
+                       f"{remote}{missing_assignees}\n"
+                       f"{workflow_status(self.worklog_root, binding.issue, message.language)}")
             waiting_for_input = False
             if state["active_work"] is None:
                 notice = store.supervisor_notice()

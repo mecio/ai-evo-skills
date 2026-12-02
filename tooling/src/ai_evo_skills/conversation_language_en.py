@@ -69,10 +69,10 @@ def render(text: str) -> str:
         return EXACT[text]
     if text.startswith("Comandi: "):
         return text.replace("Comandi: ", "Commands: ").replace("<riferimento>", "<reference>")
-    if text.startswith("Issue #") and "Canale titolare:" in text:
-        return (text.replace("Canale titolare:", "Owner channel:")
-                .replace("Lavorazione attiva:", "Active work:")
-                .replace("Richieste in coda:", "Queued requests:")
+    if text.startswith("Issue #") and "Conversazione: canale titolare:" in text:
+        return (text.replace("Conversazione: canale titolare:", "Conversation: Owner channel:")
+                .replace("turno attivo:", "active turn:")
+                .replace("richieste in coda:", "queued requests:")
                 .replace("IA del dialogo:", "Conversation AI:")
                 .replace("nessuno", "none").replace("sì", "yes")
                 .replace(" Conferma ", " Confirmation ").replace(" su ", " on ")
