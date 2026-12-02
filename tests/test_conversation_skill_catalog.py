@@ -66,8 +66,14 @@ class ConversationSkillCatalogTest(unittest.TestCase):
                                                              "message-2", "user-1", "/skill",
                                                              "2026-11-30T12:00:00Z"), {}, None, None)
         self.assertEqual("command_result", guidance.kind)
-        self.assertIn("!skill recipe", guidance.text)
-        self.assertIn("!skill cmd", guidance.text)
+        self.assertEqual("Use **!skill recipe** to list recipes or **!skill cmd** to list commands.",
+                         guidance.text)
+        italian = service._handle_authorized(None, None,
+                                             InboundMessage(ChannelRef("discord", "thread-42"),
+                                                            "message-3", "user-1", "/skill",
+                                                            "2026-11-30T12:00:00Z", language="it"), {}, None, None)
+        self.assertEqual("Usa **!skill recipe** per elencare le recipe o **!skill cmd** per elencare i comandi.",
+                         italian.text)
 
     def test_rejects_symlinked_skill_entry(self) -> None:
         source = self.add_skill("catalog/recipes", "demo-recipe-source", "recipe")
