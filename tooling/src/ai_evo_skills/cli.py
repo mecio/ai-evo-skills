@@ -1619,6 +1619,18 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         name = "English" if response_language == "en" else "Italian"
         envelope["instructions"].append(
             f"Write user-facing response prose in {name}. Preserve structured keys, identifiers, and quoted source text.")
+    if args.conversation_origin:
+        envelope["instructions"].append(
+            "Format user-facing questions in response/reason as readable Markdown inside the existing JSON string fields. "
+            "When developer input or a decision is needed, start with a short bold question, then a blank line "
+            "and a bullet list of the actual available choices, one per line. Explain the consequence of each choice. "
+            "Follow with a separate short context paragraph; keep paths in backticks and execution details separate. "
+            "State exactly how to reply only when the supported input contract is known; use literal accepted values "
+            "and do not invent numeric shortcuts, inputs, defaults, approvals or automatic resume guarantees. "
+            "For open questions without defined choices, use a bold question without inventing options. "
+            "For multiple questions, list them separately. Use the schema's input-required/clarification-required "
+            "or handoff-required classification as appropriate. Do not bury a requested decision in a long status paragraph. "
+            "Preserve the output schema and all execution and authorization constraints.")
     prompt = json.dumps(envelope, ensure_ascii=False)
     if delivery == "argument-before-options":
         argv = [*command, prompt, *argv[len(command):]]

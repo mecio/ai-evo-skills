@@ -17,7 +17,7 @@ _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
 _KIND_SYMBOL = {
     "activity": "🔵", "assistant_response": "🔵", "command_result": "🔵",
     "workflow_result": "🟦", "handoff_result": "🟦",
-    "input_request": "🟡", "approval_request": "🟣", "handoff_request": "🟣",
+    "input_request": "🟣", "approval_request": "🟣", "handoff_request": "🟣",
     "pull_request_created": "🟢", "error": "🔴",
 }
 

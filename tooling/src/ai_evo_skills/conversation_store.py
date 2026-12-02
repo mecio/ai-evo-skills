@@ -561,6 +561,25 @@ class IssueConversationStore:
                 os.close(descriptor)
             return True
 
+    def supervisor_notice(self) -> dict[str, Any] | None:
+        with self.locked():
+            value = _read_json(self.state_dir / "supervisor-notice.json")
+            if value is not None and (value.get("schema_version") != 1
+                    or value.get("issue") != self.issue or type(value.get("waiting")) is not bool
+                    or not isinstance(value.get("reason"), str)):
+                raise ConversationError("invalid supervisor notice")
+            return value
+
+    def set_supervisor_notice(self, reason: str, *, waiting: bool, profile: str | None = None) -> None:
+        from .autopilot import _attempt
+        from datetime import datetime, timezone
+        with self.locked():
+            _private_directory(self.state_dir)
+            _write_json(self.state_dir / "supervisor-notice.json", {
+                "schema_version": 1, "issue": self.issue, "waiting": waiting, "reason": reason[:64_000],
+                "profile": profile, "attempt": _attempt(self.issue_root),
+                "question_at": datetime.now(timezone.utc).isoformat()})
+
     def get_pending(self) -> dict[str, Any] | None:
         with self.locked():
             return _read_json(self.state_dir / "pending.json")

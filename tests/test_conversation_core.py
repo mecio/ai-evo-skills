@@ -210,6 +210,9 @@ class ConversationCoreTest(unittest.TestCase):
             self.assertIn("`isolated`", reply.text)
             self.assertIn("`current`", reply.text)
             self.assertIn("`workspace_mode=isolated`", reply.text)
+            self.assertTrue(reply.text.startswith("**"))
+            self.assertIn("\n\n- `isolated`:", reply.text)
+            self.assertIn("\n- `current`:", reply.text)
             for answer in ("isolated", "workspace_mode=isolated"):
                 message = InboundMessage(channel, answer, "alice", answer,
                     (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(), language=language)
@@ -220,6 +223,79 @@ class ConversationCoreTest(unittest.TestCase):
             status_message = InboundMessage(channel, "status", "alice", "/status", NOW.isoformat(), language=language)
             reply = service._handle_authorized(self.store, binding, status_message, metadata, identities, developer)
             self.assertIn("`workspace_mode=isolated`", reply.text)
+
+    def test_questions_are_purple_without_turning_handoffs_into_pending_inputs(self):
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        message = InboundMessage(ChannelRef("discord", "thread"), "1", "alice", "Question", NOW.isoformat())
+        for status, missing, symbol in (("handoff-required", [], "🟣"),
+                                        ("blocked", ["workspace_choice"], "🟣"),
+                                        ("blocked", [], "🟦"),
+                                        ("completed-local", [], "🟦"),
+                                        ("input-required", ["workspace_mode"], "🟣")):
+            with self.subTest(status=status, missing=missing), patch.object(service, "_run", return_value={
+                    "issue": 42, "profile": "supervised-local", "status": status,
+                    "reason": "Choose how to handle existing files", "missing_inputs": missing}):
+                reply = service._supervise(self.store, binding, message, "alice", "supervised-local")
+                self.assertTrue(render_parts(reply)[0][0].startswith(symbol))
+                if status != "input-required":
+                    self.assertIsNone(self.store.get_pending())
+                identities = Mock()
+                identities.assignee.return_value = True
+                from types import SimpleNamespace
+                status_message = InboundMessage(message.channel, "status", "alice", "/status", NOW.isoformat())
+                # Reopen the store to check that the wait survives a bridge restart.
+                reopened = IssueConversationStore(self.root, 42)
+                report = service._handle_authorized(reopened, binding, status_message,
+                    {"repository": "owner/repo", "assignees": ["alice"]}, identities,
+                    SimpleNamespace(developer_id="alice"))
+                self.assertEqual(symbol == "🟣", report.kind == "input_request")
+                if symbol == "🟣":
+                    self.assertIn("**Waiting for your", report.text)
+                    if status == "handoff-required":
+                        self.assertIn("Choose how to handle existing files", report.text)
+                else:
+                    self.assertNotIn("**Waiting for your", report.text)
+        with patch.object(service, "_run", return_value={"status": "clarification-required",
+                "response": "Which files should be adopted?", "proposed_action": None}):
+            reply = service._discuss(self.store, binding, message, "alice", "owner/repo", may_operate=False)
+        self.assertTrue(render_parts(reply)[0][0].startswith("🟣"))
+
+    def test_saved_file_decision_resumes_original_profile_with_scoped_instructions(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        metadata = {"repository": "owner/repo", "assignees": ["alice"]}
+        self.store.initialize_owner(channel.channel_key)
+        self.store.set_supervisor_notice("Adopt, discard or move the untracked files?", waiting=True,
+                                         profile="supervised-draft-prs")
+        message = InboundMessage(channel, "answer", "alice", "scartarli",
+                                 (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat())
+        with patch.object(service, "_supervise", return_value="resumed") as resume:
+            self.assertEqual("resumed", service._handle_authorized(
+                self.store, binding, message, metadata, identities, developer))
+        self.assertEqual("supervised-draft-prs", resume.call_args.args[-1])
+        instruction = json.loads(resume.call_args.kwargs["developer_instructions"])
+        self.assertEqual("scartarli", instruction["developer_reply"])
+        self.assertIn("untracked files", instruction["pending_question"])
+        from dataclasses import replace
+        with patch.object(service, "_discuss", return_value="discussion") as discuss, patch.object(service, "_supervise") as resume:
+            for answer in ("perché?", "non scartarli"):
+                self.assertEqual("discussion", service._handle_authorized(
+                    self.store, binding, replace(message, text=answer), metadata, identities, developer))
+            resume.assert_not_called()
+            (self.root / "issue-42/attempt-02").mkdir()
+            self.assertEqual("discussion", service._handle_authorized(
+                self.store, binding, message, metadata, identities, developer))
+            resume.assert_not_called()
 
     def test_exact_commands_do_not_guess_natural_intent(self) -> None:
         self.assertEqual("run", parse_command("/run supervised-local").name)
@@ -478,7 +554,8 @@ class ConversationCoreTest(unittest.TestCase):
         agent.forced_status = "handoff-required"
         agent.forced_missing_inputs = ["publication_authorized"]
         handoff = send("msg-7", "/run supervised-branch-only")[0]
-        self.assertEqual("workflow_result", handoff.kind)
+        self.assertEqual("input_request", handoff.kind)
+        self.assertTrue(render_parts(handoff)[0][0].startswith("🟣"))
         self.assertEqual("Work completed.", handoff.text)
         agent.forced_status = "completed-branch-only"
         self.assertIn("supervisor status does not match the requested profile",
@@ -500,7 +577,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("Trunk advanced; rebase required.", status)
         self.assertIn("/rebase-branch", status)
         agent.forced_status = "handoff-required"
-        self.assertEqual("workflow_result", send("msg-rebase", "/rebase-branch")[0].kind)
+        self.assertEqual("input_request", send("msg-rebase", "/rebase-branch")[0].kind)
         self.assertEqual("rebase-branch", agent.calls[-1][1]["requested_action"])
         self.assertEqual({"publication_authorized": "true"},
                          json.loads(agent.calls[-1][1]["input_overrides"]))

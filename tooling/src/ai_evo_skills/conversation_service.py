@@ -29,7 +29,7 @@ from .conversation_language import translate
 from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help
-from .autopilot import AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
+from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
 class AgentPort(Protocol):
@@ -144,13 +144,19 @@ class ConversationService:
     @staticmethod
     def _input_hint(missing: list[str], language: str) -> str:
         if missing == ["workspace_mode"]:
-            return ("Rispondi con `isolated` (worktree separata) oppure `current` (checkout corrente). "
+            return ("**Dove vuoi eseguire l’implementazione?**\n\n"
+                    "- `isolated`: usa una worktree separata.\n"
+                    "- `current`: usa la checkout corrente.\n\n"
+                    "Rispondi con `isolated` oppure `current`, senza prefisso `!`. "
                     "Puoi anche scrivere `workspace_mode=isolated` o `workspace_mode=current`. "
-                    "Non serve il prefisso `!`: la risposta riprende il workflow."
+                    "La risposta riprende il workflow."
                     if language == "it" else
-                    "Reply with `isolated` (separate worktree) or `current` (current checkout). "
+                    "**Where should implementation run?**\n\n"
+                    "- `isolated`: use a separate worktree.\n"
+                    "- `current`: use the current checkout.\n\n"
+                    "Reply with `isolated` or `current`, without a `!` prefix. "
                     "You can also write `workspace_mode=isolated` or `workspace_mode=current`. "
-                    "No `!` prefix is needed: your reply resumes the workflow.")
+                    "Your reply resumes the workflow.")
         if any(token in key.casefold() for key in missing
                for token in ("authoriz", "approv", "publish", "submit")):
             return ("Usa la richiesta di autorizzazione specifica dell'effetto e il suo riferimento."
@@ -281,6 +287,7 @@ class ConversationService:
         try:
             artifacts = store.state_dir / "artifacts" / turn_id
             if command == self.config.supervisor_command:
+                store.set_supervisor_notice("", waiting=False)
                 inputs = dict(inputs)
                 owner = f"conversation:{message.channel.adapter}:{actor}:{turn_id}"
                 inputs["owner"] = owner
@@ -511,15 +518,18 @@ class ConversationService:
                        f"Lavorazione attiva: {active}. Richieste in coda: {len(state['queue'])}. "
                        f"IA del dialogo: {self.config.ai_adapter}."
                        f"{remote}{missing_assignees}")
+            waiting_for_input = False
             if state["active_work"] is None:
+                notice = store.supervisor_notice()
                 pending_input = store.get_pending()
                 if (isinstance(pending_input, dict)
                         and pending_input.get("kind") == "supervisor_input"
                         and pending_input.get("issue") == binding.issue):
                     missing = pending_input.get("missing_inputs")
                     if isinstance(missing, list) and missing:
+                        waiting_for_input = True
                         summary += f" Blocco: mancano {', '.join(str(item) for item in missing)}."
-                        summary += " " + self._input_hint([str(item) for item in missing], message.language)
+                        summary += "\n\n" + self._input_hint([str(item) for item in missing], message.language)
                 else:
                     pause = self._last_supervisor_pause(store)
                     if pause is not None:
@@ -537,7 +547,16 @@ class ConversationService:
                             summary += f" Risolvi gli input mancanti: {', '.join(pause['missing_inputs'])}."
                         else:
                             summary += " Risolvi il blocco indicato prima di riprendere con /run."
-            return self._reply(message, "command_result", summary)
+                if notice is not None and notice["waiting"]:
+                    waiting_for_input = True
+                    label = ("**In attesa di una tua decisione**" if message.language == "it"
+                             else "**Waiting for your decision**")
+                    summary = label + "\n\n" + notice["reason"][:48_000] + "\n\n" + summary
+                elif waiting_for_input:
+                    label = ("**In attesa di una tua risposta**" if message.language == "it"
+                             else "**Waiting for your reply**")
+                    summary = label + "\n\n" + summary
+            return self._reply(message, "input_request" if waiting_for_input else "command_result", summary)
         if not is_assignee:
             if command or explicit_opposition(message.text):
                 missing = metadata.get("assignees")
@@ -635,6 +654,27 @@ class ConversationService:
                 return self._reply(message, "input_request", f"Specifica il valore di {missing[0]}.")
             return self._supervise(store, binding, message, developer.developer_id,
                                    pending_input["profile"], {missing[0]: answer})
+        notice = store.supervisor_notice()
+        # Short explicit decisions are scoped to the saved question, never interpreted as shell commands.
+        decision = message.text.strip().casefold().rstrip(".")
+        decisions = {"scartarli", "scarta i file", "scarta i file non tracciati", "discard them",
+                     "discard the files", "adottarli", "adotta i file", "adopt them", "adopt the files",
+                     "spostarli", "sposta i file", "move them", "move the files"}
+        if (notice is not None and notice["waiting"] and decision in decisions
+                and notice.get("profile") in {"supervised-local", "supervised-branch-only", "supervised-draft-prs"}
+                and notice.get("attempt") == _attempt(store.issue_root)):
+            question_at = datetime.fromisoformat(notice["question_at"].replace("Z", "+00:00"))
+            received_at = datetime.fromisoformat(message.received_at.replace("Z", "+00:00"))
+            if received_at < question_at:
+                return self._reply(message, "input_request", "Questo messaggio precede la domanda pendente; rispondi di nuovo.")
+            instructions = json.dumps({
+                "pending_question": notice["reason"], "developer_reply": message.text,
+                "scope": "Reply to this pending decision only. Recheck the actual worktree and evidence. "
+                         "Apply the choice only if it unambiguously matches an option in the pending question; "
+                         "otherwise ask for clarification without effects. Do not infer extra paths, overwrite "
+                         "unrelated work, or bypass execution policy or remote-effect authorization."}, ensure_ascii=False)
+            return self._supervise(store, binding, message, developer.developer_id,
+                                   notice["profile"], developer_instructions=instructions)
         return self._discuss(store, binding, message, developer.developer_id,
                              metadata["repository"], may_operate=True)
 
@@ -680,7 +720,8 @@ class ConversationService:
     def _supervise(self, store: IssueConversationStore, binding: IssueBinding,
                    message: InboundMessage, actor: str, profile: str,
                    overrides: dict[str, str] | None = None,
-                   requested_action: str | None = None) -> OutboundMessage:
+                   requested_action: str | None = None,
+                   developer_instructions: str | None = None) -> OutboundMessage:
         if self.contexts is not None:
             selected = self.contexts.bound_issue(binding.issue)
             if selected is None:
@@ -699,6 +740,8 @@ class ConversationService:
                     raise ConversationError("Choose supervised-draft-prs or supervised-branch-only to activate autopilot.")
         inputs = {"issue": str(binding.issue), "profile": profile,
                   "response_language": message.language}
+        if developer_instructions is not None:
+            inputs["developer_instructions"] = developer_instructions
         if overrides:
             inputs["input_overrides"] = json.dumps(overrides, ensure_ascii=False)
         if requested_action is not None:
@@ -714,12 +757,16 @@ class ConversationService:
             missing = value.get("missing_inputs")
             if not isinstance(missing, list) or not missing or any(not isinstance(item, str) for item in missing):
                 raise ConversationError("supervisor returned invalid missing inputs")
+            store.set_supervisor_notice("", waiting=False)
             store.set_pending({"schema_version": 1, "issue": binding.issue, "kind": "supervisor_input",
                                "profile": profile, "missing_inputs": missing,
                                "question_at": datetime.now(timezone.utc).isoformat()})
-            return self._reply(message, "input_request",
-                               f"{reason}\nDati richiesti: {', '.join(missing)}.\n"
-                               + self._input_hint(missing, message.language))
+            hint = self._input_hint(missing, message.language)
+            if missing == ["workspace_mode"]:
+                text = hint + "\n\n" + reason
+            else:
+                text = f"{reason}\n\nDati richiesti: {', '.join(missing)}.\n\n" + hint
+            return self._reply(message, "input_request", text)
         if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs",
                           "completed-branch-only", "handoff-required", "blocked",
                           "incomplete", "policy-violation"}:
@@ -734,7 +781,10 @@ class ConversationService:
                 or (status.startswith("completed-") and missing not in (None, []))):
             raise ConversationError("supervisor status does not match the requested profile")
         store.set_pending(None)
-        return self._reply(message, "workflow_result", reason[:64_000])
+        waiting = status == "handoff-required" or bool(missing)
+        store.set_supervisor_notice(reason, waiting=waiting, profile=profile)
+        kind = "input_request" if waiting else "workflow_result"
+        return self._reply(message, kind, reason[:64_000])
 
     def _discuss(self, store: IssueConversationStore, binding: IssueBinding,
                  message: InboundMessage, actor: str, repository: str,
@@ -765,7 +815,10 @@ class ConversationService:
             notice = ("Contesto in conflitto: diagnosi in sola lettura; modifiche e workflow restano bloccati."
                       if message.language == "it" else
                       "Context conflict: read-only diagnosis; changes and workflows remain blocked.")
-            return self._reply(message, "assistant_response", notice + "\n\n" + response[:63_000])
+            kind = "input_request" if status == "clarification-required" else "assistant_response"
+            return self._reply(message, kind, notice + "\n\n" + response[:63_000])
+        if status == "clarification-required":
+            return self._reply(message, "input_request", response[:64_000])
         if status == "out-of-project":
             return self._reply(message, "assistant_response",
                                "Questa richiesta è fuori dal progetto della issue e non posso eseguirla qui.")
