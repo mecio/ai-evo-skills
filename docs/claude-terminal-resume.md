@@ -20,6 +20,12 @@ dell'attuale tentativo. Nessuno dei due comandi prova che un processo Claude sia
 workflow usa le activity note mostrate da `!status` oppure leggi il worklog locale. Un evento `started` senza
 un esito indica un passo registrato come aperto, non una prova di processo attivo.
 
+Questa ripresa lascia l'ownership della conversazione a Discord. Non usare `!take`, `/take` o
+`work conversations cli --issue` e non modificare `conversations/control.json`: qui Claude esegue la recipe dal
+worktree coordinatore e scrive nello stesso worklog, mentre Discord resta il canale proprietario per le risposte,
+le approvazioni e le decisioni. `autopilot enable` modifica solo la delega dell'attuale tentativo e non trasferisce
+l'ownership.
+
 Se il tentativo non ha ancora un obiettivo di autopilot, scegline uno esplicitamente. Per una recipe che può
 arrivare alla pubblicazione di una bozza PR:
 
@@ -59,8 +65,9 @@ verificalo prima di eseguire una nuova transizione. La verifica richiede i valor
   --expected-trunk-ref '<trunk-ref>'
 ```
 
-La risposta `verified` consente la gestione della conversazione; `unbound` o `mismatch` richiede di risolvere
-il binding prima di riprendere. Il percorso dal quale hai lanciato Claude non seleziona da solo il worktree.
+La risposta `verified` consente la gestione della conversazione senza cambiare il suo owner; `unbound` o `mismatch`
+richiede di risolvere il binding attraverso il canale proprietario prima di riprendere. Il percorso dal quale hai
+lanciato Claude non seleziona da solo il worktree e un errore di ownership non va aggirato con un take locale.
 
 ## 3. Chiedi a Claude di riprendere il prefisso verificato
 
