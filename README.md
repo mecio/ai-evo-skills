@@ -8,6 +8,12 @@ delegate a bounded task, exchange a concrete result and stop at a developer deci
 developers invoke it and supply only the inputs needed for the task, without rewriting or pasting the same
 instructions each time.
 
+For issue-driven development, the same catalog can guide a structured workflow tied to an issue. Codex and
+Claude Code can coordinate and execute its steps through their AI adapters. Authorized developers can discuss
+the issue, start and steer the workflow, follow its progress and approve remote effects through conversation
+channels: Discord enables remote dialogue, while the CLI provides a local shell interface. Work state and
+checkpoints remain in the developer's work area.
+
 For example, save your team's review criteria once, then invoke `acme-cmd-review` with a Git target and a focus.
 A recipe can ask Claude to perform that review, pass its findings to Codex for verification, and send
 Codex's feedback back to Claude for a revised report.
@@ -27,8 +33,12 @@ AI Evo Skills is a small, project-local orchestration layer built on the Agent S
   choose executors, validate dependencies and stop at the first failure.
 - **Iteration recipes** live under `skills/catalog/recipes/_iterations`, can only be reached through another
   recipe and are not published as native user-facing skills.
-- **Adapters** publish the relevant skills into each enabled AI client's native project directory and translate
-  common execution policies into its CLI controls. Bundled adapters support Codex and Claude Code.
+- **AI adapters** publish the relevant skills into each enabled AI client's native project directory and translate
+  common execution policies into its CLI controls. Bundled adapters let Codex and Claude Code coordinate and
+  execute workflow steps.
+- **Issue conversations** connect project-defined discussion and supervision commands to dialogue channels.
+  The Discord bridge supports remote, issue-scoped workflow control; the CLI provides a local shell interface
+  to the same conversations.
 - **Effort profiles** define shared preferences for reasoning, tests, resource use and reporting.
 
 The engine supplies the CLI, schemas, adapters and templates. Your project supplies the prompts, directives
@@ -147,7 +157,9 @@ complete recipe and [executor selection](docs/authoring.md#executor-selection) f
 
 Use it when a team wants to preserve established prompts, share improvements in one place, run the same skill
 across AI clients, or compose recurring tasks such as review, verification and reporting. Personal workflows
-can reuse shared commands through recipes in a local, Git-ignored collection.
+can reuse shared commands through recipes in a local, Git-ignored collection. Issue conversations also let
+authorized developers guide a structured development workflow through Discord or the CLI, with AI clients
+coordinating and executing its steps and the work area recording progress.
 
 A single native skill is sufficient for one short operation that needs no shared validation or orchestration.
 AI Evo Skills standardizes instructions and execution contracts; AI-generated results still require judgment
