@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import stat
 import subprocess
 import sys
 from dataclasses import asdict
@@ -18,6 +19,7 @@ from .conversation_service import ConversationConfig
 from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_publisher import PublisherError, load_global_config, load_secrets
 from .service_supervisor import ConversationLifecycle
+from .worklog_paths import WorklogLayoutError, discover_issue_worklogs
 from .yaml_loading import load_strict_yaml
 
 
@@ -136,11 +138,65 @@ def _preflight(project: Path, root: Path) -> None:
         raise ConversationSetupError("Discord publisher is disabled; run workspace setup first")
 
 
+def _repair_conversation_permissions(root: Path) -> None:
+    """Make existing conversation files private before the bridge reads them."""
+    def visit(path: Path, parent: int | None = None) -> None:
+        try:
+            descriptor = os.open(path.name if parent is not None else path,
+                                 os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        except OSError as exc:
+            raise ConversationSetupError(f"cannot repair conversation permissions at {path}: {exc}") from exc
+        try:
+            try:
+                if os.fstat(descriptor).st_mode & 0o077:
+                    os.fchmod(descriptor, 0o700)
+                with os.scandir(descriptor) as entries:
+                    for entry in entries:
+                        child = path / entry.name
+                        mode = entry.stat(follow_symlinks=False).st_mode
+                        if stat.S_ISDIR(mode):
+                            visit(child, descriptor)
+                        elif stat.S_ISREG(mode):
+                            try:
+                                file_descriptor = os.open(entry.name,
+                                                          os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                                          dir_fd=descriptor)
+                                try:
+                                    opened = os.fstat(file_descriptor)
+                                    if not stat.S_ISREG(opened.st_mode):
+                                        raise ConversationSetupError(f"unsafe conversation state file: {child}")
+                                    if opened.st_mode & 0o077:
+                                        os.fchmod(file_descriptor, 0o600)
+                                finally:
+                                    os.close(file_descriptor)
+                            except OSError as exc:
+                                raise ConversationSetupError(
+                                    f"cannot repair conversation permissions at {child}: {exc}") from exc
+                        else:
+                            raise ConversationSetupError(f"unsafe conversation state path: {child}")
+            except OSError as exc:
+                raise ConversationSetupError(f"cannot repair conversation permissions at {path}: {exc}") from exc
+        finally:
+            os.close(descriptor)
+
+    try:
+        worklogs = discover_issue_worklogs(root)
+    except WorklogLayoutError as exc:
+        raise ConversationSetupError(f"cannot inspect conversation worklogs: {exc}") from exc
+    paths = [root / "conversations", *(worklog.path / "conversations"
+                                       for worklog in worklogs if worklog.active)]
+    for path in paths:
+        if not os.path.lexists(path):
+            continue
+        visit(path)
+
+
 def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
                  probe: Probe = _probe, start: bool = True,
                  confirm_start: bool = True, override: bool = False) -> dict:
     """Create missing private files, validate existing ones, then optionally start the bridge."""
     _preflight(project, root)
+    _repair_conversation_permissions(root)
     directory = root / "conversations"
     _private_directory(directory)
     config_path = directory / "config.json"

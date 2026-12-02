@@ -11,10 +11,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ai_evo_skills.conversation_identity import IdentityDirectory
-from ai_evo_skills.conversation_models import ConversationError
+from ai_evo_skills.conversation_models import ChannelRef, ConversationError
 from ai_evo_skills.conversation_service import ConversationConfig
 from ai_evo_skills.conversation_setup import ConversationSetupError, _preflight, guided_setup
-from ai_evo_skills.conversation_store import _default_control
+from ai_evo_skills.conversation_store import IssueConversationStore, _default_control
 from ai_evo_skills.cli import cmd_conversation_lifecycle, parser
 from ai_evo_skills.service_supervisor import ConversationLifecycle
 
@@ -119,6 +119,59 @@ class ConversationSetupTest(unittest.TestCase):
         with self.assertRaisesRegex(ConversationError, "invalid conversation state file"):
             ConversationLifecycle(self.root).status(repair_permissions=True)
         self.assertEqual(0o664, target.stat().st_mode & 0o777)
+
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_setup_repairs_existing_issue_conversation_files(self, _preflight) -> None:
+        directory = self.root / "issue-42/conversations"
+        transcript = directory / "transcripts/turn-1"
+        transcript.mkdir(parents=True)
+        paths = (directory / "languages.json", directory / "inbound-cursors.json",
+                 transcript / "events.jsonl")
+        bodies = (json.dumps({"schema_version": 1, "channels": {}}),
+                  json.dumps({"schema_version": 1, "cursors": {}}), "existing transcript\n")
+        for path, body in zip(paths, bodies):
+            path.write_text(body)
+            path.chmod(0o664)
+        directory.chmod(0o775)
+        transcript.chmod(0o775)
+
+        result = guided_setup(self.project, self.root, prompt=self.prompt, probe=self.probe, start=False)
+
+        self.assertEqual("configured", result["status"])
+        for path, body in zip(paths, bodies):
+            self.assertEqual(0o600, path.stat().st_mode & 0o777)
+            self.assertEqual(body, path.read_text())
+        self.assertEqual(0o700, directory.stat().st_mode & 0o777)
+        self.assertEqual(0o700, transcript.stat().st_mode & 0o777)
+        channel = ChannelRef("discord", "123456789012345678", "guild", "parent")
+        self.assertEqual("en", IssueConversationStore(self.root, 42).language(channel))
+
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_setup_refuses_symlinked_issue_conversation_file(self, _preflight) -> None:
+        directory = self.root / "issue-42/conversations"
+        directory.mkdir(parents=True)
+        target = self.root / "other.json"
+        target.write_text("existing state\n")
+        target.chmod(0o664)
+        (directory / "languages.json").symlink_to(target)
+
+        with self.assertRaisesRegex(ConversationSetupError, "unsafe conversation state path"):
+            guided_setup(self.project, self.root, prompt=self.prompt, probe=self.probe, start=False)
+        self.assertEqual(0o664, target.stat().st_mode & 0o777)
+
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_setup_reports_failed_issue_permission_repair(self, _preflight) -> None:
+        directory = self.root / "issue-42/conversations"
+        directory.mkdir(parents=True)
+        directory.chmod(0o700)
+        path = directory / "languages.json"
+        path.write_text("existing state\n")
+        path.chmod(0o664)
+
+        with patch("ai_evo_skills.conversation_setup.os.fchmod", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(ConversationSetupError, str(path)):
+                guided_setup(self.project, self.root, prompt=self.prompt, probe=self.probe, start=False)
+        self.assertEqual(0o664, path.stat().st_mode & 0o777)
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_guides_first_setup_and_preserves_existing_files(self, _preflight) -> None:
