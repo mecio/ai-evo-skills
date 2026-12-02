@@ -405,6 +405,10 @@ See the [execution reference](docs/execution.md) for delegation, native restrict
   crash reconciliation, destructive deletion for archived issue threads and offline verification.
 - [Issue conversations on CLI and Discord](docs/conversation-channels.md): identity mapping, channel ownership,
   issue-scoped dialogue, remote confirmations and recovery.
+- [Riprendere una recipe da Claude](docs/claude-terminal-resume.md): ripresa dal terminale dopo una pausa Discord,
+  verifica del contesto, autopilot e activity note.
+- [Issue autopilot](docs/autopilot-core.md): delega revocabile, obiettivi, controlli di fase, effetti remoti e
+  riconciliazione delle activity note.
 - [Recipe naming migration](docs/recipe-naming-migration.md): naming rules and manual migration steps.
 - [Changelog](CHANGELOG.md): unreleased changes and release history.
 
