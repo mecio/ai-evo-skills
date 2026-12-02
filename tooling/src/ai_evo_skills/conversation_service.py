@@ -381,7 +381,8 @@ class ConversationService:
             store.clear_cancel(turn_id)
         return {"status": "interrupted", "issue": issue, "turn_id": turn_id}
 
-    def handle(self, binding: IssueBinding, message: InboundMessage) -> list[OutboundMessage]:
+    def handle(self, binding: IssueBinding, message: InboundMessage,
+               *, inquiry_only: bool = False) -> list[OutboundMessage]:
         from .project_conversation import ProjectBinding, handle_project
         if isinstance(binding, ProjectBinding):
             return handle_project(self, binding, message)
@@ -412,7 +413,9 @@ class ConversationService:
             return [self._reply(message, previous["kind"], previous["content"])]
 
         try:
-            if (message.text not in {"/status", "/stop", "/oppose", "/help"}
+            if inquiry_only and message.text != "/status" and parse_command(message.text) is not None:
+                result = self._reply(message, "error", "Questo turno risponde solo a domande sul lavoro in corso.")
+            elif (message.text not in {"/status", "/stop", "/oppose", "/help"}
                     and not message.text.endswith(" --help")
                     and not message.text.startswith("/autopilot")
                     and not message.text.startswith("/language")
@@ -420,7 +423,11 @@ class ConversationService:
                     and not store.admit_request(developer.developer_id)):
                 result = self._reply(message, "error", "Troppe richieste per questa issue; riprova tra un minuto.")
             else:
-                result = self._handle_authorized(store, binding, message, metadata, identities, developer)
+                if inquiry_only and parse_command(message.text) is None:
+                    result = self._discuss(store, binding, message, developer.developer_id,
+                                           repository, may_operate=False, inquiry_only=True)
+                else:
+                    result = self._handle_authorized(store, binding, message, metadata, identities, developer)
         except ConversationError as exc:
             result = self._reply(message, "error", str(exc))
         store.append_outbound(message.channel.adapter, message.channel.conversation_id,
@@ -866,10 +873,25 @@ class ConversationService:
 
     def _discuss(self, store: IssueConversationStore, binding: IssueBinding,
                  message: InboundMessage, actor: str, repository: str,
-                 *, may_operate: bool, diagnostics: dict[str, Any] | None = None) -> OutboundMessage:
+                 *, may_operate: bool, diagnostics: dict[str, Any] | None = None,
+                 inquiry_only: bool = False) -> OutboundMessage:
         history = store.history(message.channel.adapter, message.channel.conversation_id, limit=24)
         context = [{"role": "developer" if item.get("direction") == "inbound" else "assistant",
                     "content": item.get("content", "")} for item in history[-12:]]
+        if inquiry_only:
+            state = store.snapshot()
+            active = state["active_work"]
+            process_alive = (isinstance(active, dict) and type(active.get("pid")) is int
+                             and type(active.get("start_ticks")) is int
+                             and _birth(active["pid"]) == str(active["start_ticks"]).encode("ascii"))
+            context.append({"role": "developer", "content": (
+                "A separate implementation turn may be running or may have just finished. Answer this message "
+                "using read-only evidence. Do not start or propose a workflow, interpret it as approval "
+                "or pending input, or claim that implementation never started. "
+                f"Current conversation work: {json.dumps(active, ensure_ascii=False)}. "
+                f"Verified active process identity: {process_alive}. "
+                f"Issue worklog: {store.issue_root}. "
+                f"Recorded workflow status: {workflow_status(self.worklog_root, binding.issue, message.language)}")})
         if diagnostics is not None:
             context.append({"role": "assistant", "content": (
                 "Read-only context diagnosis. No issue checkout is verified for operations. "
@@ -895,6 +917,8 @@ class ConversationService:
                       "Context conflict: read-only diagnosis; changes and workflows remain blocked.")
             kind = "input_request" if status == "clarification-required" else "assistant_response"
             return self._reply(message, kind, notice + "\n\n" + response[:63_000])
+        if inquiry_only:
+            return self._reply(message, "assistant_response", response[:64_000])
         if status == "clarification-required":
             return self._reply(message, "input_request", response[:64_000])
         if status == "out-of-project":

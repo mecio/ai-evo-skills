@@ -12,7 +12,7 @@ from .conversation_help import COMMAND_HELP
 
 
 _COMMAND_NAMES = "|".join(re.escape(name) for name in COMMAND_HELP)
-_COMMAND = re.compile(rf"^!({_COMMAND_NAMES})(?=\s|$)")
+_COMMAND = re.compile(rf"^!\s*({_COMMAND_NAMES})(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
 _KIND_SYMBOL = {
     "activity": "🔵", "assistant_response": "🔵", "command_result": "🔵",

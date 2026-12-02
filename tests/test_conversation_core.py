@@ -101,6 +101,43 @@ class ConversationCoreTest(unittest.TestCase):
         summary = workflow_status(self.root, 42, "en")
         self.assertIn("… — waiting at 2026-12-02T13:39:20Z", summary)
 
+    def test_workflow_status_explains_interrupted_supervisor_and_timeout(self) -> None:
+        issue_root = self.root / "issue-42"
+        activity = issue_root / "activity/events.jsonl"
+        activity.parent.mkdir()
+        activity.write_text("\n".join(json.dumps({
+            "schema_version": 1, "sequence": sequence, "event_id": event_id,
+            "recorded_at": "2026-12-02T21:39:25Z", "issue": 42,
+            "session": "issue-42/attempt-01/04-implement-attempt-01",
+            "recipe": "test-recipe", "command": "test-command",
+            "activity": name, "status": "started",
+        }) for sequence, event_id, name in (
+            (1, "issue-42/attempt-01/04-implement-attempt-01:recipe:start", "test-recipe"),
+            (2, "issue-42/attempt-01/04-implement-attempt-01:step:implement_issue:started", "implement_issue"))) + "\n")
+        supervisor = issue_root / "supervisor"
+        supervisor.mkdir()
+        (supervisor / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "status": "interrupted", "current_assignment": "run-002",
+            "profile": "supervised-draft-prs", "updated_at": "2026-12-02T21:53:01Z"}))
+        assignment = supervisor / "runs/run-002/assignment.json"
+        assignment.parent.mkdir(parents=True)
+        assignment.write_text(json.dumps({"schema_version": 1, "issue": 42, "turn_id": "a" * 32}))
+        diagnostic = issue_root / "conversations/artifacts" / ("a" * 32) / "diagnostic.json"
+        diagnostic.parent.mkdir(parents=True)
+        diagnostic.write_text(json.dumps({"code": "execution-timeout", "message": "secret details"}))
+
+        italian = workflow_status(self.root, 42, "it")
+        self.assertIn("Workflow: interrotto durante implement_issue", italian)
+        self.assertIn("Supervisor: interrotto (timeout dell'esecuzione) alle 2026-12-02T21:53:01Z", italian)
+        self.assertIn("controlla le modifiche locali", italian)
+        self.assertNotIn("secret details", italian)
+        english = workflow_status(self.root, 42, "en")
+        self.assertIn("Workflow: interrupted during implement_issue", english)
+        self.assertIn("Supervisor: interrupted (execution timed out) at 2026-12-02T21:53:01Z", english)
+
+        diagnostic.unlink()
+        self.assertIn("turno fermato o terminato in errore", workflow_status(self.root, 42, "it"))
+
     def test_owner_persists_and_transfer_requires_request_and_ten_seconds(self) -> None:
         self.assertEqual("cli", self.store.initialize_owner("cli")["owner_channel"])
         self.assertEqual("cli", IssueConversationStore(self.root, 42).snapshot()["owner_channel"])
@@ -775,6 +812,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("/status", normalize_discord_message(
             {**raw, "content": "/status"}, parent_id="22222222222222222",
             guild_id="11111111111111111", bot_user_id="66666666666666666").text)
+        self.assertEqual("/status", discord_command_text("! status"))
         self.assertEqual("/rebase-branch", normalize_discord_message(
             {**raw, "content": "!rebase-branch"}, parent_id="22222222222222222",
             guild_id="11111111111111111", bot_user_id="66666666666666666").text)
@@ -1220,6 +1258,103 @@ else:
         self.assertEqual([later["id"]], service.messages)
         self.assertEqual(later["id"], self.store.inbound_cursor("discord", thread))
         self.assertEqual([], bridge.recover())
+
+    def test_gateway_routes_questions_during_work_to_read_only_turn(self) -> None:
+        parent, thread, guild = ("22222222222222222", "33333333333333333", "11111111111111111")
+        (self.root / "issue-42/discord").mkdir()
+        (self.root / "issue-42/discord/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "thread": {
+                "id": thread, "channel_id": parent, "name": "issue-42",
+                "archived": False, "locked": False, "confirmed_at": "2026-11-30T12:00:00Z"}}))
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "implementation-turn")
+        bridge = DiscordGatewayBridge(self.root, parent, guild, object(), object())
+        raw = {"channel_id": thread, "content": "sei bloccato?"}
+        self.assertTrue(bridge.inquiry_during_work(raw))
+        self.assertFalse(bridge.inquiry_during_work({**raw, "content": "avvia la review?"}))
+        self.assertFalse(bridge.inquiry_during_work({**raw, "content": "Autorizzo la pubblicazione"}))
+        self.assertFalse(bridge.inquiry_during_work({**raw, "content": "!run supervised-local"}))
+        class Rest:
+            @staticmethod
+            def get_thread(channel):
+                return {"id": channel, "parent_id": parent, "archived": False, "locked": False}
+
+        class Service:
+            def __init__(self):
+                self.modes = []
+
+            def handle(self, binding, message, *, inquiry_only=False):
+                self.modes.append(inquiry_only)
+                return []
+
+        bridge.rest = Rest()
+        bridge.service = Service()
+        bridge.bot_user_id = "66666666666666666"
+        complete = {**raw, "id": "44444444444444444", "guild_id": guild,
+                    "author": {"id": "55555555555555555", "bot": False},
+                    "timestamp": "2026-11-30T12:00:00Z"}
+        bridge.process_raw(complete, inquiry_only=True, advance_cursor=False)
+        self.assertIsNone(self.store.inbound_cursor("discord", thread))
+        bridge.process_raw(complete)
+        self.assertEqual([True, False], bridge.service.modes)
+        self.assertEqual(complete["id"], self.store.inbound_cursor("discord", thread))
+        self.store.finish_work("implementation-turn")
+        self.assertFalse(bridge.inquiry_during_work(raw))
+
+    def test_inquiry_uses_separate_read_only_ai_turn_without_releasing_work(self) -> None:
+        worklog = self.root / "issue-42"
+        (worklog / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        identities = self.root / "conversations/identities.json"
+        identities.parent.mkdir(mode=0o700)
+        identities.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
+            "git_emails": [], "git_names": [], "external_accounts": [
+                {"adapter": "discord", "external_user_id": "user-1"}],
+            "role": "developer", "enabled": True, "can_create_issue": False,
+            "repository_allowlist": ["owner/repo"]}]}))
+        identities.chmod(0o600)
+
+        class Agent:
+            def __init__(self):
+                self.calls = []
+                self.propose = False
+
+            def run(self, turn_id, command, adapter, inputs, artifacts, **options):
+                self.calls.append((turn_id, command, inputs, options))
+                if self.propose:
+                    return {"status": "action-proposed", "response": "Potrei avviare un'altra ricetta.",
+                            "proposed_action": {"kind": "run_supervisor", "profile": "supervised-local",
+                                                "issue": 42}}
+                return {"status": "answered", "response": "Il lavoro è in corso.",
+                        "proposed_action": None}
+
+        agent = Agent()
+        service = ConversationService(self.root, identities,
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        binding = IssueBinding(42, worklog, "discord", "thread-1")
+        channel = ChannelRef("discord", "thread-1")
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "implementation-turn")
+        message = InboundMessage(channel, "question-1", "user-1", "sei bloccato?",
+                                 "2026-11-30T12:00:00Z")
+        reply = service.handle(binding, message, inquiry_only=True)[0]
+        self.assertEqual("Il lavoro è in corso.", reply.text)
+        self.assertEqual("implementation-turn", self.store.snapshot()["active_work"]["turn_id"])
+        self.assertEqual("chat", agent.calls[0][1])
+        self.assertTrue(agent.calls[0][3]["read_only"])
+        self.assertIsNone(agent.calls[0][3]["on_start"])
+        self.assertIn("implementation-turn", agent.calls[0][2]["conversation_context"])
+        self.assertEqual(reply.text, service.handle(binding, message)[0].text)
+        self.assertEqual(1, len(agent.calls))
+        agent.propose = True
+        second = InboundMessage(channel, "question-2", "user-1", "Come va?",
+                                "2026-11-30T12:00:01Z")
+        proposal = service.handle(binding, second, inquiry_only=True)[0]
+        self.assertEqual("assistant_response", proposal.kind)
+        self.assertEqual("Potrei avviare un'altra ricetta.", proposal.text)
+        self.assertEqual("implementation-turn", self.store.snapshot()["active_work"]["turn_id"])
+        self.assertTrue(all(call[1] == "chat" for call in agent.calls))
 
     def test_gateway_notification_skips_other_issue_with_missing_metadata(self) -> None:
         parent, guild = "22222222222222222", "11111111111111111"

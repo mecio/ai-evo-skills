@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from .remote_effects import RemoteEffectGate
 from .issue_creation import IssueCreationService
 from .conversation_identity import IdentityDirectory, read_issue_assignees
 from .conversation_language import translate
-from .conversation_router import parse_command
+from .conversation_router import clear_work_request, parse_command
 
 
 def _is_direct_skill_request(text: str) -> bool:
@@ -93,7 +94,8 @@ class DiscordGatewayBridge:
             translate(body, language),
             f"{label}-received:{message.event_id}", f"{label}-received:{message.event_id}")
 
-    def process_raw(self, raw: dict[str, Any], *, advance_cursor: bool = True) -> None:
+    def process_raw(self, raw: dict[str, Any], *, advance_cursor: bool = True,
+                    inquiry_only: bool = False) -> None:
         if self.bot_user_id is None:
             raise ConversationError("Discord bot identity is unavailable")
         if raw.get("guild_id") != self.guild_id or not isinstance(raw.get("channel_id"), str):
@@ -153,11 +155,33 @@ class DiscordGatewayBridge:
             if advance_cursor:
                 store.advance_inbound_cursor("discord", raw["channel_id"], raw["id"])
             return
-        responses = self.service.handle(binding, message)
+        responses = (self.service.handle(binding, message, inquiry_only=True) if inquiry_only
+                     else self.service.handle(binding, message))
         for response in responses:
             self.sink.send(response)
         if advance_cursor:
             store.advance_inbound_cursor("discord", message.channel.conversation_id, message.message_id)
+
+    def inquiry_during_work(self, raw: dict[str, Any]) -> bool:
+        """Allow an informational AI turn while the ordered worker executes a recipe."""
+        content = raw.get("content")
+        if not isinstance(content, str):
+            return False
+        text = discord_command_text(content)
+        try:
+            if parse_command(text) is not None:
+                return False
+            binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
+            store = IssueConversationStore(self.worklog_root, binding.issue)
+            if store.snapshot()["active_work"] is None or store.get_pending() is not None:
+                return False
+        except (ConversationError, OSError, KeyError):
+            return False
+        if clear_work_request(text) or re.search(r"\b(autorizzo|approvo|confermo|revoco|annullo|authorize|approve|revoke)\b", text, re.I):
+            return False
+        return bool("?" in text or re.match(
+            r"^\s*(come|cosa|perché|quando|quanto|dove|sei|stato|a che punto|what|how|why|where|when|status)\b",
+            text, re.I))
 
     def recover(self) -> list[dict[str, Any]]:
         """Return missed managed-thread messages without changing the durable cursor."""
@@ -394,6 +418,12 @@ class DiscordGatewayBridge:
                         await asyncio.to_thread(self.sink.send, acknowledgment)
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The ordered worker still returns the final result or error.
+            elif self.inquiry_during_work(raw):
+                try:
+                    await asyncio.to_thread(self.process_raw, raw, advance_cursor=False,
+                                            inquiry_only=True)
+                except (ConversationError, DiscordClientError, OSError):
+                    pass  # The ordered worker retries delivery after the work turn.
             elif (command_text in {"/status", "/oppose", "/help", "/context",
                                    "/language en", "/language it"}
                   or command_text.startswith("/context ")
