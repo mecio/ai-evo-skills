@@ -28,8 +28,14 @@ arrivare alla pubblicazione di una bozza PR:
   --issue 12905 --goal draft-pr --source cli
 ```
 
-Per il solo push del branch usa `--goal branch-only`. Se il record è storico e manca il goal, usa invece
-`work autopilot migrate-goal`; il comando rifiuta un tentativo non più attivo o un obiettivo conflittuale.
+Per il solo push del branch usa `--goal branch-only`. Se il record è storico e manca il goal, usa invece:
+
+```sh
+.ai-evo/bin/ai-evo-skills work autopilot migrate-goal \
+  --issue 12905 --goal draft-pr
+```
+
+Il comando rifiuta un tentativo non più attivo o un obiettivo conflittuale.
 L'abilitazione registra il consenso e non avvia da sola la recipe.
 
 ## 2. Prepara Claude nel worktree corretto
@@ -113,7 +119,14 @@ che il messaggio sia già visibile. Tieni attivo un solo publisher per ogni `.ai
 Se Claude incontra una richiesta di approvazione o una decisione fuori perimetro, lascia una nota `waiting` e
 attendi la risposta prevista dal canale proprietario. Non aggirare il guard cambiando owner, manifesti o file di
 controllo. Se il wrapper Discord è morto ma potrebbe avere figli ancora attivi, verifica il process tree prima di
-usare `work conversations recover`.
+usare il comando di recovery, che richiede l'issue:
+
+```sh
+.ai-evo/bin/ai-evo-skills work conversations recover --issue 12905
+```
+
+Passa `--process-tree-verified-dead` solo dopo aver verificato manualmente che tutti i processi nativi figli siano
+terminati. L'opzione non sostituisce la verifica dell'owner o dell'assegnazione.
 
 Quando la recipe termina, il catalogo deve registrare la transizione `completed` e l'eventuale PR verificata.
 Solo dopo la chiusura del workflow usa `work autopilot complete --issue 12905`; così il tentativo non può essere
