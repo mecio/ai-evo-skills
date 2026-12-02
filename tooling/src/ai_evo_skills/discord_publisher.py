@@ -19,6 +19,7 @@ from typing import Any, Iterator, Protocol
 from .activity import validate_pull_request_url, worklog_root
 from .discord_client import DiscordClientError
 from .worklog_paths import WorklogLayoutError, discover_issue_worklogs, locate_issue_worklog
+from .connector_paths import discord_directory
 
 
 MANAGED_THREAD_NAME = re.compile(
@@ -254,7 +255,7 @@ def load_issue_milestone(issue_path: Path, issue: int) -> IssueMilestone:
 
 
 def load_secrets(root: Path) -> dict[str, Any]:
-    directory = root / "discord"
+    directory = discord_directory(root)
     if directory.is_symlink() or not directory.is_dir():
         raise ConfigurationError("Discord secrets directory must be a real directory")
     if directory.stat().st_mode & 0o077:
@@ -616,7 +617,7 @@ class DiscordPublisher:
         if only_issue is not None and only_issue < 1:
             raise ValueError("issue must be positive")
         try:
-            config = load_global_config(self.root / "discord" / "config.json")
+            config = load_global_config(discord_directory(self.root) / "config.json")
         except (ConfigurationError, OSError) as exc:
             report["errors"].append({"location": "global", "error": str(exc)})
             config = None
@@ -940,7 +941,7 @@ def can_delete_archived(root: Path, issue: int) -> tuple[bool, str]:
     discord_dir = path / "discord"
     state_path = discord_dir / "state.json"
     if not os.path.lexists(state_path):
-        if load_global_config(root / "discord" / "config.json") is not None:
+        if load_global_config(discord_directory(root) / "config.json") is not None:
             return False, "Discord thread discovery has not been reconciled"
         return True, "no Discord thread was recorded"
     state = load_state(state_path, issue)
@@ -956,11 +957,11 @@ def can_delete_archived(root: Path, issue: int) -> tuple[bool, str]:
 
 def validate_local_workspace(root: Path) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
-    encrypted = root / "discord" / "config.json.enc"
-    if os.path.lexists(encrypted) and not os.path.lexists(root / "discord" / "config.json"):
+    encrypted = discord_directory(root) / "config.json.enc"
+    if os.path.lexists(encrypted) and not os.path.lexists(discord_directory(root) / "config.json"):
         errors.append({"location": "global", "error": "encrypted Discord configuration needs config decrypt"})
     try:
-        config = load_global_config(root / "discord" / "config.json")
+        config = load_global_config(discord_directory(root) / "config.json")
     except (ConfigurationError, OSError) as exc:
         errors.append({"location": "global", "error": str(exc)})
         config = None
@@ -990,7 +991,7 @@ def validate_local_workspace(root: Path) -> dict[str, Any]:
 
 
 def activity_mute_status(root: Path) -> dict[str, Any]:
-    config = load_global_config(root / "discord" / "config.json")
+    config = load_global_config(discord_directory(root) / "config.json")
     if config is None:
         raise ConfigurationError("Discord publisher configuration is missing")
     return {"schema_version": 1, "activity_muted": config.get("activity_muted", False)}
@@ -1013,8 +1014,8 @@ def activity_delivery_status(root: Path, issue: int, event_id: str,
     if len(matches) > 1:
         raise StateError("event id is ambiguous; provide --session")
     event = matches[0] if matches else None
-    config = load_global_config(root / "discord" / "config.json")
-    discord_dir = root / "discord"
+    config = load_global_config(discord_directory(root) / "config.json")
+    discord_dir = discord_directory(root)
     lock_held = False
     if discord_dir.is_dir() and not discord_dir.is_symlink():
         fd = os.open(discord_dir, os.O_RDONLY | os.O_DIRECTORY)
@@ -1061,7 +1062,7 @@ def set_activity_mute(root: Path, muted: bool) -> dict[str, Any]:
 def _set_activity_mute_locked(root: Path, muted: bool) -> dict[str, Any]:
     if type(muted) is not bool:
         raise ValueError("activity mute value must be boolean")
-    config_path = root / "discord" / "config.json"
+    config_path = discord_directory(root) / "config.json"
     config = load_global_config(config_path)
     if config is None:
         raise ConfigurationError("Discord publisher configuration is missing")
@@ -1093,7 +1094,7 @@ def _set_activity_mute_locked(root: Path, muted: bool) -> dict[str, Any]:
 @contextmanager
 def activity_control_lock(root: Path) -> Iterator[None]:
     """Serialize a publisher pass with changes to the global activity switch."""
-    directory = root / "discord"
+    directory = discord_directory(root)
     if directory.is_symlink() or not directory.is_dir():
         raise ConfigurationError("Discord configuration directory must be a real directory")
     descriptor = os.open(directory / ".activity-control.lock",
@@ -1120,7 +1121,7 @@ def activity_feed_lock(root: Path) -> Iterator[None]:
 
 @contextmanager
 def publisher_lock(root: Path) -> Iterator[None]:
-    directory = root / "discord"
+    directory = discord_directory(root)
     if directory.is_symlink() or not directory.is_dir():
         raise ConfigurationError("Discord secrets directory must be a real directory")
     descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)

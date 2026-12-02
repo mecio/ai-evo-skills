@@ -14,6 +14,9 @@ from typing import Callable
 import yaml
 
 from .conversation_identity import IdentityDirectory, _record
+from .connector_paths import discord_directory
+from .connector_identities import (connector_identities_present, identity_value as export_identity_value,
+                                   migrate_connector_layout, write_connector_identities)
 from .conversation_models import ConversationError
 from .conversation_service import ConversationConfig
 from .conversation_store import _private_directory, _read_json, _write_json
@@ -131,7 +134,7 @@ def _preflight(project: Path, root: Path) -> None:
             )
     try:
         load_secrets(root)
-        config = load_global_config(root / "discord" / "config.json")
+        config = load_global_config(discord_directory(root) / "config.json")
     except (OSError, ValueError, ConversationError, PublisherError) as exc:
         raise ConversationSetupError(f"Discord publisher configuration is not ready: {exc}") from exc
     if not config or not config.get("enabled"):
@@ -205,6 +208,13 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
     updated: list[str] = []
     if override and ConversationLifecycle(root).status(repair_permissions=True)["status"] == "running":
         raise ConversationSetupError("stop the Discord conversation bridge before overriding its configuration")
+    if os.path.lexists(identities_path) and not connector_identities_present(root):
+        if ConversationLifecycle(root).status(repair_permissions=True)["status"] == "running":
+            raise ConversationSetupError("stop the Discord conversation bridge before migrating connectors")
+        try:
+            updated.extend(migrate_connector_layout(root))
+        except ConversationError as exc:
+            raise ConversationSetupError(str(exc)) from exc
 
     current_config = ConversationConfig.load(config_path) if os.path.lexists(config_path) else None
     if current_config is None or override:
@@ -219,7 +229,8 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
         config_value = {"schema_version": 1, **{key: value for key, value in asdict(config).items()
                                                 if value is not None}}
 
-    existing = IdentityDirectory.load(identities_path) if os.path.lexists(identities_path) else None
+    existing = (IdentityDirectory.load(identities_path)
+                if os.path.lexists(identities_path) or connector_identities_present(root) else None)
     change_identity = existing is None or not existing.developers
     if override and not change_identity:
         choice = _ask(prompt, "Update your Discord identity? (y/N)", "N").lower()
@@ -227,8 +238,8 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
             raise ConversationSetupError("answer y or N to the identity question")
         change_identity = choice in {"y", "yes"}
     if change_identity:
-        identity_value = _read_json(identities_path) if existing else {"schema_version": 1, "identities": []}
-        records = identity_value["identities"]
+        identity_data = export_identity_value(existing) if existing else {"schema_version": 1, "identities": []}
+        records = identity_data["identities"]
         suggested_login = probe(("gh", "api", "user", "--jq", ".login"), project)
         if not suggested_login and existing and len(existing.developers) == 1:
             suggested_login = existing.developers[0].github_login
@@ -285,11 +296,11 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
         _write_json(config_path, config_value)
         updated.append("config.json")
     if existing is None:
-        _write_json(identities_path, identity_value)
-        created.append("identities.json")
-    elif change_identity and identity_value != _read_json(identities_path):
-        _write_json(identities_path, identity_value)
-        updated.append("identities.json")
+        write_connector_identities(root, identity_data)
+        created.extend(["connectors/github/config.json", "connectors/discord/accounts.json"])
+    elif change_identity and identity_data != export_identity_value(existing):
+        write_connector_identities(root, identity_data)
+        updated.extend(["connectors/github/config.json", "connectors/discord/accounts.json"])
     ConversationConfig.load(config_path)
     IdentityDirectory.load(identities_path)
 

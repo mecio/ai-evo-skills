@@ -12,6 +12,7 @@ from typing import Callable
 import yaml
 
 from .discord_publisher import atomic_write_json, prepare_worklog_root, publisher_lock
+from .connector_paths import discord_directory, ensure_private_connector_ignores
 from .worklog_paths import WorklogLayoutError, discover_issue_worklogs
 from .yaml_loading import load_strict_yaml
 
@@ -103,7 +104,7 @@ def _discord_detected(workspace: Path) -> bool:
     root = workspace / ".ai-evo-work"
     if not os.path.lexists(root):
         return False
-    if any(os.path.lexists(root / "discord" / name) for name in (
+    if any(os.path.lexists(discord_directory(root) / name) for name in (
         "secrets.json", "config.json", "secrets.json.enc", "config.json.enc"
     )):
         return True
@@ -129,7 +130,7 @@ def requested_setups(workspace: Path, selected: set[str] | None = None) -> list[
 
 
 def _discord_inspect(workspace: Path) -> SetupResult:
-    directory = workspace / ".ai-evo-work" / "discord"
+    directory = discord_directory(workspace / ".ai-evo-work")
     path = directory / "secrets.json"
     if not os.path.lexists(path):
         if os.path.lexists(directory / "secrets.json.enc"):
@@ -158,10 +159,14 @@ def _discord_inspect(workspace: Path) -> SetupResult:
 
 def _discord_sync(workspace: Path) -> SetupResult:
     root = prepare_worklog_root(workspace)
-    directory = root / "discord"
+    ensure_private_connector_ignores(root)
+    directory = discord_directory(root)
     actions: list[str] = []
     if not os.path.lexists(directory):
         try:
+            parent = directory.parent
+            if not os.path.lexists(parent):
+                parent.mkdir(mode=0o700)
             directory.mkdir(mode=0o700)
             actions.append(f"created {directory}")
         except FileExistsError:

@@ -278,10 +278,10 @@ and `config.json` to `{"schema_version":1,"enabled":true,"channel_id":"PARENT_CH
 Edit the real token locally; never place it in a shell argument or committed file.
 
 ```sh
-install -d -m 700 .ai-evo-work/discord
-$EDITOR .ai-evo-work/discord/secrets.json
-$EDITOR .ai-evo-work/discord/config.json
-chmod 600 .ai-evo-work/discord/secrets.json .ai-evo-work/discord/config.json
+install -d -m 700 .ai-evo-work/connectors/discord
+$EDITOR .ai-evo-work/connectors/discord/secrets.json
+$EDITOR .ai-evo-work/connectors/discord/config.json
+chmod 600 .ai-evo-work/connectors/discord/secrets.json .ai-evo-work/connectors/discord/config.json
 .ai-evo/bin/ai-evo-skills workspace setup
 .ai-evo/bin/ai-evo-skills work discord check
 ```

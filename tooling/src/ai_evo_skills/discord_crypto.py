@@ -21,6 +21,7 @@ from .discord_publisher import (
     validate_global_config_value,
     validate_secrets_value,
 )
+from .connector_paths import discord_directory
 
 
 FILES = ("secrets", "config")
@@ -41,7 +42,7 @@ def _password_bytes(password: str) -> bytes:
 
 
 def _private_directory(root: Path) -> Path:
-    directory = root / "discord"
+    directory = discord_directory(root)
     if directory.is_symlink() or not directory.is_dir():
         raise ConfigurationError("Discord configuration directory must be a real directory")
     return directory

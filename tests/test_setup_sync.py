@@ -40,7 +40,7 @@ class SetupSyncTest(unittest.TestCase):
         self.assertEqual([], synchronize(self.root).results)
         next_run = synchronize(self.root, selected={"discord-publisher"})
         self.assertEqual((2, "missing"), (next_run.exit_code, next_run.results[0].status))
-        self.assertTrue((self.root / ".ai-evo-work/discord/secrets.json").is_file())
+        self.assertTrue((self.root / ".ai-evo-work/connectors/discord/secrets.json").is_file())
 
     def test_optional_discord_is_not_checked_without_local_use(self) -> None:
         self.manifest()
@@ -63,7 +63,7 @@ class SetupSyncTest(unittest.TestCase):
         self.assertEqual(2, result.returncode, result.stderr)
         self.assertIn("MISSING  discord-publisher", result.stdout)
         self.assertIn(".ai-evo/docs/discord-publisher.md#discord-bot-token", result.stdout)
-        directory = self.root / ".ai-evo-work/discord"
+        directory = self.root / ".ai-evo-work/connectors/discord"
         path = directory / "secrets.json"
         self.assertEqual({"schema_version": 1, "bot_token": None}, json.loads(path.read_text(encoding="utf-8")))
         self.assertEqual((0o700, 0o600), (directory.stat().st_mode & 0o777, path.stat().st_mode & 0o777))
@@ -71,7 +71,7 @@ class SetupSyncTest(unittest.TestCase):
     def test_completed_setup_repairs_permissions_and_becomes_ready(self) -> None:
         self.manifest()
         self.invoke("--provider", "discord-publisher")
-        directory = self.root / ".ai-evo-work/discord"
+        directory = self.root / ".ai-evo-work/connectors/discord"
         path = directory / "secrets.json"
         path.write_text(json.dumps({"schema_version": 1, "bot_token": "private"}), encoding="utf-8")
         directory.chmod(0o755)

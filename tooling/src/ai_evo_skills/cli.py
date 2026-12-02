@@ -59,6 +59,7 @@ from .service_supervisor import ConversationLifecycle
 from .discord_gateway import DiscordGatewayBridge
 from .worklog_paths import locate_issue_worklog
 from .discord_crypto import encrypt_discord_json, decrypt_discord_json
+from .connector_paths import discord_directory
 from .discord_publisher import (
     DiscordPublisher,
     GitHubIssueDescriptionResolver,
@@ -1762,7 +1763,7 @@ def cmd_conversation_discord_run(_: argparse.Namespace) -> None:
     config = ConversationConfig.load(directory / "config.json")
     IdentityDirectory.load(directory / "identities.json")
     secret = load_secrets(root)
-    discord_config = load_global_config(root / "discord" / "config.json")
+    discord_config = load_global_config(discord_directory(root) / "config.json")
     if discord_config is None or not discord_config["enabled"]:
         raise EvoError("Discord is not enabled for this worklog")
     client = DiscordRestClient(secret["bot_token"])
@@ -1861,8 +1862,10 @@ def cmd_conversation_effect(args: argparse.Namespace) -> None:
 
 def cmd_conversation_identity_crypto(args: argparse.Namespace) -> None:
     root = resolve_worklog_root(repo_root())
-    path = root / "conversations" / ("identities.json" if args.identity_action == "encrypt"
-                                      else "identities.json.enc")
+    path = root / "conversations" / "identities.json"
+    if args.identity_action == "decrypt":
+        canonical = root / "connectors" / "identities.json.enc"
+        path = canonical if os.path.lexists(canonical) else path.with_name("identities.json.enc")
     password = getpass.getpass("Identity encryption password: ")
     if args.identity_action == "encrypt":
         result = encrypt_identities(path, password, force=args.force)

@@ -28,6 +28,7 @@ REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 @dataclass(frozen=True)
 class Developer:
     developer_id: str
+    display_name: str
     github_login: str
     git_emails: tuple[str, ...]
     git_names: tuple[str, ...]
@@ -85,7 +86,7 @@ def _record(value: object) -> Developer:
         parsed.append((adapter, external_id))
     if len(set(parsed)) != len(parsed):
         raise ConversationError("duplicate external account")
-    return Developer(developer_id, login, emails, names, tuple(parsed), value["role"],
+    return Developer(developer_id, value["display_name"], login, emails, names, tuple(parsed), value["role"],
                      value["enabled"], value["can_create_issue"], repositories)
 
 
@@ -116,6 +117,11 @@ class IdentityDirectory:
 
     @classmethod
     def load(cls, path: Path) -> "IdentityDirectory":
+        if path.name == "identities.json" and path.parent.name == "conversations":
+            from .connector_identities import connector_identities_present, load_connector_identities
+            root = path.parent.parent
+            if connector_identities_present(root):
+                return load_connector_identities(root)
         directory = path.parent
         try:
             parent_mode = directory.lstat().st_mode

@@ -13,6 +13,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from .conversation_identity import IdentityDirectory, _record
+from .connector_identities import (connector_identities_present, identity_value,
+                                   write_connector_identities)
+from .connector_paths import github_config
 from .conversation_models import ConversationError
 from .conversation_store import _write_json
 
@@ -53,13 +56,16 @@ def _strict(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def encrypt_identities(path: Path, password: str, *, force: bool = False) -> Path:
-    IdentityDirectory.load(path)
-    target = path.with_name("identities.json.enc")
+    identities = IdentityDirectory.load(path)
+    canonical = path.parent.name == "conversations" and connector_identities_present(path.parent.parent)
+    target = (path.parent.parent / "connectors" / "identities.json.enc" if canonical
+              else path.with_name("identities.json.enc"))
     if os.path.lexists(target) and not force:
         raise ConversationError("encrypted identity file already exists")
     if target.is_symlink():
         raise ConversationError("encrypted identity file must not be a symlink")
-    raw = path.read_bytes()
+    raw = (json.dumps(identity_value(identities), ensure_ascii=False).encode("utf-8")
+           if canonical else path.read_bytes())
     if len(raw) > 128 * 1024:
         raise ConversationError("identity file is too large")
     salt, nonce = os.urandom(16), os.urandom(12)
@@ -72,7 +78,8 @@ def encrypt_identities(path: Path, password: str, *, force: bool = False) -> Pat
 
 
 def decrypt_identities(path: Path, password: str, *, force: bool = False) -> Path:
-    target = path.with_name("identities.json")
+    canonical = path.parent.name == "connectors"
+    target = github_config(path.parent.parent) if canonical else path.with_name("identities.json")
     parent = path.parent.lstat()
     if not stat.S_ISDIR(parent.st_mode) or parent.st_mode & 0o077:
         raise ConversationError("identity directory must be private")
@@ -109,5 +116,8 @@ def decrypt_identities(path: Path, password: str, *, force: bool = False) -> Pat
         raise ConversationError("plaintext identity file already exists")
     if target.is_symlink():
         raise ConversationError("plaintext identity file must not be a symlink")
-    _write_json(target, value)
+    if canonical:
+        write_connector_identities(path.parent.parent, value)
+    else:
+        _write_json(target, value)
     return target

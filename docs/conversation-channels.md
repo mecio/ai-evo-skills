@@ -28,9 +28,9 @@ ai-evo-skills work conversations setup --no-start
 
 Later, `work conversations start --adapter discord` runs the same first-run setup automatically if configuration is missing; with complete configuration it starts without prompts. Keep `setup` for explicit changes: `setup --override --no-start` lets you change the AI adapter and optionally your Discord identity while preserving other mapped developers. Stop the bridge before overriding its configuration. The publisher remains a separate process: run `work discord run` in another terminal. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
 
-Setup creates `.ai-evo-work/conversations/config.json` and `identities.json` with directory mode `0700` and file mode `0600`. Before startup it also makes existing conversation directories and regular files private, including per-issue language, cursor, and transcript files. Symlinks remain invalid; a failed permission repair is reported. The chat command must enforce `workspace: read-only` and `network: disabled`, have no remote capabilities, and return a JSON object matching its output schema. The conversation runner adds `response_language` (`en` or `it`) to the resolved handoff after catalog planning and instructs the agent to use it for user-facing fields such as `response` and `reason`. English is the default.
+Setup creates `.ai-evo-work/conversations/config.json`, `.ai-evo-work/connectors/github/config.json` and `.ai-evo-work/connectors/discord/accounts.json` with private directories (`0700`) and files (`0600`). An existing `conversations/identities.json` is split into the provider files, and the old top-level `discord/` directory moves to `connectors/discord/` while the bridge is stopped. Before startup setup also makes existing conversation directories and regular files private, including per-issue language, cursor, and transcript files. Symlinks remain invalid; a failed permission repair is reported. The chat command must enforce `workspace: read-only` and `network: disabled`, have no remote capabilities, and return a JSON object matching its output schema. The conversation runner adds `response_language` (`en` or `it`) to the resolved handoff after catalog planning and instructs the agent to use it for user-facing fields such as `response` and `reason`. English is the default.
 
-The guided setup fills in your identity. For additional identities or manual changes, the file format is:
+The guided setup fills in your identity. GitHub identity and local Git email mapping live in `connectors/github/config.json`:
 
 ```json
 {
@@ -42,9 +42,6 @@ The guided setup fills in your identity. For additional identities or manual cha
       "github_login": "mario-rossi",
       "git_emails": ["mario@example.com"],
       "git_names": ["Mario Rossi"],
-      "external_accounts": [
-        {"adapter": "discord", "external_user_id": "555555555555555555"}
-      ],
       "role": "developer",
       "enabled": true,
       "can_create_issue": true,
@@ -52,6 +49,14 @@ The guided setup fills in your identity. For additional identities or manual cha
     }
   ]
 }
+```
+
+Discord account mapping lives in `connectors/discord/accounts.json`:
+
+```json
+{"schema_version": 1, "accounts": [
+  {"developer_id": "mario-rossi", "external_user_id": "555555555555555555"}
+]}
 ```
 
 `github_login` must match an Assignee in `issue-metadata.json` to control that issue. Local metadata is the operational source: the catalog initializes it from GitHub once; afterward the Assignee list changes only through a manual edit. A mapped account that is not an Assignee may read status and ask questions, but may not start work or approve effects.
@@ -63,7 +68,7 @@ ai-evo-skills work conversations identities encrypt
 ai-evo-skills work conversations identities decrypt
 ```
 
-The password is requested in the terminal. The `.enc` copy uses AES-GCM with AAD specific to `identities.json`; plaintext remains local and private. Encryption does not change the format of existing Discord files.
+The password is requested in the terminal. `connectors/identities.json.enc` contains an AES-GCM encrypted portable copy of the combined mapping; the provider plaintext remains local and private. GitHub authentication itself remains with the `gh` CLI, so no GitHub token is copied into the worklog. Encryption does not change the format of the Discord publisher files.
 
 ## CLI
 
