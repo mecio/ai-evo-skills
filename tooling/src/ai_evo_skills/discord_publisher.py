@@ -18,8 +18,10 @@ from typing import Any, Iterator, Protocol
 
 from .activity import validate_pull_request_url, worklog_root
 from .discord_client import DiscordClientError
+from .conversation_models import ConversationError
 from .worklog_paths import WorklogLayoutError, discover_issue_worklogs, locate_issue_worklog
 from .connector_paths import discord_directory
+from .connector_identities import connector_identities_present, load_connector_identities
 
 
 MANAGED_THREAD_NAME = re.compile(
@@ -256,6 +258,10 @@ def load_issue_milestone(issue_path: Path, issue: int) -> IssueMilestone:
 
 def load_secrets(root: Path) -> dict[str, Any]:
     directory = discord_directory(root)
+    if directory.parent.name == "connectors":
+        parent = directory.parent
+        if (parent.is_symlink() or not parent.is_dir() or parent.stat().st_mode & 0o077):
+            raise ConfigurationError("connector directory must be private and real")
     if directory.is_symlink() or not directory.is_dir():
         raise ConfigurationError("Discord secrets directory must be a real directory")
     if directory.stat().st_mode & 0o077:
@@ -957,6 +963,13 @@ def can_delete_archived(root: Path, issue: int) -> tuple[bool, str]:
 
 def validate_local_workspace(root: Path) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
+    if os.path.lexists(root / "discord") and os.path.lexists(root / "connectors" / "discord"):
+        errors.append({"location": "global", "error": "both old and new Discord connector directories exist"})
+    if connector_identities_present(root):
+        try:
+            load_connector_identities(root)
+        except ConversationError as exc:
+            errors.append({"location": "global", "error": str(exc)})
     encrypted = discord_directory(root) / "config.json.enc"
     if os.path.lexists(encrypted) and not os.path.lexists(discord_directory(root) / "config.json"):
         errors.append({"location": "global", "error": "encrypted Discord configuration needs config decrypt"})

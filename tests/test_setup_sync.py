@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from ai_evo_skills.setup_sync import SetupSyncError, synchronize, workspace_root
+from ai_evo_skills.discord_publisher import validate_local_workspace
 
 
 class SetupSyncTest(unittest.TestCase):
@@ -74,6 +75,7 @@ class SetupSyncTest(unittest.TestCase):
         directory = self.root / ".ai-evo-work/connectors/discord"
         path = directory / "secrets.json"
         path.write_text(json.dumps({"schema_version": 1, "bot_token": "private"}), encoding="utf-8")
+        directory.parent.chmod(0o755)
         directory.chmod(0o755)
         path.chmod(0o644)
         result = self.invoke()
@@ -81,7 +83,9 @@ class SetupSyncTest(unittest.TestCase):
         self.assertIn("FIXED", result.stdout)
         self.assertIn("analysis may continue", result.stdout)
         self.assertNotIn("private", result.stdout)
-        self.assertEqual((0o700, 0o600), (directory.stat().st_mode & 0o777, path.stat().st_mode & 0o777))
+        self.assertEqual((0o700, 0o700, 0o600),
+                         (directory.parent.stat().st_mode & 0o777,
+                          directory.stat().st_mode & 0o777, path.stat().st_mode & 0o777))
 
     def test_explicit_skip_does_not_repair_existing_files(self) -> None:
         self.manifest()
@@ -113,6 +117,34 @@ class SetupSyncTest(unittest.TestCase):
         self.assertEqual("skipped", report.results[0].status)
         self.assertTrue(config.exists())
         self.assertFalse((config.parent / "secrets.json").exists())
+
+    def test_setup_moves_ready_legacy_discord_configuration(self) -> None:
+        legacy = self.root / ".ai-evo-work/discord"
+        legacy.mkdir(parents=True, mode=0o700)
+        (legacy / "secrets.json").write_text(json.dumps({
+            "schema_version": 1, "bot_token": "private"}), encoding="utf-8")
+        (legacy / "secrets.json").chmod(0o600)
+        (legacy / "config.json").write_text(json.dumps({
+            "schema_version": 1, "enabled": True,
+            "channel_id": "200000000000000000"}), encoding="utf-8")
+
+        report = synchronize(self.root)
+
+        self.assertEqual((0, "fixed"), (report.exit_code, report.results[0].status))
+        self.assertFalse(legacy.exists())
+        current = self.root / ".ai-evo-work/connectors/discord"
+        self.assertEqual("private", json.loads((current / "secrets.json").read_text())["bot_token"])
+        self.assertTrue((current / "config.json").is_file())
+
+    def test_discord_check_reports_conflicting_connector_layouts(self) -> None:
+        root = self.root / ".ai-evo-work"
+        (root / "discord").mkdir(parents=True)
+        (root / "connectors/discord").mkdir(parents=True)
+
+        report = validate_local_workspace(root)
+
+        self.assertTrue(any("both old and new Discord connector directories" in item["error"]
+                            for item in report["errors"]))
 
     def test_nested_archived_issue_state_auto_detects_discord_without_manifest(self) -> None:
         state = self.root / ".ai-evo-work/archive/release/18.19.0/issue-42/discord/state.json"

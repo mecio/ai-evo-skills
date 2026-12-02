@@ -208,7 +208,8 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
     updated: list[str] = []
     if override and ConversationLifecycle(root).status(repair_permissions=True)["status"] == "running":
         raise ConversationSetupError("stop the Discord conversation bridge before overriding its configuration")
-    if os.path.lexists(identities_path) and not connector_identities_present(root):
+    if (os.path.lexists(identities_path) or os.path.lexists(identities_path.with_name("identities.json.enc"))
+            or os.path.lexists(root / "discord")):
         if ConversationLifecycle(root).status(repair_permissions=True)["status"] == "running":
             raise ConversationSetupError("stop the Discord conversation bridge before migrating connectors")
         try:

@@ -7,7 +7,8 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from .connector_paths import discord_accounts, ensure_private_connector_ignores, github_config
+from .connector_paths import (discord_accounts, ensure_private_connector_ignores, github_config,
+                              migrate_discord_directory)
 from .conversation_identity import Developer, IdentityDirectory, _record, _unique_object
 from .conversation_models import ConversationError
 from .conversation_store import _private_directory, _write_json
@@ -113,41 +114,35 @@ def write_connector_identities(root: Path, value: dict[str, Any]) -> None:
 
 def migrate_connector_layout(root: Path) -> list[str]:
     """Move legacy provider files after validating all identity data first."""
-    legacy_discord = root / "discord"
-    target_discord = root / "connectors" / "discord"
     legacy_identities = root / "conversations" / "identities.json"
-    if os.path.lexists(target_discord) and os.path.lexists(legacy_discord):
+    if os.path.lexists(root / "connectors" / "discord") and os.path.lexists(root / "discord"):
         raise ConversationError("both old and new Discord connector directories exist")
     if connector_identities_present(root):
         if os.path.lexists(legacy_identities):
             raise ConversationError("both old and new identity mappings exist")
-        return []
-    if not os.path.lexists(legacy_identities):
-        return []
+        value = None
+    elif os.path.lexists(legacy_identities):
+        original = IdentityDirectory.load(legacy_identities)
+        value = identity_value(original)
+    else:
+        value = None
     encrypted_legacy = legacy_identities.with_name("identities.json.enc")
     encrypted_target = root / "connectors" / "identities.json.enc"
     if os.path.lexists(encrypted_legacy) and os.path.lexists(encrypted_target):
         raise ConversationError("both old and new encrypted identity backups exist")
-    original = IdentityDirectory.load(legacy_identities)
-    value = identity_value(original)
-    if os.path.lexists(legacy_discord):
-        connectors = root / "connectors"
-        if not os.path.lexists(connectors):
-            connectors.mkdir(mode=0o700)
-        _private_directory(connectors)
-        if legacy_discord.is_symlink() or not legacy_discord.is_dir():
-            raise ConversationError("legacy Discord configuration directory is unsafe")
-        for item in legacy_discord.iterdir():
-            mode = item.lstat().st_mode
-            if not stat.S_ISREG(mode):
-                raise ConversationError(f"unsafe legacy Discord connector entry: {item}")
-        os.replace(legacy_discord, target_discord)
-        target_discord.chmod(0o700)
-        for item in target_discord.iterdir():
-            if item.stat().st_mode & 0o077:
-                item.chmod(0o600)
-    write_connector_identities(root, value)
+    if os.path.lexists(root / "discord"):
+        from .discord_publisher import publisher_lock
+        with publisher_lock(root):
+            moved_discord = migrate_discord_directory(root)
+    else:
+        moved_discord = False
+    if value is not None:
+        write_connector_identities(root, value)
     if os.path.lexists(encrypted_legacy):
+        if not os.path.lexists(root / "connectors"):
+            (root / "connectors").mkdir(mode=0o700)
         os.replace(encrypted_legacy, encrypted_target)
-    legacy_identities.unlink()
-    return ["connectors/discord", "connectors/github/config.json", "connectors/discord/accounts.json"]
+    if value is not None:
+        legacy_identities.unlink()
+    return (["connectors/discord"] if moved_discord else []) + (
+        ["connectors/github/config.json", "connectors/discord/accounts.json"] if value is not None else [])

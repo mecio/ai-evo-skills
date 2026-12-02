@@ -67,6 +67,9 @@ select the provider explicitly:
 .ai-evo/bin/ai-evo-skills workspace setup --provider discord-publisher
 ```
 
+On an older worklog, `workspace setup` moves the global `discord/` directory to
+`connectors/discord/` after confirming the publisher and conversation bridge are stopped.
+
 It creates `.ai-evo-work/connectors/discord` with mode `0700` and a
 `.ai-evo-work/connectors/discord/secrets.json` skeleton with mode `0600`:
 

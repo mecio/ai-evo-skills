@@ -12,7 +12,8 @@ from typing import Callable
 import yaml
 
 from .discord_publisher import atomic_write_json, prepare_worklog_root, publisher_lock
-from .connector_paths import discord_directory, ensure_private_connector_ignores
+from .connector_paths import (discord_directory, ensure_private_connector_ignores,
+                              migrate_discord_directory)
 from .worklog_paths import WorklogLayoutError, discover_issue_worklogs
 from .yaml_loading import load_strict_yaml
 
@@ -131,6 +132,11 @@ def requested_setups(workspace: Path, selected: set[str] | None = None) -> list[
 
 def _discord_inspect(workspace: Path) -> SetupResult:
     directory = discord_directory(workspace / ".ai-evo-work")
+    parent = directory.parent
+    if (parent.name == "connectors" and os.path.lexists(parent)
+            and (parent.is_symlink() or not parent.is_dir())):
+        return SetupResult("discord-publisher", "invalid", "Connector directory is not a real directory",
+                           DISCORD_GUIDE)
     path = directory / "secrets.json"
     if not os.path.lexists(path):
         if os.path.lexists(directory / "secrets.json.enc"):
@@ -152,7 +158,8 @@ def _discord_inspect(workspace: Path) -> SetupResult:
         return SetupResult("discord-publisher", "missing", "Discord bot token is not configured", DISCORD_GUIDE)
     if not isinstance(token, str) or len(token) > 300 or "\n" in token or "\r" in token:
         return SetupResult("discord-publisher", "invalid", "Discord bot token is invalid", DISCORD_GUIDE)
-    if directory.stat().st_mode & 0o077 or path.stat().st_mode & 0o077:
+    if (directory.stat().st_mode & 0o077 or path.stat().st_mode & 0o077
+            or parent.name == "connectors" and parent.stat().st_mode & 0o077):
         return SetupResult("discord-publisher", "repairable", "Discord secret permissions need repair", DISCORD_GUIDE)
     return SetupResult("discord-publisher", "ready", "Discord credentials are configured")
 
@@ -162,6 +169,11 @@ def _discord_sync(workspace: Path) -> SetupResult:
     ensure_private_connector_ignores(root)
     directory = discord_directory(root)
     actions: list[str] = []
+    if os.path.lexists(root / "discord"):
+        with publisher_lock(root):
+            if migrate_discord_directory(root):
+                actions.append(f"moved {root / 'discord'} to {root / 'connectors' / 'discord'}")
+        directory = discord_directory(root)
     if not os.path.lexists(directory):
         try:
             parent = directory.parent
@@ -174,6 +186,14 @@ def _discord_sync(workspace: Path) -> SetupResult:
     if directory.is_symlink() or not directory.is_dir():
         return SetupResult("discord-publisher", "invalid", "Discord secrets directory is not a real directory",
                            DISCORD_GUIDE, actions)
+    parent = directory.parent
+    if parent.name == "connectors":
+        if parent.is_symlink() or not parent.is_dir():
+            return SetupResult("discord-publisher", "invalid", "Connector directory is not a real directory",
+                               DISCORD_GUIDE, actions)
+        if parent.stat().st_mode & 0o777 != 0o700:
+            parent.chmod(0o700)
+            actions.append(f"set mode 0700 on {parent}")
     with publisher_lock(root):
         if directory.stat().st_mode & 0o777 != 0o700:
             directory.chmod(0o700)
@@ -236,7 +256,11 @@ def synchronize(start: Path, *, skipped: set[str] | None = None,
             continue
         current = _inspect(workspace, requirement.id)
         if current.status == "ready":
-            results.append(current)
+            if (requirement.id == "discord-publisher"
+                    and os.path.lexists(workspace / ".ai-evo-work" / "discord")):
+                results.append(_sync(workspace, requirement.id))
+            else:
+                results.append(current)
             continue
         if current.status == "repairable":
             results.append(_sync(workspace, requirement.id))

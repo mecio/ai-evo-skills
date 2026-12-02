@@ -112,6 +112,22 @@ class ConversationSetupTest(unittest.TestCase):
                          decrypt_identities(encrypted, "secret-passphrase"))
         self.assertEqual((), IdentityDirectory.load(source).developers)
 
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_first_conversation_setup_moves_legacy_discord_directory(self, _preflight) -> None:
+        legacy = self.root / "discord"
+        legacy.mkdir(mode=0o700)
+        (legacy / "config.json").write_text(json.dumps({
+            "schema_version": 1, "enabled": True,
+            "channel_id": "123456789012345678"}))
+
+        result = guided_setup(self.project, self.root, prompt=self.prompt, probe=self.probe, start=False)
+
+        self.assertIn("connectors/discord", result["updated"])
+        self.assertFalse(legacy.exists())
+        self.assertTrue((self.root / "connectors/discord/config.json").is_file())
+        self.assertEqual(1, len(IdentityDirectory.load(
+            self.root / "conversations/identities.json").developers))
+
     @patch("ai_evo_skills.conversation_setup.importlib.util.find_spec", side_effect=[None, object()])
     @patch("ai_evo_skills.conversation_setup.subprocess.run", return_value=SimpleNamespace(returncode=0))
     @patch("ai_evo_skills.conversation_setup.load_secrets")
