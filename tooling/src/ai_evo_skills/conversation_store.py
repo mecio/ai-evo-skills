@@ -570,6 +570,33 @@ class IssueConversationStore:
                 raise ConversationError("invalid supervisor notice")
             return value
 
+    def status_translation(self, source: str, language: str) -> str | None:
+        key = f"{language}:{hashlib.sha256(source.encode('utf-8')).hexdigest()}"
+        with self.locked():
+            value = _read_json(self.state_dir / "status-translations.json")
+            if value is None:
+                return None
+            if (value.get("schema_version") != 1 or not isinstance(value.get("entries"), dict)
+                    or any(not isinstance(item, str) for item in value["entries"].values())):
+                raise ConversationError("invalid status translations")
+            return value["entries"].get(key)
+
+    def save_status_translation(self, source: str, language: str, translated: str) -> None:
+        key = f"{language}:{hashlib.sha256(source.encode('utf-8')).hexdigest()}"
+        with self.locked():
+            _private_directory(self.state_dir)
+            path = self.state_dir / "status-translations.json"
+            value = _read_json(path) or {"schema_version": 1, "entries": {}}
+            if (value.get("schema_version") != 1 or not isinstance(value.get("entries"), dict)
+                    or any(not isinstance(item, str) for item in value["entries"].values())):
+                raise ConversationError("invalid status translations")
+            entries = value["entries"]
+            entries.pop(key, None)
+            entries[key] = translated[:48_000]
+            while len(entries) > 3:
+                entries.pop(next(iter(entries)))
+            _write_json(path, value)
+
     def set_supervisor_notice(self, reason: str, *, waiting: bool, profile: str | None = None) -> None:
         from .autopilot import _attempt
         from datetime import datetime, timezone

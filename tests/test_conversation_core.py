@@ -319,6 +319,47 @@ class ConversationCoreTest(unittest.TestCase):
             reply = service._discuss(self.store, binding, message, "alice", "owner/repo", may_operate=False)
         self.assertTrue(render_parts(reply)[0][0].startswith("🟣"))
 
+    def test_italian_status_translates_saved_supervisor_question_once(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        metadata = {"repository": "owner/repo", "assignees": ["alice"]}
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        original = ("How do you want to proceed with #12906?\n\n"
+                    "- Rebase onto `feature/php8-migration` after #12929 merges.\n"
+                    "- Proceed manually with the existing branch.\n\n"
+                    "The local recipe has finished; the next step requires a decision.")
+        italian = ("Come vuoi procedere con #12906?\n\n"
+                   "- Esegui il rebase su `feature/php8-migration` dopo il merge di #12929.\n"
+                   "- Procedi manualmente con il branch esistente.\n\n"
+                   "La recipe locale è terminata; il prossimo passo richiede una decisione.")
+        self.store.set_supervisor_notice(original, waiting=True, profile="supervised-local")
+
+        def status(event_id: str) -> OutboundMessage:
+            message = InboundMessage(channel, event_id, "alice", "/status", NOW.isoformat(),
+                                     language="it")
+            return service._handle_authorized(self.store, binding, message, metadata,
+                                              identities, developer)
+
+        with patch.object(service, "_run", return_value={"status": "answered",
+                "response": italian, "proposed_action": None}) as run:
+            first = status("status-it-1")
+            second = status("status-it-2")
+        self.assertIn(italian, first.text)
+        self.assertIn(italian, second.text)
+        self.assertNotIn("How do you want", first.text)
+        self.assertEqual(1, run.call_count)
+        self.assertTrue(run.call_args.kwargs["read_only"])
+        self.assertFalse(run.call_args.kwargs["lock_work"])
+        self.assertEqual("it", run.call_args.args[4]["response_language"])
+        self.assertEqual(original, self.store.supervisor_notice()["reason"])
+
     def test_saved_file_decision_resumes_original_profile_with_scoped_instructions(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
