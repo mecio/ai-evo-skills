@@ -6,6 +6,7 @@ COMMAND_ERRORS = {
     "invalid /run profile": "Profilo /run non valido.",
     "invalid /approve reference": "Riferimento /approve non valido.",
     "invalid /revoke reference": "Riferimento /revoke non valido.",
+    "use /skill recipe [name] or /skill cmd [name]": "Usa /skill recipe [nome] oppure /skill cmd [nome].",
     "unknown command; use /help": "Comando sconosciuto; usa /help.",
 }
 

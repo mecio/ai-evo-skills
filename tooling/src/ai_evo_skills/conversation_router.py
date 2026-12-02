@@ -24,6 +24,11 @@ def parse_command(text: str) -> LocalCommand | None:
     if text in {"/status", "/stop", "/take", "/help", "/oppose", "/context",
                 "/rebase-branch"}:
         return LocalCommand(text[1:])
+    if text.startswith("/skill"):
+        match = re.fullmatch(r"/skill (recipe|cmd)(?: ([A-Za-z0-9][A-Za-z0-9_-]{0,63}))?", text)
+        if match is None:
+            raise ConversationError("use /skill recipe [name] or /skill cmd [name]")
+        return LocalCommand("skill", f"{match.group(1)} {match.group(2) or ''}".strip())
     if text.startswith("/context "):
         value = text[9:]
         if not REFERENCE.fullmatch(value):

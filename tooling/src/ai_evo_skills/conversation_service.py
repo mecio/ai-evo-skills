@@ -26,6 +26,7 @@ from .process_tree import _birth
 from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
 from .conversation_language import translate
+from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
 
 
@@ -346,6 +347,25 @@ class ConversationService:
             store.set_language(message.channel, command.argument or "en")
             message = replace(message, language=command.argument or "en")
             return self._reply(message, "command_result", f"Language set to {command.argument} for this conversation.")
+        if command and command.name == "skill":
+            if self.contexts is None:
+                return self._reply(message, "error", "Il catalogo delle skill non è configurato.")
+            kind, _, query = (command.argument or "").partition(" ")
+            names = project_skill_names(self.contexts.project, kind, query or None)
+            if message.language == "it":
+                label = "Recipe" if kind == "recipe" else "Comandi"
+                heading = f"{label} del progetto"
+                suffix = f" con '{query}'" if query else ""
+                empty = f"Nessun risultato per {kind}{suffix}."
+            else:
+                heading = "Project recipes" if kind == "recipe" else "Project commands"
+                suffix = f" containing '{query}'" if query else ""
+                empty = f"No {kind} skills found{suffix}."
+            result = f"{heading} ({len(names)}):\n" + "\n".join(f"- {name}" for name in names) if names else empty
+            result += ("\nSolo consultazione: usa /run per avanzare il workflow."
+                       if message.language == "it" else
+                       "\nListing only: use /run to advance the workflow.")
+            return self._reply(message, "command_result", result)
         is_assignee = identities.assignee(developer, metadata)
         owner = store.snapshot()["owner_channel"]
         if is_assignee and owner is None:
@@ -357,7 +377,8 @@ class ConversationService:
                                "/run [supervised-local|supervised-draft-prs|supervised-branch-only], "
                                "/rebase-branch, "
                                "/take, /oppose, /stop, /approve <riferimento>, "
-                               "/revoke <riferimento>, /language en|it, /help.")
+                               "/revoke <riferimento>, /language en|it, "
+                               "/skill recipe [nome], /skill cmd [nome], /help.")
         if command and command.name == "context":
             if self.contexts is None:
                 return self._reply(message, "error", "La scelta del contesto non è configurata.")

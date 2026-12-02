@@ -347,6 +347,7 @@ class DiscordGatewayBridge:
             elif (command_text in {"/status", "/oppose", "/help", "/context",
                                    "/language en", "/language it"}
                   or command_text.startswith("/context ")
+                  or command_text.startswith("/skill")
                   or command_text.startswith(("/approve ", "/revoke "))):
                 try:
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
