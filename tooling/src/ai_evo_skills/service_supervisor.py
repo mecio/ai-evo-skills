@@ -59,8 +59,8 @@ class ConversationLifecycle:
             finally:
                 os.close(fd)
 
-    def _record(self) -> dict | None:
-        return _read_json(self.pid_path)
+    def _record(self, *, repair_permissions: bool = False) -> dict | None:
+        return _read_json(self.pid_path, repair_permissions=repair_permissions)
 
     @staticmethod
     def _live(record: dict | None) -> bool:
@@ -68,21 +68,23 @@ class ConversationLifecycle:
                 and isinstance(record.get("pid"), int) and isinstance(record.get("start_ticks"), int)
                 and _start_ticks(record["pid"]) == record["start_ticks"])
 
-    def status(self) -> dict:
-        record = self._record()
+    def status(self, *, repair_permissions: bool = False) -> dict:
+        record = self._record(repair_permissions=repair_permissions)
         return {"status": "running" if self._live(record) else "stopped",
                 "pid": record["pid"] if self._live(record) else None,
                 "stop_requested": self.stop_marker.exists(),
-                "recovery_issues": self._recovery_issues()}
+                "recovery_issues": self._recovery_issues(repair_permissions=repair_permissions)}
 
-    def _recovery_issues(self) -> list[int]:
+    def _recovery_issues(self, *, repair_permissions: bool = False) -> list[int]:
         issues: list[int] = []
         for worklog in discover_issue_worklogs(self.worklog_root):
             if not worklog.active:
                 continue
-            state = IssueConversationStore(self.worklog_root, worklog.issue).snapshot()
+            state = IssueConversationStore(self.worklog_root, worklog.issue).snapshot(
+                repair_permissions=repair_permissions)
             if state["active_work"] is not None or IssueConversationStore(
-                    self.worklog_root, worklog.issue).cancel_request() is not None:
+                    self.worklog_root, worklog.issue).cancel_request(
+                        repair_permissions=repair_permissions) is not None:
                 issues.append(worklog.issue)
         return issues
 

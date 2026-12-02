@@ -70,14 +70,31 @@ def _private_directory(path: Path) -> None:
     path.chmod(0o700)
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _read_json(path: Path, *, repair_permissions: bool = False) -> dict[str, Any] | None:
     if not os.path.lexists(path):
         return None
     metadata = path.lstat()
-    if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077 or metadata.st_size > 256 * 1024:
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 256 * 1024:
         raise ConversationError(f"invalid conversation state file: {path}")
     try:
-        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            opened = os.fstat(descriptor)
+            if not stat.S_ISREG(opened.st_mode) or opened.st_size > 256 * 1024:
+                raise ConversationError(f"invalid conversation state file: {path}")
+            if opened.st_mode & 0o077:
+                if not repair_permissions:
+                    raise ConversationError(f"invalid conversation state file: {path}")
+                try:
+                    os.fchmod(descriptor, 0o600)
+                except OSError as exc:
+                    raise ConversationError(f"cannot repair conversation state file permissions: {path}: {exc}") from exc
+            with os.fdopen(descriptor, "r", encoding="utf-8", closefd=False) as stream:
+                value = json.load(stream, object_pairs_hook=_unique_object)
+        finally:
+            os.close(descriptor)
+    except ConversationError:
+        raise
     except (OSError, ValueError, UnicodeError) as exc:
         raise ConversationError(f"cannot read conversation state: {path}") from exc
     if not isinstance(value, dict):
@@ -143,8 +160,8 @@ class IssueConversationStore:
             fcntl.flock(descriptor, fcntl.LOCK_UN)
             os.close(descriptor)
 
-    def _read_control(self) -> dict[str, Any]:
-        value = _read_json(self.control_path)
+    def _read_control(self, *, repair_permissions: bool = False) -> dict[str, Any]:
+        value = _read_json(self.control_path, repair_permissions=repair_permissions)
         if value is None:
             return _default_control(self.issue)
         if "handoff_events" not in value:
@@ -213,9 +230,9 @@ class IssueConversationStore:
         _private_directory(self.state_dir)
         _write_json(self.control_path, value)
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, *, repair_permissions: bool = False) -> dict[str, Any]:
         with self.locked():
-            return self._read_control()
+            return self._read_control(repair_permissions=repair_permissions)
 
     @staticmethod
     def _language_key(channel: ChannelRef) -> str:
@@ -414,9 +431,9 @@ class IssueConversationStore:
             active["execution_exit_code"] = exit_code
             self._save(state)
 
-    def cancel_request(self) -> dict[str, Any] | None:
+    def cancel_request(self, *, repair_permissions: bool = False) -> dict[str, Any] | None:
         with self.locked():
-            return _read_json(self.state_dir / "cancel-request.json")
+            return _read_json(self.state_dir / "cancel-request.json", repair_permissions=repair_permissions)
 
     def request_cancel(self, turn_id: str, actor: str) -> None:
         with self.locked():

@@ -147,7 +147,7 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
     identities_path = directory / "identities.json"
     created: list[str] = []
     updated: list[str] = []
-    if override and ConversationLifecycle(root).status()["status"] == "running":
+    if override and ConversationLifecycle(root).status(repair_permissions=True)["status"] == "running":
         raise ConversationSetupError("stop the Discord conversation bridge before overriding its configuration")
 
     current_config = ConversationConfig.load(config_path) if os.path.lexists(config_path) else None
@@ -240,7 +240,7 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
     status = "configured"
     if launch:
         lifecycle = ConversationLifecycle(root)
-        if lifecycle.status()["status"] == "running":
+        if lifecycle.status(repair_permissions=True)["status"] == "running":
             status = "running"
         else:
             lifecycle.start((sys.executable, "-m", "ai_evo_skills.cli"), project)

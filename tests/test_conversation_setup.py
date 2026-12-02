@@ -11,9 +11,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ai_evo_skills.conversation_identity import IdentityDirectory
+from ai_evo_skills.conversation_models import ConversationError
 from ai_evo_skills.conversation_service import ConversationConfig
 from ai_evo_skills.conversation_setup import ConversationSetupError, _preflight, guided_setup
+from ai_evo_skills.conversation_store import _default_control
 from ai_evo_skills.cli import cmd_conversation_lifecycle, parser
+from ai_evo_skills.service_supervisor import ConversationLifecycle
 
 
 class ConversationSetupTest(unittest.TestCase):
@@ -77,6 +80,45 @@ class ConversationSetupTest(unittest.TestCase):
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as failure:
             parser().parse_args(["work", "conversations", "init"])
         self.assertEqual(2, failure.exception.code)
+
+    def test_start_status_repairs_open_issue_state_permissions(self) -> None:
+        directory = self.root / "issue-42/conversations"
+        directory.mkdir(parents=True)
+        control = directory / "control.json"
+        control.write_text(json.dumps(_default_control(42)))
+        control.chmod(0o664)
+
+        lifecycle = ConversationLifecycle(self.root)
+        with self.assertRaisesRegex(ConversationError, "invalid conversation state file"):
+            lifecycle.status()
+        self.assertEqual(0o664, control.stat().st_mode & 0o777)
+        self.assertEqual("stopped", lifecycle.status(repair_permissions=True)["status"])
+        self.assertEqual(0o600, control.stat().st_mode & 0o777)
+        self.assertEqual(_default_control(42), json.loads(control.read_text()))
+
+    def test_start_status_reports_failed_state_permission_repair(self) -> None:
+        directory = self.root / "issue-42/conversations"
+        directory.mkdir(parents=True)
+        control = directory / "control.json"
+        control.write_text(json.dumps(_default_control(42)))
+        control.chmod(0o664)
+
+        with patch("ai_evo_skills.conversation_store.os.fchmod", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(ConversationError, "cannot repair conversation state file permissions"):
+                ConversationLifecycle(self.root).status(repair_permissions=True)
+        self.assertEqual(0o664, control.stat().st_mode & 0o777)
+
+    def test_start_status_does_not_repair_symlinked_state(self) -> None:
+        directory = self.root / "issue-42/conversations"
+        directory.mkdir(parents=True)
+        target = self.root / "other.json"
+        target.write_text(json.dumps(_default_control(42)))
+        target.chmod(0o664)
+        (directory / "control.json").symlink_to(target)
+
+        with self.assertRaisesRegex(ConversationError, "invalid conversation state file"):
+            ConversationLifecycle(self.root).status(repair_permissions=True)
+        self.assertEqual(0o664, target.stat().st_mode & 0o777)
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_guides_first_setup_and_preserves_existing_files(self, _preflight) -> None:
@@ -142,6 +184,7 @@ class ConversationSetupTest(unittest.TestCase):
 
         result = guided_setup(self.project, self.root, prompt=answer, probe=self.probe)
         self.assertEqual("running", result["status"])
+        lifecycle.return_value.status.assert_called_with(repair_permissions=True)
         lifecycle.return_value.start.assert_called_once()
         self.assertEqual(0o600, (self.root / "conversations/config.json").stat().st_mode & 0o777)
         self.assertEqual(0o600, (self.root / "conversations/identities.json").stat().st_mode & 0o777)
