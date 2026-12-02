@@ -209,7 +209,7 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
     if override and ConversationLifecycle(root).status(repair_permissions=True)["status"] == "running":
         raise ConversationSetupError("stop the Discord conversation bridge before overriding its configuration")
     if (os.path.lexists(identities_path) or os.path.lexists(identities_path.with_name("identities.json.enc"))
-            or os.path.lexists(root / "discord")):
+            or os.path.lexists(root / "discord") or os.path.lexists(root / "connectors")):
         if ConversationLifecycle(root).status(repair_permissions=True)["status"] == "running":
             raise ConversationSetupError("stop the Discord conversation bridge before migrating connectors")
         try:
@@ -298,10 +298,12 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
         updated.append("config.json")
     if existing is None:
         write_connector_identities(root, identity_data)
-        created.extend(["connectors/github/config.json", "connectors/discord/accounts.json"])
+        created.extend(["integrations/connectors/github/config.json",
+                        "integrations/connectors/discord/accounts.json"])
     elif change_identity and identity_data != export_identity_value(existing):
         write_connector_identities(root, identity_data)
-        updated.extend(["connectors/github/config.json", "connectors/discord/accounts.json"])
+        updated.extend(["integrations/connectors/github/config.json",
+                        "integrations/connectors/discord/accounts.json"])
     ConversationConfig.load(config_path)
     IdentityDirectory.load(identities_path)
 

@@ -104,6 +104,19 @@ class ClaudeActivityHookTest(unittest.TestCase):
                 "prompt": "Sì"})
         self.assertEqual(["waiting", "progress"], [event["status"] for event in self.events(42)])
 
+    def test_existing_claude_binding_moves_to_integration_sessions(self):
+        self.bind("claude-one", 42)
+        worklog = self.root / ".ai-evo-work"
+        current = worklog / "integrations/sessions/claude"
+        legacy = worklog / "claude-activity"
+        current.rename(legacy)
+
+        self.hook("claude-one", "PermissionRequest")
+
+        self.assertFalse(legacy.exists())
+        self.assertTrue((current / "claude-one.json").is_file())
+        self.assertEqual("waiting", self.events(42)[0]["status"])
+
     def test_cli_install_bind_and_hook_from_claude_session(self):
         command = [sys.executable, "-m", "ai_evo_skills.cli", "work", "activity"]
         installed = subprocess.run([*command, "install-claude-hooks"], cwd=self.root,

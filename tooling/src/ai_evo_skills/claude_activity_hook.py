@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from .activity import append, decode_context, make_context, worklog_root
+from .integration_sessions import claude_sessions_directory, migrate_claude_sessions
+from .connector_paths import _ensure_private_directory, ensure_private_connector_ignores
 
 
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,100}\Z")
@@ -63,12 +65,16 @@ def install(cwd: Path) -> bool:
 
 def _directory(cwd: Path) -> Path:
     root = worklog_root(cwd).resolve(strict=True)
-    directory = root / "claude-activity"
-    if directory.is_symlink():
-        raise ValueError("Claude activity directory cannot be a symlink")
-    directory.mkdir(mode=0o700, exist_ok=True)
+    migrate_claude_sessions(root)
+    ensure_private_connector_ignores(root)
+    directory = claude_sessions_directory(root)
+    _ensure_private_directory(directory.parent.parent)
+    _ensure_private_directory(directory.parent)
+    _ensure_private_directory(directory)
     if (directory / ".lock").is_symlink():
         raise ValueError("Claude activity lock cannot be a symlink")
+    (directory / ".lock").touch(mode=0o600, exist_ok=True)
+    (directory / ".lock").chmod(0o600)
     return directory
 
 
@@ -81,7 +87,7 @@ def _write(path: Path, value: dict[str, Any]) -> None:
     try:
         os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=True)
+            json.dump(value, stream, ensure_ascii=True, indent=2, sort_keys=True)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())

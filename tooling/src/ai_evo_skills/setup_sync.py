@@ -12,8 +12,9 @@ from typing import Callable
 import yaml
 
 from .discord_publisher import atomic_write_json, prepare_worklog_root, publisher_lock
-from .connector_paths import (discord_directory, ensure_private_connector_ignores,
-                              migrate_discord_directory)
+from .connector_paths import (_ensure_private_directory, discord_directory, ensure_private_connector_ignores,
+                              migrate_connector_directories)
+from .integration_sessions import migrate_claude_sessions
 from .worklog_paths import WorklogLayoutError, discover_issue_worklogs
 from .yaml_loading import load_strict_yaml
 
@@ -137,6 +138,11 @@ def _discord_inspect(workspace: Path) -> SetupResult:
             and (parent.is_symlink() or not parent.is_dir())):
         return SetupResult("discord-publisher", "invalid", "Connector directory is not a real directory",
                            DISCORD_GUIDE)
+    integration = parent.parent
+    if (integration.name == "integrations" and os.path.lexists(integration)
+            and (integration.is_symlink() or not integration.is_dir())):
+        return SetupResult("discord-publisher", "invalid", "Integration directory is not a real directory",
+                           DISCORD_GUIDE)
     path = directory / "secrets.json"
     if not os.path.lexists(path):
         if os.path.lexists(directory / "secrets.json.enc"):
@@ -159,7 +165,8 @@ def _discord_inspect(workspace: Path) -> SetupResult:
     if not isinstance(token, str) or len(token) > 300 or "\n" in token or "\r" in token:
         return SetupResult("discord-publisher", "invalid", "Discord bot token is invalid", DISCORD_GUIDE)
     if (directory.stat().st_mode & 0o077 or path.stat().st_mode & 0o077
-            or parent.name == "connectors" and parent.stat().st_mode & 0o077):
+            or parent.name == "connectors" and parent.stat().st_mode & 0o077
+            or integration.name == "integrations" and integration.stat().st_mode & 0o077):
         return SetupResult("discord-publisher", "repairable", "Discord secret permissions need repair", DISCORD_GUIDE)
     return SetupResult("discord-publisher", "ready", "Discord credentials are configured")
 
@@ -169,16 +176,16 @@ def _discord_sync(workspace: Path) -> SetupResult:
     ensure_private_connector_ignores(root)
     directory = discord_directory(root)
     actions: list[str] = []
-    if os.path.lexists(root / "discord"):
-        with publisher_lock(root):
-            if migrate_discord_directory(root):
-                actions.append(f"moved {root / 'discord'} to {root / 'connectors' / 'discord'}")
+    if os.path.lexists(root / "discord") or os.path.lexists(root / "connectors"):
+        for moved in migrate_connector_directories(root):
+            actions.append(f"moved connector files to {root / moved}")
         directory = discord_directory(root)
     if not os.path.lexists(directory):
         try:
             parent = directory.parent
-            if not os.path.lexists(parent):
-                parent.mkdir(mode=0o700)
+            if parent.name == "connectors":
+                _ensure_private_directory(parent.parent)
+            _ensure_private_directory(parent)
             directory.mkdir(mode=0o700)
             actions.append(f"created {directory}")
         except FileExistsError:
@@ -194,6 +201,14 @@ def _discord_sync(workspace: Path) -> SetupResult:
         if parent.stat().st_mode & 0o777 != 0o700:
             parent.chmod(0o700)
             actions.append(f"set mode 0700 on {parent}")
+        integration = parent.parent
+        if integration.name == "integrations":
+            if integration.is_symlink() or not integration.is_dir():
+                return SetupResult("discord-publisher", "invalid", "Integration directory is not a real directory",
+                                   DISCORD_GUIDE, actions)
+            if integration.stat().st_mode & 0o777 != 0o700:
+                integration.chmod(0o700)
+                actions.append(f"set mode 0700 on {integration}")
     with publisher_lock(root):
         if directory.stat().st_mode & 0o777 != 0o700:
             directory.chmod(0o700)
@@ -244,10 +259,16 @@ def synchronize(start: Path, *, skipped: set[str] | None = None,
         raise SetupSyncError("unknown setup provider: " + ", ".join(unknown))
     if overlap := selected & skipped:
         raise SetupSyncError("setup provider cannot be selected and skipped: " + ", ".join(sorted(overlap)))
+    session_migrated = False
+    worklog = workspace / ".ai-evo-work"
+    if os.path.lexists(worklog / "claude-activity"):
+        session_migrated = migrate_claude_sessions(worklog.resolve(strict=True))
     requirements = requested_setups(workspace, selected)
     requested_ids = {item.id for item in requirements}
     requirements.extend(SetupRequirement(setup_id, False) for setup_id in sorted(skipped - requested_ids))
-    results: list[SetupResult] = []
+    results: list[SetupResult] = ([SetupResult("claude-sessions", "fixed", "Claude sessions use integrations/sessions/claude",
+                                                actions=["moved claude-activity to integrations/sessions/claude"])]
+                                  if session_migrated else [])
     for requirement in requirements:
         if requirement.id in skipped and requirement.required:
             raise SetupSyncError(f"required setup {requirement.id!r} cannot be skipped")
@@ -257,7 +278,8 @@ def synchronize(start: Path, *, skipped: set[str] | None = None,
         current = _inspect(workspace, requirement.id)
         if current.status == "ready":
             if (requirement.id == "discord-publisher"
-                    and os.path.lexists(workspace / ".ai-evo-work" / "discord")):
+                    and (os.path.lexists(workspace / ".ai-evo-work" / "discord")
+                         or os.path.lexists(workspace / ".ai-evo-work" / "connectors"))):
                 results.append(_sync(workspace, requirement.id))
             else:
                 results.append(current)

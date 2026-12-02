@@ -59,7 +59,8 @@ from .service_supervisor import ConversationLifecycle
 from .discord_gateway import DiscordGatewayBridge
 from .worklog_paths import locate_issue_worklog
 from .discord_crypto import encrypt_discord_json, decrypt_discord_json
-from .connector_paths import discord_directory
+from .connector_paths import connectors_directory, discord_directory
+from .connector_identities import migrate_connector_layout
 from .discord_publisher import (
     DiscordPublisher,
     GitHubIssueDescriptionResolver,
@@ -1862,9 +1863,10 @@ def cmd_conversation_effect(args: argparse.Namespace) -> None:
 
 def cmd_conversation_identity_crypto(args: argparse.Namespace) -> None:
     root = resolve_worklog_root(repo_root())
+    migrate_connector_layout(root)
     path = root / "conversations" / "identities.json"
     if args.identity_action == "decrypt":
-        canonical = root / "connectors" / "identities.json.enc"
+        canonical = connectors_directory(root) / "identities.json.enc"
         path = canonical if os.path.lexists(canonical) else path.with_name("identities.json.enc")
     password = getpass.getpass("Identity encryption password: ")
     if args.identity_action == "encrypt":

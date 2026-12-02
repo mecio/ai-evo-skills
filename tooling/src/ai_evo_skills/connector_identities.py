@@ -7,8 +7,8 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from .connector_paths import (discord_accounts, ensure_private_connector_ignores, github_config,
-                              migrate_discord_directory)
+from .connector_paths import (connectors_directory, discord_accounts, ensure_private_connector_ignores,
+                              github_config, integrations_directory, migrate_connector_directories)
 from .conversation_identity import Developer, IdentityDirectory, _record, _unique_object
 from .conversation_models import ConversationError
 from .conversation_store import _private_directory, _write_json
@@ -19,16 +19,22 @@ GITHUB_FIELDS = ("developer_id", "display_name", "github_login", "git_emails", "
 
 
 def connector_identities_present(root: Path) -> bool:
-    return os.path.lexists(github_config(root)) or os.path.lexists(discord_accounts(root))
+    return (os.path.lexists(github_config(root)) or os.path.lexists(discord_accounts(root))
+            or os.path.lexists(root / "connectors/github/config.json")
+            or os.path.lexists(root / "connectors/discord/accounts.json"))
 
 
 def _read_private(path: Path) -> dict[str, Any]:
     try:
         connectors = path.parent.parent
+        integrations = connectors.parent
+        integration_info = integrations.lstat() if integrations.name == "integrations" else None
         root_info = connectors.lstat()
         parent = path.parent.lstat()
         info = path.lstat()
-        if (not stat.S_ISDIR(root_info.st_mode) or stat.S_ISLNK(root_info.st_mode)
+        if (integration_info is not None and (not stat.S_ISDIR(integration_info.st_mode)
+                or stat.S_ISLNK(integration_info.st_mode) or integration_info.st_mode & 0o077)
+                or not stat.S_ISDIR(root_info.st_mode) or stat.S_ISLNK(root_info.st_mode)
                 or root_info.st_mode & 0o077
                 or not stat.S_ISDIR(parent.st_mode) or stat.S_ISLNK(parent.st_mode)
                 or parent.st_mode & 0o077 or not stat.S_ISREG(info.st_mode)
@@ -43,8 +49,11 @@ def _read_private(path: Path) -> dict[str, Any]:
 
 
 def load_connector_identities(root: Path) -> IdentityDirectory:
-    github = _read_private(github_config(root))
-    discord = _read_private(discord_accounts(root))
+    base = connectors_directory(root)
+    if not os.path.lexists(base) and os.path.lexists(root / "connectors"):
+        base = root / "connectors"
+    github = _read_private(base / "github/config.json")
+    discord = _read_private(base / "discord/accounts.json")
     if (set(github) != {"schema_version", "identities"}
             or type(github["schema_version"]) is not int or github["schema_version"] != 1
             or not isinstance(github["identities"], list)
@@ -97,7 +106,11 @@ def write_connector_identities(root: Path, value: dict[str, Any]) -> None:
         discord_records.extend({"developer_id": item["developer_id"],
                                 "external_user_id": account["external_user_id"]} for account in accounts)
     ensure_private_connector_ignores(root)
-    connectors = root / "connectors"
+    integrations = integrations_directory(root)
+    if not os.path.lexists(integrations):
+        integrations.mkdir(mode=0o700)
+    _private_directory(integrations)
+    connectors = connectors_directory(root)
     if not os.path.lexists(connectors):
         connectors.mkdir(mode=0o700)
     _private_directory(connectors)
@@ -115,8 +128,6 @@ def write_connector_identities(root: Path, value: dict[str, Any]) -> None:
 def migrate_connector_layout(root: Path) -> list[str]:
     """Move legacy provider files after validating all identity data first."""
     legacy_identities = root / "conversations" / "identities.json"
-    if os.path.lexists(root / "connectors" / "discord") and os.path.lexists(root / "discord"):
-        raise ConversationError("both old and new Discord connector directories exist")
     if connector_identities_present(root):
         if os.path.lexists(legacy_identities):
             raise ConversationError("both old and new identity mappings exist")
@@ -127,22 +138,21 @@ def migrate_connector_layout(root: Path) -> list[str]:
     else:
         value = None
     encrypted_legacy = legacy_identities.with_name("identities.json.enc")
-    encrypted_target = root / "connectors" / "identities.json.enc"
+    encrypted_target = connectors_directory(root) / "identities.json.enc"
     if os.path.lexists(encrypted_legacy) and os.path.lexists(encrypted_target):
         raise ConversationError("both old and new encrypted identity backups exist")
-    if os.path.lexists(root / "discord"):
-        from .discord_publisher import publisher_lock
-        with publisher_lock(root):
-            moved_discord = migrate_discord_directory(root)
-    else:
-        moved_discord = False
+    moved = migrate_connector_directories(root)
     if value is not None:
         write_connector_identities(root, value)
     if os.path.lexists(encrypted_legacy):
-        if not os.path.lexists(root / "connectors"):
-            (root / "connectors").mkdir(mode=0o700)
+        integrations = integrations_directory(root)
+        if not os.path.lexists(integrations):
+            integrations.mkdir(mode=0o700)
+        connectors = connectors_directory(root)
+        if not os.path.lexists(connectors):
+            connectors.mkdir(mode=0o700)
         os.replace(encrypted_legacy, encrypted_target)
     if value is not None:
         legacy_identities.unlink()
-    return (["connectors/discord"] if moved_discord else []) + (
-        ["connectors/github/config.json", "connectors/discord/accounts.json"] if value is not None else [])
+    return moved + (["integrations/connectors/github/config.json",
+                     "integrations/connectors/discord/accounts.json"] if value is not None else [])

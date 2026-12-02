@@ -17,16 +17,17 @@ into configuration. The supported layout is:
 
 ```text
 .ai-evo-work/
-├── connectors/
-│   ├── github/
-│   │   └── config.json
-│   └── discord/
-│       ├── accounts.json
-│       ├── secrets.json
-│       ├── config.json
-│       ├── secrets.json.enc
-│       ├── config.json.enc
-│       └── .activity-control.lock
+├── integrations/
+│   ├── connectors/
+│   │   ├── github/config.json
+│   │   └── discord/
+│   │       ├── accounts.json
+│   │       ├── secrets.json
+│   │       ├── config.json
+│   │       ├── secrets.json.enc
+│   │       ├── config.json.enc
+│   │       └── .activity-control.lock
+│   └── sessions/claude/<session-id>.json
 ├── issue-42/
 │   ├── activity/
 │   │   ├── events.jsonl
@@ -44,7 +45,7 @@ into configuration. The supported layout is:
 
 Bot credentials and the destination Forum are configured once for the workspace. Thread identity and delivery
 position move with each issue. There is no global issue/thread index that can retain a removed issue.
-Keep `connectors/discord/secrets.json`, `connectors/discord/config.json`, `connectors/discord/accounts.json`, `connectors/github/config.json` and the local `.activity-control.lock` out of Git. If
+Keep `integrations/connectors/discord/secrets.json`, `integrations/connectors/discord/config.json`, `integrations/connectors/discord/accounts.json`, `integrations/connectors/github/config.json` and the local `.activity-control.lock` out of Git. If
 `.ai-evo-work` is itself a Git repository, ignore those paths in its own `.gitignore`; a rule in the application
 repository does not control a symlinked work repository. If either JSON file was tracked earlier, remove it from
 the index while retaining the local copy.
@@ -67,11 +68,12 @@ select the provider explicitly:
 .ai-evo/bin/ai-evo-skills workspace setup --provider discord-publisher
 ```
 
-On an older worklog, `workspace setup` moves the global `discord/` directory to
-`connectors/discord/` after confirming the publisher and conversation bridge are stopped.
+On an older worklog, `workspace setup` moves `connectors/` or the global `discord/`
+directory into `integrations/connectors/` after confirming the publisher and conversation bridge are stopped.
+It also moves `claude-activity/` session bindings into `integrations/sessions/claude/`.
 
-It creates `.ai-evo-work/connectors/discord` with mode `0700` and a
-`.ai-evo-work/connectors/discord/secrets.json` skeleton with mode `0600`:
+It creates `.ai-evo-work/integrations/connectors/discord` with mode `0700` and a
+`.ai-evo-work/integrations/connectors/discord/secrets.json` skeleton with mode `0600`:
 
 ```json
 {
@@ -96,7 +98,7 @@ The skip applies only to that invocation, writes nothing and is checked again ne
 and files, symbolic links, unexpected fields, multiline tokens and malformed JSON. It never includes the token or
 the secret-file contents in messages, reports or diagnostics.
 
-Select the destination for all active issues with `.ai-evo-work/connectors/discord/config.json`:
+Select the destination for all active issues with `.ai-evo-work/integrations/connectors/discord/config.json`:
 
 ```json
 {
@@ -134,8 +136,8 @@ files, run from the project root:
 .ai-evo/bin/ai-evo-skills work discord config encrypt
 ```
 
-The command prompts for a password of at least 6 characters. It writes `connectors/discord/secrets.json.enc` and
-`connectors/discord/config.json.enc` atomically with mode `0600`; it retains the plaintext files for the local publisher.
+The command prompts for a password of at least 6 characters. It writes `integrations/connectors/discord/secrets.json.enc` and
+`integrations/connectors/discord/config.json.enc` atomically with mode `0600`; it retains the plaintext files for the local publisher.
 The files use a random salt with scrypt and authenticated AES-256-GCM encryption. Repeating `encrypt` with the same
 password and unchanged JSON leaves existing encrypted files untouched. The `.enc` files may be added to the
 `.ai-evo-work` Git repository. Run `encrypt` again after editing the token, channel configuration or global activity

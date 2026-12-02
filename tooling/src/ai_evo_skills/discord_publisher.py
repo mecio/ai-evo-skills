@@ -262,6 +262,11 @@ def load_secrets(root: Path) -> dict[str, Any]:
         parent = directory.parent
         if (parent.is_symlink() or not parent.is_dir() or parent.stat().st_mode & 0o077):
             raise ConfigurationError("connector directory must be private and real")
+        if parent.parent.name == "integrations":
+            integration = parent.parent
+            if (integration.is_symlink() or not integration.is_dir()
+                    or integration.stat().st_mode & 0o077):
+                raise ConfigurationError("integration directory must be private and real")
     if directory.is_symlink() or not directory.is_dir():
         raise ConfigurationError("Discord secrets directory must be a real directory")
     if directory.stat().st_mode & 0o077:
@@ -963,8 +968,13 @@ def can_delete_archived(root: Path, issue: int) -> tuple[bool, str]:
 
 def validate_local_workspace(root: Path) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
-    if os.path.lexists(root / "discord") and os.path.lexists(root / "connectors" / "discord"):
+    if os.path.lexists(root / "connectors") and os.path.lexists(root / "integrations/connectors"):
+        errors.append({"location": "global", "error": "both old and new connector directories exist"})
+    if os.path.lexists(root / "discord") and (os.path.lexists(root / "connectors/discord")
+                                                  or os.path.lexists(root / "integrations/connectors/discord")):
         errors.append({"location": "global", "error": "both old and new Discord connector directories exist"})
+    if os.path.lexists(root / "claude-activity") and os.path.lexists(root / "integrations/sessions/claude"):
+        errors.append({"location": "global", "error": "both old and new Claude session directories exist"})
     if connector_identities_present(root):
         try:
             load_connector_identities(root)

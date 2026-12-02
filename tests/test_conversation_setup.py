@@ -85,17 +85,17 @@ class ConversationSetupTest(unittest.TestCase):
 
         moved = migrate_connector_layout(self.root)
 
-        self.assertEqual(["connectors/discord", "connectors/github/config.json",
-                          "connectors/discord/accounts.json"], moved)
+        self.assertEqual(["integrations/connectors/discord", "integrations/connectors/github/config.json",
+                          "integrations/connectors/discord/accounts.json"], moved)
         self.assertEqual(before, identity_value(IdentityDirectory.load(legacy_mapping)))
         self.assertFalse(legacy_mapping.exists())
         self.assertFalse(old_discord.exists())
-        self.assertEqual("encrypted-copy", (self.root / "connectors/discord/config.json.enc").read_text())
+        self.assertEqual("encrypted-copy", (self.root / "integrations/connectors/discord/config.json.enc").read_text())
         self.assertEqual("test-token", json.loads(
-            (self.root / "connectors/discord/secrets.json").read_text())["bot_token"])
+            (self.root / "integrations/connectors/discord/secrets.json").read_text())["bot_token"])
         ignores = (self.root / ".gitignore").read_text()
-        self.assertIn("/connectors/github/config.json", ignores)
-        self.assertIn("/connectors/discord/secrets.json", ignores)
+        self.assertIn("/integrations/connectors/github/config.json", ignores)
+        self.assertIn("/integrations/connectors/discord/secrets.json", ignores)
         self.assertEqual([], migrate_connector_layout(self.root))
 
     def test_connector_identity_encrypted_backup_roundtrip(self) -> None:
@@ -105,12 +105,26 @@ class ConversationSetupTest(unittest.TestCase):
 
         encrypted = encrypt_identities(source, "secret-passphrase")
 
-        self.assertEqual(self.root / "connectors/identities.json.enc", encrypted)
-        (self.root / "connectors/github/config.json").unlink()
-        (self.root / "connectors/discord/accounts.json").unlink()
-        self.assertEqual(self.root / "connectors/github/config.json",
+        self.assertEqual(self.root / "integrations/connectors/identities.json.enc", encrypted)
+        (self.root / "integrations/connectors/github/config.json").unlink()
+        (self.root / "integrations/connectors/discord/accounts.json").unlink()
+        self.assertEqual(self.root / "integrations/connectors/github/config.json",
                          decrypt_identities(encrypted, "secret-passphrase"))
         self.assertEqual((), IdentityDirectory.load(source).developers)
+
+    def test_moves_previous_connector_directory_with_encrypted_files(self) -> None:
+        write_connector_identities(self.root, {"schema_version": 1, "identities": []})
+        current = self.root / "integrations/connectors"
+        (current / "discord/config.json.enc").write_text("encrypted-copy")
+        previous = self.root / "connectors"
+        current.rename(previous)
+
+        moved = migrate_connector_layout(self.root)
+
+        self.assertEqual(["integrations/connectors"], moved)
+        self.assertFalse(previous.exists())
+        self.assertEqual("encrypted-copy", (current / "discord/config.json.enc").read_text())
+        self.assertEqual((), IdentityDirectory.load(self.root / "conversations/identities.json").developers)
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_first_conversation_setup_moves_legacy_discord_directory(self, _preflight) -> None:
@@ -122,9 +136,9 @@ class ConversationSetupTest(unittest.TestCase):
 
         result = guided_setup(self.project, self.root, prompt=self.prompt, probe=self.probe, start=False)
 
-        self.assertIn("connectors/discord", result["updated"])
+        self.assertIn("integrations/connectors/discord", result["updated"])
         self.assertFalse(legacy.exists())
-        self.assertTrue((self.root / "connectors/discord/config.json").is_file())
+        self.assertTrue((self.root / "integrations/connectors/discord/config.json").is_file())
         self.assertEqual(1, len(IdentityDirectory.load(
             self.root / "conversations/identities.json").developers))
 
@@ -254,12 +268,12 @@ class ConversationSetupTest(unittest.TestCase):
         result = guided_setup(self.project, self.root, prompt=answer, probe=self.probe, start=False)
         self.assertFalse(any("command" in question.lower() or "script" in question.lower()
                              for question in prompts))
-        self.assertEqual(["config.json", "connectors/github/config.json",
-                          "connectors/discord/accounts.json"], result["created"])
+        self.assertEqual(["config.json", "integrations/connectors/github/config.json",
+                          "integrations/connectors/discord/accounts.json"], result["created"])
         directory = self.root / "conversations"
         self.assertEqual(0o700, directory.stat().st_mode & 0o777)
-        github_path = self.root / "connectors/github/config.json"
-        discord_path = self.root / "connectors/discord/accounts.json"
+        github_path = self.root / "integrations/connectors/github/config.json"
+        discord_path = self.root / "integrations/connectors/discord/accounts.json"
         self.assertEqual(0o600, github_path.stat().st_mode & 0o777)
         self.assertEqual(0o600, discord_path.stat().st_mode & 0o777)
         for path in (directory / "config.json", github_path, discord_path):
@@ -284,7 +298,7 @@ class ConversationSetupTest(unittest.TestCase):
                          "not-an-id" if question.startswith("Discord user ID") else "",
                          probe=self.probe, start=False)
         self.assertFalse((self.root / "conversations/config.json").exists())
-        self.assertFalse((self.root / "connectors/github/config.json").exists())
+        self.assertFalse((self.root / "integrations/connectors/github/config.json").exists())
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_missing_catalog_index_stops_before_prompt_or_write(self, _preflight) -> None:
@@ -318,7 +332,7 @@ class ConversationSetupTest(unittest.TestCase):
         lifecycle.return_value.status.assert_called_with(repair_permissions=True)
         lifecycle.return_value.start.assert_called_once()
         self.assertEqual(0o600, (self.root / "conversations/config.json").stat().st_mode & 0o777)
-        self.assertEqual(0o600, (self.root / "connectors/github/config.json").stat().st_mode & 0o777)
+        self.assertEqual(0o600, (self.root / "integrations/connectors/github/config.json").stat().st_mode & 0o777)
 
     @patch("ai_evo_skills.conversation_setup.ConversationLifecycle")
     @patch("ai_evo_skills.conversation_setup._preflight")
@@ -370,8 +384,8 @@ class ConversationSetupTest(unittest.TestCase):
 
         result = guided_setup(self.project, self.root, prompt=answer, probe=self.probe,
                               start=False, override=True)
-        self.assertEqual(["config.json", "connectors/github/config.json",
-                          "connectors/discord/accounts.json"], result["updated"])
+        self.assertEqual(["config.json", "integrations/connectors/github/config.json",
+                          "integrations/connectors/discord/accounts.json"], result["updated"])
         saved = ConversationConfig.load(config_path)
         self.assertEqual("claude", saved.ai_adapter)
         self.assertEqual(".ai-evo-work/OPEN-FOLLOWUPS.md", saved.followups_path)

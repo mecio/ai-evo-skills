@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from .conversation_identity import IdentityDirectory, _record
 from .connector_identities import (connector_identities_present, identity_value,
                                    write_connector_identities)
-from .connector_paths import github_config
+from .connector_paths import connectors_directory, github_config
 from .conversation_models import ConversationError
 from .conversation_store import _write_json
 
@@ -58,7 +58,7 @@ def _strict(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def encrypt_identities(path: Path, password: str, *, force: bool = False) -> Path:
     identities = IdentityDirectory.load(path)
     canonical = path.parent.name == "conversations" and connector_identities_present(path.parent.parent)
-    target = (path.parent.parent / "connectors" / "identities.json.enc" if canonical
+    target = (connectors_directory(path.parent.parent) / "identities.json.enc" if canonical
               else path.with_name("identities.json.enc"))
     if os.path.lexists(target) and not force:
         raise ConversationError("encrypted identity file already exists")
@@ -79,7 +79,8 @@ def encrypt_identities(path: Path, password: str, *, force: bool = False) -> Pat
 
 def decrypt_identities(path: Path, password: str, *, force: bool = False) -> Path:
     canonical = path.parent.name == "connectors"
-    target = github_config(path.parent.parent) if canonical else path.with_name("identities.json")
+    root = path.parent.parent.parent if path.parent.parent.name == "integrations" else path.parent.parent
+    target = github_config(root) if canonical else path.with_name("identities.json")
     parent = path.parent.lstat()
     if not stat.S_ISDIR(parent.st_mode) or parent.st_mode & 0o077:
         raise ConversationError("identity directory must be private")
@@ -117,7 +118,7 @@ def decrypt_identities(path: Path, password: str, *, force: bool = False) -> Pat
     if target.is_symlink():
         raise ConversationError("plaintext identity file must not be a symlink")
     if canonical:
-        write_connector_identities(path.parent.parent, value)
+        write_connector_identities(root, value)
     else:
         _write_json(target, value)
     return target
