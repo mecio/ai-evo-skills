@@ -1687,8 +1687,8 @@ def cmd_conversation_cli(args: argparse.Namespace) -> None:
     """Enter the same issue conversation service used by external adapters."""
     project = repo_root()
     root = resolve_worklog_root(project)
-    worklog = locate_issue_worklog(root, args.issue)
-    if worklog is None or not worklog.active:
+    worklog = locate_issue_worklog(root, args.issue) if args.issue is not None else None
+    if args.issue is not None and (worklog is None or not worklog.active):
         raise EvoError(f"issue-{args.issue} has no active worklog")
     git_email = subprocess.run(["git", "config", "--get", "user.email"], cwd=project,
                                capture_output=True, text=True, check=False)
@@ -1698,7 +1698,11 @@ def cmd_conversation_cli(args: argparse.Namespace) -> None:
     config = ConversationConfig.load(directory / "config.json")
     service = ConversationService(root, directory / "identities.json", config,
                                   CatalogAgentRunner(project), ConversationContexts(project, root))
-    binding = IssueBinding(args.issue, worklog.path, "cli", f"issue-{args.issue}")
+    if args.issue is None:
+        from .project_conversation import ProjectBinding
+        binding = ProjectBinding("cli", "issue-project")
+    else:
+        binding = IssueBinding(args.issue, worklog.path, "cli", f"issue-{args.issue}")
     channel = ChannelRef("cli", binding.conversation_id)
 
     def deliver(value: str) -> None:
@@ -1710,6 +1714,16 @@ def cmd_conversation_cli(args: argparse.Namespace) -> None:
     if args.text is not None:
         deliver(args.text)
         return
+    if args.issue is None:
+        while True:
+            try:
+                value = input("issue-project> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                return
+            if value in {"/exit", "/quit"}:
+                return
+            if value:
+                deliver(value)
     stop_polling = threading.Event()
     store = IssueConversationStore(root, args.issue)
 
@@ -2552,7 +2566,9 @@ def parser() -> argparse.ArgumentParser:
     conversations = work_sub.add_parser("conversations", help="issue-scoped CLI conversation")
     conversations_sub = conversations.add_subparsers(dest="conversation_command", required=True)
     conversation_cli = conversations_sub.add_parser("cli", help="dialogue on one issue from this terminal")
-    conversation_cli.add_argument("--issue", type=int, required=True)
+    conversation_scope = conversation_cli.add_mutually_exclusive_group(required=True)
+    conversation_scope.add_argument("--issue", type=int)
+    conversation_scope.add_argument("--project", action="store_true", help="open issue-project")
     conversation_cli.add_argument("--text", help="send one turn and exit; otherwise use interactive mode")
     conversation_cli.set_defaults(func=cmd_conversation_cli)
     conversation_setup = conversations_sub.add_parser(

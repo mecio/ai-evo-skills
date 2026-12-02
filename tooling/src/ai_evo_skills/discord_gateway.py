@@ -118,6 +118,20 @@ class DiscordGatewayBridge:
             if advance_cursor:
                 self._advance_parent_cursor(raw["id"])
             return
+        if raw["channel_id"] == getattr(getattr(self.service, "config", None), "project_thread_id", None):
+            from .project_conversation import ProjectBinding, ProjectConversationStore
+            remote = self.rest.get_thread(raw["channel_id"])
+            if remote["parent_id"] != self.parent_id or remote["archived"] or remote["locked"]:
+                return
+            message = normalize_discord_message(raw, parent_id=self.parent_id,
+                                                guild_id=self.guild_id, bot_user_id=self.bot_user_id)
+            if message is not None:
+                for response in self.service.handle(ProjectBinding("discord", raw["channel_id"]), message):
+                    self.sink.send(response)
+            if advance_cursor:
+                ProjectConversationStore(self.worklog_root).advance_inbound_cursor(
+                    "discord", raw["channel_id"], raw["id"])
+            return
         try:
             binding = resolve_discord_thread(self.worklog_root, self.parent_id,
                                              raw["channel_id"])
@@ -165,6 +179,23 @@ class DiscordGatewayBridge:
                     parent_cursor = batch[-1]["id"]
         for thread in self.rest.list_threads(self.parent_id):
             if thread["archived"] or thread["locked"]:
+                continue
+            if thread["id"] == getattr(getattr(self.service, "config", None), "project_thread_id", None):
+                from .project_conversation import ProjectConversationStore
+                store = ProjectConversationStore(self.worklog_root)
+                cursor = store.inbound_cursor("discord", thread["id"])
+                if cursor is None:
+                    baseline = self.rest.messages_after(thread["id"], None, max_messages=1)
+                    if baseline:
+                        store.advance_inbound_cursor("discord", thread["id"], baseline[-1]["id"])
+                    continue
+                while True:
+                    batch = self.rest.messages_after(thread["id"], cursor, max_messages=1000)
+                    found.extend({**raw, "guild_id": raw.get("guild_id") or self.guild_id,
+                                  "channel_id": thread["id"]} for raw in batch)
+                    if len(batch) < 1000:
+                        break
+                    cursor = batch[-1]["id"]
                 continue
             try:
                 binding = resolve_discord_thread(self.worklog_root, self.parent_id, thread["id"])

@@ -1,0 +1,139 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from ai_evo_skills.conversation_models import ChannelRef, InboundMessage, ConversationError
+from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
+from ai_evo_skills.project_conversation import ProjectBinding, ProjectConversationStore
+
+
+class ProjectConversationTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.agent = Mock()
+        self.agent.run.return_value = {"status": "answered", "response": "Project answer"}
+        self.contexts = Mock()
+        self.contexts.candidates.return_value = [{"context_id": "dev", "trunk_ref": "refs/heads/dev",
+                                                "coordinator_root": str(self.root)}]
+        self.service = ConversationService(self.root, self.root / "identities.json",
+            ConversationConfig("test-chat", "test-supervisor", "codex",
+                               project_chat_command="test-project", project_repository="acme/repo"),
+            self.agent, self.contexts)
+        identities = patch("ai_evo_skills.project_conversation.IdentityDirectory.load").start()
+        self.addCleanup(patch.stopall)
+        self.identity = identities.return_value
+        self.identity.resolve.return_value = SimpleNamespace(developer_id="alice")
+        self.sequence = 0
+
+    def send(self, text):
+        self.sequence += 1
+        message = InboundMessage(ChannelRef("cli", "issue-project"), str(self.sequence), "alice@example.org",
+                                 text, "2026-12-02T12:00:00+00:00")
+        return self.service.handle(ProjectBinding("cli", "issue-project"), message)[0]
+
+    def test_project_turn_needs_context_and_never_passes_issue(self):
+        self.assertEqual("error", self.send("Explain project").kind)
+        self.agent.run.assert_not_called()
+        self.assertEqual("command_result", self.send("/context dev").kind)
+        self.assertEqual("Project answer", self.send("Explain project").text)
+        args, kwargs = self.agent.run.call_args
+        self.assertNotIn("issue", args[3])
+        self.assertTrue(kwargs["read_only"])
+        self.assertEqual(self.root, kwargs["project_root"])
+        self.assertFalse((self.root / "issue-0").exists())
+
+    def test_workflow_commands_blocked_and_changed_checkout_rejected(self):
+        self.send("/context dev")
+        for command in ("/run", "/approve abc", "/some-catalog-skill", "/take"):
+            self.assertEqual("error", self.send(command).kind)
+        self.contexts.candidates.return_value = []
+        self.assertEqual("error", self.send("Explain project").kind)
+        self.agent.run.assert_not_called()
+
+    def test_identity_required_and_history_persistent(self):
+        self.send("/language it")
+        self.assertEqual("it", ProjectConversationStore(self.root).language(ChannelRef("cli", "issue-project")))
+        self.identity.resolve.side_effect = ConversationError("denied")
+        with self.assertRaises(ConversationError):
+            self.send("/status")
+        self.agent.run.assert_not_called()
+
+    def test_partial_configuration_rejected(self):
+        with self.assertRaises(ConversationError):
+            ConversationConfig("test-chat", "test-supervisor", "codex", project_chat_command="test-project")
+
+    def test_discord_routes_only_configured_thread(self):
+        from ai_evo_skills.discord_gateway import DiscordGatewayBridge
+        from dataclasses import replace
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        rest, sink = Mock(), Mock()
+        rest.get_thread.return_value = {"parent_id": "456", "archived": False, "locked": False}
+        bridge = DiscordGatewayBridge(self.root, "456", "789", rest, self.service)
+        bridge.sink = sink
+        bridge.bot_user_id = "999"
+        raw = {"id": "1000", "channel_id": "123", "guild_id": "789"}
+        message = InboundMessage(ChannelRef("discord", "123", "789", "456"), "1000", "111",
+                                 "/status", "2026-12-02T12:00:00+00:00")
+        with patch("ai_evo_skills.discord_gateway.normalize_discord_message", return_value=message):
+            bridge.process_raw(raw)
+        self.assertIn("issue-project", sink.send.call_args.args[0].text)
+        self.assertEqual("1000", ProjectConversationStore(self.root).inbound_cursor("discord", "123"))
+        sink.reset_mock()
+        rest.get_thread.return_value["locked"] = True
+        bridge.process_raw(raw)
+        sink.send.assert_not_called()
+
+    def test_setup_provisions_folder_and_thread_idempotently(self):
+        from ai_evo_skills.conversation_setup import _setup_project_conversation
+        from ai_evo_skills.conversation_store import _private_directory, _write_json, _read_json
+        from dataclasses import asdict
+        directory = self.root / "conversations"
+        _private_directory(directory)
+        config_path = directory / "config.json"
+        _write_json(config_path, {"schema_version": 1, **asdict(self.service.config)})
+        thread = {"id": "123", "parent_id": "456", "archived": False, "locked": False}
+        with patch("ai_evo_skills.conversation_setup.load_global_config",
+                   return_value={"enabled": True, "channel_id": "456"}), \
+             patch("ai_evo_skills.conversation_setup.load_secrets", return_value={"bot_token": "test"}), \
+             patch("ai_evo_skills.discord_client.DiscordRestClient") as factory:
+            client = factory.return_value
+            client.find_threads.return_value = []
+            client.create_thread.return_value = thread
+            client.get_thread.return_value = thread
+            _setup_project_conversation(self.root, config_path)
+            _setup_project_conversation(self.root, config_path)
+            client.create_thread.assert_called_once()
+            self.assertEqual("123", _read_json(config_path)["project_thread_id"])
+            metadata = _read_json(self.root / "issue-project/project-metadata.json")
+            self.assertEqual("project", metadata["scope"])
+            self.assertTrue((self.root / "issue-project/conversations").is_dir())
+
+    def test_setup_reuses_thread_and_migrates_legacy_state(self):
+        from ai_evo_skills.conversation_setup import _setup_project_conversation, ConversationSetupError
+        from ai_evo_skills.conversation_store import _private_directory, _write_json
+        from dataclasses import asdict
+        directory = self.root / "conversations"
+        _private_directory(directory)
+        legacy = directory / "issue-project"
+        _private_directory(legacy)
+        _write_json(legacy / "context.json", {"context_id": "dev"})
+        config_path = directory / "config.json"
+        _write_json(config_path, {"schema_version": 1, **asdict(self.service.config)})
+        thread = {"id": "123", "parent_id": "456", "archived": False, "locked": False}
+        with patch("ai_evo_skills.conversation_setup.load_global_config",
+                   return_value={"enabled": True, "channel_id": "456"}), \
+             patch("ai_evo_skills.conversation_setup.load_secrets", return_value={"bot_token": "test"}), \
+             patch("ai_evo_skills.discord_client.DiscordRestClient") as factory:
+            client = factory.return_value
+            client.find_threads.return_value = [thread]
+            _setup_project_conversation(self.root, config_path)
+            client.create_thread.assert_not_called()
+            self.assertFalse(legacy.exists())
+            self.assertTrue((self.root / "issue-project/conversations/context.json").exists())
+            client.get_thread.return_value = {**thread, "parent_id": "other"}
+            with self.assertRaises(ConversationSetupError):
+                _setup_project_conversation(self.root, config_path)

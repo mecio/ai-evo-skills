@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["status","response"],"properties":{"status":{"enum":["answered","clarification-required","out-of-project","action-proposed"]},"response":{"type":"string","minLength":1}}}

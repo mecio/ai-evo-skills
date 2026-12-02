@@ -79,7 +79,8 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
             or ("context_probe_script" in value) != ("context_probe_protocol" in value)
             or type(value["schema_version"]) is not int or value["schema_version"] != 1
             or not isinstance(value["commands"], dict)
-            or set(value["commands"]) != {"issue_discussion", "issue_supervision"}):
+            or not {"issue_discussion", "issue_supervision"} <= set(value["commands"])
+            or set(value["commands"]) - {"issue_discussion", "issue_supervision", "project_discussion"}):
         raise ConversationSetupError(f"invalid catalog conversation index: {index}")
     chat = value["commands"]["issue_discussion"]
     supervisor = value["commands"]["issue_supervision"]
@@ -117,6 +118,19 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
         probe_path = project / ".ai-evo-prj" / probe_script
         if probe_path.is_symlink() or not probe_path.is_file() or not os.access(probe_path, os.X_OK):
             raise ConversationSetupError(f"catalog context probe is unavailable: {probe_path}")
+    project_chat = value["commands"].get("project_discussion")
+    if project_chat is not None:
+        if not isinstance(project_chat, str) or not re.fullmatch(r"[a-z][a-z0-9-]{2,127}", project_chat):
+            raise ConversationSetupError("invalid project_discussion command")
+        skill = commands / project_chat / "SKILL.md"
+        if skill.is_symlink() or not skill.is_file():
+            raise ConversationSetupError("project_discussion command is missing")
+        blocks = re.findall(r"```yaml ai-evo-interface\n(.*?)\n```", skill.read_text(), re.S)
+        interface = load_strict_yaml(blocks[0]) if len(blocks) == 1 else {}
+        policy = interface.get("execution-policy", {}) if isinstance(interface, dict) else {}
+        if (not isinstance(policy, dict) or policy.get("workspace") != "read-only" or policy.get("network") != "disabled"
+                or policy.get("capabilities")):
+            raise ConversationSetupError("project_discussion must be read-only, offline, and capability-free")
     return chat, supervisor, control
 
 
@@ -186,12 +200,62 @@ def _repair_conversation_permissions(root: Path) -> None:
         worklogs = discover_issue_worklogs(root)
     except WorklogLayoutError as exc:
         raise ConversationSetupError(f"cannot inspect conversation worklogs: {exc}") from exc
-    paths = [root / "conversations", *(worklog.path / "conversations"
+    paths = [root / "conversations", root / "issue-project", *(worklog.path / "conversations"
                                        for worklog in worklogs if worklog.active)]
     for path in paths:
         if not os.path.lexists(path):
             continue
         visit(path)
+
+
+def _setup_project_conversation(root: Path, config_path: Path) -> None:
+    """Provision project storage and reconcile a single Discord thread on every setup."""
+    from .discord_client import DiscordRestClient
+    from .project_conversation import ProjectConversationStore
+
+    config = ConversationConfig.load(config_path)
+    if config.project_chat_command is None:
+        return
+    store = ProjectConversationStore(root)
+    with store.locked():
+        legacy = root / "conversations" / "issue-project"
+        if legacy.exists():
+            if legacy.is_symlink() or store.state_dir.exists():
+                raise ConversationSetupError("conflicting project conversation storage")
+            legacy.rename(store.state_dir)
+        _private_directory(store.state_dir)
+        metadata_path = store.project_dir / "project-metadata.json"
+        metadata = _read_json(metadata_path)
+        publisher = load_global_config(discord_directory(root) / "config.json")
+        if not publisher or not publisher["enabled"]:
+            raise ConversationSetupError("Discord publisher must be enabled for project setup")
+        parent = publisher["channel_id"]
+        if metadata and (metadata.get("repository") != config.project_repository
+                         or metadata.get("channel_id") != parent):
+            raise ConversationSetupError("project conversation belongs to another repository or channel")
+        client = DiscordRestClient(load_secrets(root)["bot_token"])
+        thread_id = config.project_thread_id or (metadata or {}).get("thread_id")
+        if thread_id:
+            thread = client.get_thread(thread_id)
+        else:
+            found = client.find_threads(parent, "issue-project")
+            if len(found) > 1:
+                raise ConversationSetupError("multiple issue-project threads; configure project_thread_id")
+            thread = found[0] if found else client.create_thread(
+                parent, "issue-project", "Project discussion. Use !context to select a checkout and !help for help.")
+        if thread["parent_id"] != parent or thread["locked"]:
+            raise ConversationSetupError("project thread is locked or belongs to another channel")
+        if thread["archived"]:
+            thread = client.set_thread_state(thread["id"], archived=False, locked=False)
+        _write_json(metadata_path, {"schema_version": 1, "scope": "project",
+            "repository": config.project_repository, "channel_id": parent, "thread_id": thread["id"]})
+        value = _read_json(config_path)
+        value["project_thread_id"] = thread["id"]
+        _write_json(config_path, value)
+    # Start recovery from thread creation, so messages arriving before bridge startup
+    # are not discarded by the usual first-connection baseline.
+    if store.inbound_cursor("discord", thread["id"]) is None:
+        store.advance_inbound_cursor("discord", thread["id"], thread["id"])
 
 
 def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
@@ -226,6 +290,15 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
                      if key not in {"chat_command", "supervisor_command", "ai_adapter",
                                     "supervisor_control_script"} and value is not None}
                     if current_config else {})
+        index = load_strict_yaml((project / ".ai-evo-prj/skills/config/conversations.yaml").read_text())
+        project_chat = index["commands"].get("project_discussion")
+        if project_chat:
+            optional["project_chat_command"] = project_chat
+            optional["project_repository"] = _ask(prompt, "Project repository (owner/name)",
+                optional.get("project_repository") or optional.get("creation_repository"))
+        else:
+            for key in ("project_chat_command", "project_repository", "project_thread_id"):
+                optional.pop(key, None)
         config = ConversationConfig(chat, supervisor, adapter, control, **optional)
         config_value = {"schema_version": 1, **{key: value for key, value in asdict(config).items()
                                                 if value is not None}}
@@ -306,6 +379,7 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
                         "integrations/connectors/discord/accounts.json"])
     ConversationConfig.load(config_path)
     IdentityDirectory.load(identities_path)
+    _setup_project_conversation(root, config_path)
 
     status = "configured"
     if launch:

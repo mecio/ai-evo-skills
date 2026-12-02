@@ -132,3 +132,41 @@ Use `!autopilot enable`, `!autopilot status`, and `!autopilot disable` in Discor
 ### Command help
 
 Append `--help` to any bridge command, for example `!run --help`, `!autopilot --help`, `!autopilot enable --help`, or `!approve --help`. Help shows syntax, purpose and an example in the conversation language; Discord examples use `!`, CLI examples use `/`. It does not execute the command, change ownership, approve effects, or require a resolved Git context. `!new-issue --help` also works in the parent creation channel without starting a draft. `!<catalog-skill-name> --help` explains the bridge invocation after checking that the skill exists; it does not plan or execute the skill. Normal identity checks still apply.
+
+## Project conversation: issue-project
+
+`work conversations cli --project` opens a permanent project discussion without an
+issue number, Assignee list or active issue worklog. `issue-0` is not an alias.
+Mapped identities must have access to the configured repository. Select the eligible
+checkout with `/context <id>`; `/context`, `/status`, `/help` and `/language en|it`
+are available. Workflow commands and direct skill execution require a numbered issue.
+Project discussion is read-only and offline; action proposals never start a supervisor.
+
+Catalogs may add the optional `commands.project_discussion` role to
+`skills/config/conversations.yaml` (schema version 1). The command must enforce
+`workspace: read-only`, `network: disabled`, no capabilities, and structured JSON output.
+Inputs are `repository`, `developer_id`, `developer_message`, `conversation_context`;
+the runner supplies `response_language`. No `issue` input is passed. Output requires
+`status` (`answered`, `clarification-required`, `out-of-project`, `action-proposed`)
+and a nonempty `response`. See `examples/acme/catalog/commands/acme-cmd-discuss-project`.
+Setup resolves the role into `project_chat_command` and asks for `project_repository`.
+Existing catalogs without the role continue to work.
+
+Conversation setup automatically creates `.ai-evo-work/issue-project/` with
+`project-metadata.json` and private `conversations/` storage. It creates or reuses
+one `issue-project` Discord thread under the publisher's configured parent and
+saves `project_thread_id` in the private `conversations/config.json`, even with
+`--no-start`. Repeated setup reuses the saved ID; a unique existing named thread
+is recovered if no ID was saved. Multiple matches, locked threads or parent/repository
+mismatches stop setup. Archived threads are reopened. Restart the bridge afterward. Routing uses the configured ID, never the displayed name; archived,
+locked or differently parented threads are rejected. The project configuration requires
+both `project_chat_command` and `project_repository` (owner/name). State, transcript,
+language, recovery cursor and checkout selection live under
+`.ai-evo-work/issue-project/conversations/`. The selected checkout is revalidated per turn;
+`project` does not select or imply a Git branch. Read-only discussions do not use issue baton
+ownership. Issue creation continues through the existing parent-channel creation flow.
+
+Setup migrates the earlier `conversations/issue-project/` storage into the new project
+folder when no destination exists; conflicting directories require reconciliation.
+
+Explicit file decisions such as `scartarli`, `adottarli`, or `spostarli` (also `discard them`, `adopt them`, or `move them`) can resume a saved supervisor wait. The bridge preserves the saved profile and passes the question plus literal reply through `developer_instructions`; the supervisor must validate that the answer matches the question before acting. Only the owning Assignee may resume, the context must still be valid, and replies older than the question or from another attempt cannot consume the wait. Questions and negated choices remain discussion. Historical waits without a saved profile, attempt and timestamp need a new supervisor response before this routing is available.

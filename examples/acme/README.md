@@ -81,3 +81,14 @@ Use a direct prompt for exploration or a one-off fix. Recipes become useful when
 GitHub: they make the approved scope, immutable inputs, checkpoints, tests, publication and recovery evidence
 explicit. Commands keep each operation small and verifiable, so another agent can resume from the recorded state
 without reconstructing it from conversation history.
+
+## Project conversation
+
+To enable `issue-project`, add `project_discussion: acme-cmd-discuss-project` under
+`commands` in your existing `skills/config/conversations.yaml`, preserving the
+issue discussion, supervision and context probe roles provided by your catalog.
+Run conversation setup with `--override --no-start` while the bridge is stopped,
+setup creates the `issue-project` folder and Discord thread and saves its ID automatically.
+Use `work conversations cli --project` for terminal access.
+The new command accepts project questions without an `issue` input and only reads
+local files. See the [core conversation contract](../../docs/conversation-channels.md#project-conversation-issue-project).

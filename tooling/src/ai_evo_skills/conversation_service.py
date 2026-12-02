@@ -55,6 +55,9 @@ class ConversationConfig:
     creation_step_command: str | None = None
     creation_command: str | None = None
     creation_repository: str | None = None
+    project_chat_command: str | None = None
+    project_repository: str | None = None
+    project_thread_id: str | None = None
 
     def __post_init__(self) -> None:
         if (not isinstance(self.chat_command, str) or not isinstance(self.supervisor_command, str)
@@ -85,6 +88,17 @@ class ConversationConfig:
                  or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.creation_repository))):
             raise ConversationError("creation needs a repository")
 
+        if (self.project_chat_command is None) != (self.project_repository is None):
+            raise ConversationError("project discussion needs a command and repository")
+        if self.project_chat_command is not None:
+            if not isinstance(self.project_chat_command, str) or not re.fullmatch(r"[a-z][a-z0-9-]{2,127}", self.project_chat_command):
+                raise ConversationError("invalid project discussion command")
+            if not isinstance(self.project_repository, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.project_repository):
+                raise ConversationError("invalid project repository")
+        if self.project_thread_id is not None and (not isinstance(self.project_thread_id, str)
+                or not self.project_thread_id.isdigit() or self.project_chat_command is None):
+            raise ConversationError("invalid project thread ID")
+
     @classmethod
     def load(cls, path: Path) -> "ConversationConfig":
         try:
@@ -101,13 +115,14 @@ class ConversationConfig:
         if (not isinstance(value, dict) or not required <= set(value)
                 or set(value) - required - {"supervisor_control_script", "followups_path",
                                                 "creation_step_command", "creation_command",
-                                                "creation_repository"}
+                                                "creation_repository", "project_chat_command", "project_repository", "project_thread_id"}
                 or type(value["schema_version"]) is not int or value["schema_version"] != 1):
             raise ConversationError("invalid conversation configuration")
         return cls(value["chat_command"], value["supervisor_command"], value["ai_adapter"],
                    value.get("supervisor_control_script"), value.get("followups_path"),
                    value.get("creation_step_command"), value.get("creation_command"),
-                   value.get("creation_repository"))
+                   value.get("creation_repository"), value.get("project_chat_command"),
+                   value.get("project_repository"), value.get("project_thread_id"))
 
 
 class ConversationService:
@@ -332,6 +347,9 @@ class ConversationService:
         return {"status": "interrupted", "issue": issue, "turn_id": turn_id}
 
     def handle(self, binding: IssueBinding, message: InboundMessage) -> list[OutboundMessage]:
+        from .project_conversation import ProjectBinding, handle_project
+        if isinstance(binding, ProjectBinding):
+            return handle_project(self, binding, message)
         if binding.adapter != message.channel.adapter or binding.conversation_id != message.channel.conversation_id:
             raise ConversationError("message does not match its issue binding")
         store = IssueConversationStore(self.worklog_root, binding.issue)
