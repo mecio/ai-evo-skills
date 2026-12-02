@@ -24,7 +24,10 @@ _KIND_SYMBOL = {
 
 def discord_command_text(content: str) -> str:
     """Normalize Discord text commands without changing ordinary messages."""
-    return _COMMAND.sub(r"/\1", content, count=1)
+    normalized = _COMMAND.sub(r"/\1", content, count=1)
+    if normalized == content:
+        normalized = re.sub(r"^!([a-z][a-z0-9-]{2,127})$", r"/\1", content, count=1)
+    return normalized
 
 
 def _discord_command_display(content: str) -> str:

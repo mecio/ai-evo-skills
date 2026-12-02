@@ -18,6 +18,15 @@ from .remote_effects import RemoteEffectGate
 from .issue_creation import IssueCreationService
 from .conversation_identity import IdentityDirectory, read_issue_assignees
 from .conversation_language import translate
+from .conversation_router import parse_command
+
+
+def _is_direct_skill_request(text: str) -> bool:
+    try:
+        command = parse_command(text)
+    except ConversationError:
+        return False
+    return command is not None and command.name == "project-skill"
 
 
 class DiscordGatewayBridge:
@@ -62,17 +71,21 @@ class DiscordGatewayBridge:
         try:
             message = normalize_discord_message(raw, parent_id=self.parent_id,
                                                 guild_id=self.guild_id, bot_user_id=self.bot_user_id)
-            if (message is None or message.text != "/rebase-branch"
-                    and message.text != "/run" and not message.text.startswith("/run ")):
+            if (message is None or message.text not in {"/rebase-branch", "/run"}
+                    and not message.text.startswith("/run ")
+                    and not _is_direct_skill_request(message.text)):
                 return None
             binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
             language = IssueConversationStore(self.worklog_root, binding.issue).language(message.channel)
         except (ConversationError, OSError):
             return None
         rebase = message.text == "/rebase-branch"
-        label = "rebase" if rebase else "run"
+        skill = not rebase and message.text != "/run" and not message.text.startswith("/run ")
+        label = "rebase" if rebase else "skill" if skill else "run"
         body = ("Richiesta di rebase e ripubblicazione del branch ricevuta. Verifico autorizzazioni e contesto; "
                 "seguirà l'esito del turno o un errore." if rebase else
+                "Richiesta di esecuzione della skill ricevuta. Verifico autorizzazioni e contesto; "
+                "seguirà l'esito del turno o un errore." if skill else
                 "Richiesta di lavorazione ricevuta. Verifico autorizzazioni e contesto; "
                 "seguirà l'esito del turno o un errore.")
         return OutboundMessage(
@@ -337,7 +350,8 @@ class DiscordGatewayBridge:
                 except (ConversationError, DiscordClientError, OSError):
                     pass
             elif (command_text in {"/run", "/rebase-branch"}
-                  or command_text.startswith("/run ")):
+                  or command_text.startswith("/run ")
+                  or _is_direct_skill_request(command_text)):
                 try:
                     acknowledgment = await asyncio.to_thread(self.run_acknowledgement, raw)
                     if acknowledgment is not None:

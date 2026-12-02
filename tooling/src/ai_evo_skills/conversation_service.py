@@ -38,6 +38,10 @@ class AgentPort(Protocol):
             conversation_required: bool = False,
             conversation_draft_id: str | None = None) -> Any: ...
 
+    def invoke_skill(self, turn_id: str, name: str, kind: str, issue: int, adapter: str,
+                     artifacts: Path, *, project_root: Path,
+                     on_start: Any = None, on_finish: Any = None) -> Any: ...
+
 
 @dataclass(frozen=True)
 class ConversationConfig:
@@ -362,9 +366,9 @@ class ConversationService:
                 suffix = f" containing '{query}'" if query else ""
                 empty = f"No {kind} skills found{suffix}."
             result = f"{heading} ({len(names)}):\n" + "\n".join(f"- {name}" for name in names) if names else empty
-            result += ("\nSolo consultazione: usa /run per avanzare il workflow."
+            result += ("\nPer eseguire una skill, invia !<nome> nel thread della issue."
                        if message.language == "it" else
-                       "\nListing only: use /run to advance the workflow.")
+                       "\nTo execute a skill, send !<name> in the issue thread.")
             return self._reply(message, "command_result", result)
         is_assignee = identities.assignee(developer, metadata)
         owner = store.snapshot()["owner_channel"]
@@ -378,7 +382,7 @@ class ConversationService:
                                "/rebase-branch, "
                                "/take, /oppose, /stop, /approve <riferimento>, "
                                "/revoke <riferimento>, /language en|it, "
-                               "/skill recipe [nome], /skill cmd [nome], /help.")
+                               "/skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help.")
         if command and command.name == "context":
             if self.contexts is None:
                 return self._reply(message, "error", "La scelta del contesto non è configurata.")
@@ -486,6 +490,9 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name == "project-skill":
+            return self._invoke_project_skill(store, binding, message, developer.developer_id,
+                                              command.argument or "")
         if command and command.name == "run":
             return self._supervise(store, binding, message, developer.developer_id,
                                    command.argument or "supervised-local")
@@ -535,6 +542,45 @@ class ConversationService:
                                    pending_input["profile"], {missing[0]: answer})
         return self._discuss(store, binding, message, developer.developer_id,
                              metadata["repository"], may_operate=True)
+
+    def _invoke_project_skill(self, store: IssueConversationStore, binding: IssueBinding,
+                              message: InboundMessage, actor: str, name: str) -> OutboundMessage:
+        if self.contexts is None:
+            raise ConversationError("Il catalogo delle skill non è configurato.")
+        matches = [kind for kind in ("recipe", "cmd")
+                   if name in project_skill_names(self.contexts.project, kind, name)]
+        if not matches:
+            raise ConversationError(f"Skill del progetto non trovata: {name}.")
+        if len(matches) != 1:
+            raise ConversationError(f"Nome skill ambiguo: {name}.")
+        selected = self.contexts.bound_issue(binding.issue)
+        if selected is None:
+            raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+        turn_id = uuid.uuid4().hex
+        store.start_work(message.channel.channel_key, actor, turn_id)
+        try:
+            result = self.agent.invoke_skill(
+                turn_id, name, matches[0], binding.issue, self.config.ai_adapter,
+                store.state_dir / "artifacts" / turn_id,
+                project_root=Path(selected["coordinator_root"]),
+                on_start=lambda pid, ticks: store.attach_process(turn_id, pid, ticks),
+                on_finish=lambda code: store.mark_execution_finished(turn_id, code))
+            value = result.value if hasattr(result, "value") else result
+            if not isinstance(value, dict) or not isinstance(value.get("output"), str):
+                raise ConversationError("La skill non ha restituito un risultato valido.")
+        except Exception:
+            try:
+                self.recover_issue(binding.issue)
+            except ConversationError:
+                pass
+            raise
+        store.finish_work(turn_id)
+        if store.cancel_request() is not None:
+            self.recover_issue(binding.issue)
+        output = value["output"].strip() or "Skill completata senza output."
+        if len(output) > 64_000:
+            output = output[:64_000] + "\n[Output troncato; risultato completo negli artifact privati.]"
+        return self._reply(message, "workflow_result", f"{name}:\n{output}")
 
     def _supervise(self, store: IssueConversationStore, binding: IssueBinding,
                    message: InboundMessage, actor: str, profile: str,

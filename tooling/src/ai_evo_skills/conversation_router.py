@@ -55,6 +55,10 @@ def parse_command(text: str) -> LocalCommand | None:
         if not REFERENCE.fullmatch(reference):
             raise ConversationError("invalid /revoke reference")
         return LocalCommand("revoke", reference)
+    if text in {"/approve", "/revoke"}:
+        raise ConversationError("use /approve <reference> or /revoke <reference>")
+    if re.fullmatch(r"/[a-z][a-z0-9-]{2,127}", text):
+        return LocalCommand("project-skill", text[1:])
     raise ConversationError("unknown command; use /help")
 
 

@@ -2305,7 +2305,7 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
                 # Its commands then need delegated execution, even without restrictions.
                 if executor == "current" and (delegated_scope or coordinator != args.adapter):
                     executor = coordinator
-                target.append({"id": full_id, "uses": child.name, "skill_path": str(child.path), "with": child_values, "application": command_application(context, child, args.profile, args.adapter, executor=executor), "handoff": resolved_handoff(child, recipe=True)})
+                target.append({"id": full_id, "uses": child.name, "skill_path": str(child.path), "with": child_values, "application": command_application(context, child, args.profile, args.adapter, executor=executor, conversation_origin=args.conversation_origin), "handoff": resolved_handoff(child, recipe=True)})
                 if guards:
                     target[-1]["when"] = {"all": guards}
                 outputs[step["id"]] = step_output_reference(full_id)
@@ -2512,6 +2512,8 @@ def parser() -> argparse.ArgumentParser:
     )
     plan.add_argument("name", help="required: fully qualified recipe name")
     plan.add_argument("--adapter", required=True, help="required: AI adapter coordinating this recipe")
+    plan.add_argument("--conversation-origin", action="store_true",
+                      help="resolve every recipe command as a delegated conversation step")
     plan.add_argument("--ai-effort-profile", dest="profile",
                       help="optional: effort profile name; uses the project default when omitted")
     plan.add_argument("--input", action="append", default=[], metavar="KEY=VALUE",

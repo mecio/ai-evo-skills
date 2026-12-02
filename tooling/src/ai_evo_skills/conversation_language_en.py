@@ -57,6 +57,8 @@ EXACT = {
         "Ownership request received and queued: work or earlier messages are pending. You will receive the result in arrival order.",
     "Richiesta di lavorazione ricevuta. Verifico autorizzazioni e contesto; seguirà l'esito del turno o un errore.":
         "Work request received. I will check authorization and context; a result or error will follow.",
+    "Richiesta di esecuzione della skill ricevuta. Verifico autorizzazioni e contesto; seguirà l'esito del turno o un errore.":
+        "Skill request received. I will check authorization and context; a result or error will follow.",
     "Richiesta di rebase e ripubblicazione del branch ricevuta. Verifico autorizzazioni e contesto; seguirà l'esito del turno o un errore.":
         "Rebase and branch republication request received. I will check authorization and context; a result or error will follow.",
 }

@@ -1,0 +1,104 @@
+"""Execute a named project skill in one isolated conversation process."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from .conversation_store import _write_json
+
+
+CLI = (sys.executable, "-m", "ai_evo_skills.cli")
+
+
+def _call(arguments: tuple[str, ...], *, supplied: Any = None, timeout: float = 30) -> str:
+    result = subprocess.run(
+        [*CLI, *arguments], input=json.dumps(supplied, ensure_ascii=False) if supplied is not None else None,
+        capture_output=True, text=True, timeout=timeout, check=False,
+    )
+    if result.returncode:
+        detail = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "unknown error"
+        raise RuntimeError(f"{arguments[0]} {arguments[1]} failed: {detail[:500]}")
+    return result.stdout.strip()
+
+
+def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: float) -> str:
+    if step.get("application", {}).get("mode") != "delegated":
+        raise RuntimeError("recipe step is not delegated to the selected AI adapter")
+    arguments = ("runtime", "command", "execute", "--conversation-origin", "--timeout", str(timeout))
+    if "output_contract" in step["application"]:
+        arguments += ("--artifacts-dir", str(directory / f"step-{index:03d}"))
+    output = _call(arguments, supplied=step, timeout=timeout + 45)
+    if len(output) > 512 * 1024:
+        raise RuntimeError("skill output exceeds 512 KiB; inspect private conversation artifacts")
+    return output
+
+
+def invoke(request: dict[str, Any]) -> dict[str, str]:
+    name, kind, issue, adapter = (request[key] for key in ("name", "kind", "issue", "adapter"))
+    directory = Path(request["artifacts"])
+    directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+    timeout = float(request.get("timeout", 900))
+    if kind == "cmd":
+        arguments = ("runtime", "command", "plan", name, "--adapter", adapter,
+                     "--conversation-origin", "--inputs-json-stdin")
+        try:
+            planned = _call(arguments, supplied={"issue": str(issue)})
+        except RuntimeError as exc:
+            if "unknown input issue" not in str(exc):
+                raise
+            planned = _call(arguments, supplied={})
+        plan = json.loads(planned)
+        _write_json(directory / "plan.json", plan)
+        output = _execute_step(plan, directory, 1, timeout)
+    elif kind == "recipe":
+        arguments = ("runtime", "recipe", "plan", name, "--adapter", adapter,
+                     "--conversation-origin")
+        try:
+            planned = _call((*arguments, "--input", f"issue={issue}"))
+        except RuntimeError as exc:
+            if "unknown input issue" not in str(exc):
+                raise
+            planned = _call(arguments)
+        plan = json.loads(planned)
+        _write_json(directory / "plan.json", plan)
+        results: list[dict[str, Any]] = []
+        for index in range(1, 1001):
+            transition = json.loads(_call(("runtime", "recipe", "advance"),
+                                          supplied={"plan": plan, "results": results}))
+            if transition["status"] == "complete":
+                value = transition["output"]
+                output = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                break
+            if transition["status"] == "skipped":
+                results.append(transition["result"])
+            elif transition["status"] == "ready":
+                step = transition["step"]
+                result = _execute_step(step, directory, index, timeout)
+                results.append({"step": step["id"], "status": "succeeded", "output": result})
+            else:
+                raise RuntimeError(f"recipe stopped with status {transition['status']}")
+            _write_json(directory / "results.json", {"results": results})
+        else:
+            raise RuntimeError("recipe exceeded the conversation transition limit")
+    else:
+        raise RuntimeError("unknown project skill kind")
+    _write_json(directory / "result.json", {"name": name, "kind": kind, "output": output})
+    return {"name": name, "kind": kind, "output": output}
+
+
+def main() -> None:
+    try:
+        request = json.load(sys.stdin)
+        result = invoke(request)
+        print(json.dumps(result, ensure_ascii=False))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired, RuntimeError) as exc:
+        print(f"skill execution failed: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+
+
+if __name__ == "__main__":
+    main()

@@ -95,6 +95,65 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.assertEqual("command_result", response.kind)
         self.assertIn("demo-recipe-resume-work", response.text)
 
+    def test_direct_skill_invocation_uses_bound_issue_and_relays_output(self) -> None:
+        self.add_skill("catalog/recipes", "demo-recipe-resume-work", "recipe")
+        self.add_skill("catalog/commands", "demo-cmd-check-work", "command")
+        worklog = self.project / ".ai-evo-work"
+        issue = worklog / "issue-42"
+        issue.mkdir(parents=True)
+        (issue / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        directory = worklog / "conversations"
+        directory.mkdir(mode=0o700)
+        identities = directory / "identities.json"
+        identities.write_text(json.dumps({"schema_version": 1, "identities": [
+            {"developer_id": developer, "display_name": developer,
+             "github_login": login, "git_emails": [], "git_names": [],
+             "external_accounts": [{"adapter": "discord", "external_user_id": user}],
+             "role": "developer", "enabled": True, "can_create_issue": False,
+             "repository_allowlist": ["owner/repo"]}
+            for developer, login, user in (("alice", "alice-gh", "user-1"),
+                                           ("bob", "bob-gh", "user-2"))]}))
+        identities.chmod(0o600)
+
+        class Agent:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def invoke_skill(self, turn_id, name, kind, issue_number, adapter, artifacts,
+                             *, project_root, on_start, on_finish):
+                self.calls.append((name, kind, issue_number, adapter, project_root))
+                return {"name": name, "kind": kind, "output": f"Output for issue {issue_number}"}
+
+        agent = Agent()
+        contexts = SimpleNamespace(project=self.project,
+                                   bound_issue=lambda number: {"coordinator_root": str(self.project)})
+        service = ConversationService(worklog, identities,
+                                      ConversationConfig("chat", "supervise", "codex"),
+                                      agent, contexts)
+        binding = IssueBinding(42, issue, "discord", "thread-42")
+
+        def send(identifier: str, content: str, user: str = "user-1"):
+            message = InboundMessage(ChannelRef("discord", "thread-42"), identifier, user,
+                                     discord_command_text(content), "2026-11-30T12:00:00Z")
+            return service.handle(binding, message)[0]
+
+        self.assertEqual("project-skill", parse_command("/demo-recipe-resume-work").name)
+        self.assertEqual("/demo-recipe-resume-work", discord_command_text("!demo-recipe-resume-work"))
+        recipe = send("msg-1", "!demo-recipe-resume-work")
+        self.assertEqual("workflow_result", recipe.kind)
+        self.assertIn("Output for issue 42", recipe.text)
+        self.assertEqual(("demo-recipe-resume-work", "recipe", 42, "codex", self.project), agent.calls[0])
+        command = send("msg-2", "!demo-cmd-check-work")
+        self.assertEqual("workflow_result", command.kind)
+        self.assertEqual("cmd", agent.calls[1][1])
+        denied = send("msg-3", "!demo-cmd-check-work", user="user-2")
+        self.assertEqual("error", denied.kind)
+        self.assertEqual(2, len(agent.calls))
+        unknown = send("msg-4", "!demo-recipe-unknown-work")
+        self.assertEqual("error", unknown.kind)
+        self.assertIn("non trovata", unknown.text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -144,6 +144,78 @@ class CatalogAgentRunner:
             raise ConversationError("conversation command output must be an object")
         return CommandResult(value, stderr[-1000:])
 
+    def invoke_skill(self, turn_id: str, name: str, kind: str, issue: int, adapter: str,
+                     artifacts: Path, *, project_root: Path,
+                     on_start: Callable[[int, int], None] | None = None,
+                     on_finish: Callable[[int], None] | None = None) -> CommandResult:
+        """Run a named catalog entrypoint with the bound issue as its only input."""
+        if (not turn_id or not name or kind not in {"cmd", "recipe"}
+                or type(issue) is not int or issue < 1 or adapter not in {"codex", "claude"}):
+            raise ConversationError("invalid project skill invocation")
+        execution_root = project_root.resolve(strict=True)
+        original = subprocess.run(("git", "-C", str(self.project_root), "rev-parse", "--path-format=absolute",
+                                   "--git-common-dir"), capture_output=True, text=True, check=False)
+        selected = subprocess.run(("git", "-C", str(execution_root), "rev-parse", "--path-format=absolute",
+                                   "--git-common-dir"), capture_output=True, text=True, check=False)
+        if (original.returncode or selected.returncode
+                or Path(original.stdout.strip()).resolve() != Path(selected.stdout.strip()).resolve()):
+            raise ConversationError("conversation checkout belongs to another repository")
+        environment = dict(os.environ)
+        environment["AI_EVO_CONVERSATION_REQUIRED"] = "1"
+        environment.pop("AI_EVO_CONVERSATION_DRAFT_ID", None)
+        request = {"name": name, "kind": kind, "issue": issue, "adapter": adapter,
+                   "artifacts": str(artifacts), "timeout": self.timeout}
+        artifacts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self._lock:
+            if turn_id in self._running:
+                raise ConversationError("turn is already running")
+            process = subprocess.Popen(
+                [sys.executable, "-m", "ai_evo_skills.conversation_skill_runner"],
+                cwd=execution_root, env=environment, stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            self._running[turn_id] = process
+        birth = _birth(process.pid)
+        if birth is None and process.poll() is None:
+            process.terminate()
+            process.wait()
+            with self._lock:
+                self._running.pop(turn_id, None)
+            raise ConversationError("cannot identify skill execution process")
+        if on_start is not None and birth is not None:
+            try:
+                on_start(process.pid, int(birth))
+            except Exception:
+                process.terminate()
+                process.wait()
+                with self._lock:
+                    self._running.pop(turn_id, None)
+                raise
+        try:
+            try:
+                stdout, stderr = process.communicate(json.dumps(request), timeout=max(self.timeout + 60, 3600))
+            except subprocess.TimeoutExpired as exc:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate()
+                raise ConversationError("project skill execution timed out") from exc
+        finally:
+            with self._lock:
+                self._running.pop(turn_id, None)
+        if on_finish is not None and process.returncode is not None and process.returncode >= 0 and birth is not None:
+            on_finish(process.returncode)
+        if process.returncode:
+            raise ConversationError(stderr[-500:].strip() or "project skill execution failed")
+        try:
+            value = json.loads(stdout)
+        except ValueError as exc:
+            raise ConversationError("project skill returned invalid execution output") from exc
+        if not isinstance(value, dict) or value.get("name") != name or value.get("kind") != kind:
+            raise ConversationError("project skill returned another entrypoint")
+        return CommandResult(value, stderr[-1000:])
+
     def stop(self, turn_id: str) -> bool:
         with self._lock:
             process = self._running.get(turn_id)
