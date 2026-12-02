@@ -265,8 +265,9 @@ class ConversationCoreTest(unittest.TestCase):
         cursor = {"schema_version": 1, "kind": "implementation-recovery", "issue": 42,
                   "attempt": "attempt-01", "implementation_session": "04-implement-attempt-01",
                   "profile": "supervised-draft-prs", "previous_assignment_id": "run-003",
-                  "previous_turn_id": next_turn, "branch": "feature/issue-42",
-                  "worktree": str(self.root), "base_oid": "a" * 40,
+                  "previous_turn_id": next_turn, "origin_assignment_id": "run-002",
+                  "branch": "feature/issue-42", "worktree": str(self.root),
+                  "base_oid": "a" * 40, "head_oid": "a" * 40, "status_digest": "c" * 64,
                   "completed_phase": "pre-tests-completed", "remaining_phase": "implementation",
                   "status": "incomplete", "remote_effects": "none-verified",
                   "updated_at": NOW.isoformat()}
@@ -320,7 +321,9 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("resume-interrupted-implementation", agent.calls[2][1]["requested_action"])
 
         for field, invalid in (("previous_turn_id", "b" * 32), ("previous_assignment_id", "run-002"),
+                               ("origin_assignment_id", "run-001"),
                                ("base_oid", "invalid"), ("profile", "supervised-local"),
+                               ("head_oid", "invalid"), ("status_digest", "invalid"),
                                ("remote_effects", "uncertain"), ("attempt", "attempt-02")):
             with self.subTest(field=field):
                 changed = {**cursor, field: invalid}

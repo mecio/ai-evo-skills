@@ -339,6 +339,7 @@ class ConversationService:
                 raise ValueError("unsafe recovery attempt")
             cursor = read(cursor_path)
             session = cursor.get("implementation_session")
+            origin_assignment = cursor.get("origin_assignment_id")
             session_prefix = f"issue-{store.issue}/{attempt}/"
             if isinstance(session, str) and session.startswith(session_prefix):
                 session = session[len(session_prefix):]
@@ -349,6 +350,8 @@ class ConversationService:
                     or cursor.get("attempt") != attempt or cursor.get("profile") != profile
                     or cursor.get("previous_assignment_id") != assignment_id
                     or cursor.get("previous_turn_id") != turn_id
+                    or not isinstance(origin_assignment, str)
+                    or re.fullmatch(r"run-[0-9]{3,}", origin_assignment) is None
                     or cursor.get("status") != "incomplete" or cursor.get("remote_effects") != "none-verified"
                     or not isinstance(session, str)
                     or re.fullmatch(r"04-implement-attempt-[0-9]{2,}", session) is None
@@ -358,6 +361,10 @@ class ConversationService:
                     or len(worktree) > 4096 or any(char in worktree for char in "\r\n\x00")
                     or not isinstance(cursor.get("base_oid"), str)
                     or re.fullmatch(r"[0-9a-f]{40}", cursor["base_oid"]) is None
+                    or not isinstance(cursor.get("head_oid"), str)
+                    or re.fullmatch(r"[0-9a-f]{40}", cursor["head_oid"]) is None
+                    or not isinstance(cursor.get("status_digest"), str)
+                    or re.fullmatch(r"[0-9a-f]{64}", cursor["status_digest"]) is None
                     or any(not isinstance(cursor.get(key), str) or not cursor[key]
                            or len(cursor[key]) > 120 or any(ord(char) < 32 for char in cursor[key])
                            for key in ("completed_phase", "remaining_phase"))
@@ -391,6 +398,8 @@ class ConversationService:
                         or prior_run.get("status") != prior.get("status")):
                     raise ValueError("inconsistent recovery ancestry")
                 if prior["status"] == "interrupted":
+                    if previous != origin_assignment:
+                        raise ValueError("recovery origin differs from the interrupted run")
                     return profile
                 if prior["status"] != "released":
                     raise ValueError("recovery ancestry has another outcome")
