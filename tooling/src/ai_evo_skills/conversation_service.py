@@ -28,6 +28,8 @@ from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
+from .conversation_help import COMMAND_HELP, command_help
+from .autopilot import AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
 class AgentPort(Protocol):
@@ -224,10 +226,14 @@ class ConversationService:
 
     def _run(self, store: IssueConversationStore, message: InboundMessage, actor: str,
              command: str, inputs: dict[str, str], *, read_only: bool = False,
-             lock_work: bool = True) -> dict[str, Any]:
+             lock_work: bool = True, diagnostics: dict[str, Any] | None = None) -> dict[str, Any]:
         turn_id = uuid.uuid4().hex
         execution_root = None
-        if self.contexts is not None:
+        if diagnostics is not None:
+            if not read_only or command != self.config.chat_command or self.contexts is None:
+                raise ConversationError("Context diagnostics require the read-only chat command")
+            execution_root = self.contexts.project
+        elif self.contexts is not None:
             selected = self.contexts.bound_issue(store.issue)
             if selected is None:
                 raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
@@ -249,7 +255,7 @@ class ConversationService:
                            if lock_work else None}
             if execution_root is not None:
                 run_options["project_root"] = execution_root
-                run_options["conversation_required"] = True
+                run_options["conversation_required"] = diagnostics is None
             result = self.agent.run(turn_id, command, self.config.ai_adapter, inputs, artifacts,
                                     **run_options)
             value = result.value if hasattr(result, "value") else result
@@ -331,6 +337,8 @@ class ConversationService:
 
         try:
             if (message.text not in {"/status", "/stop", "/oppose", "/help"}
+                    and not message.text.endswith(" --help")
+                    and not message.text.startswith("/autopilot")
                     and not message.text.startswith("/language")
                     and not message.text.startswith("/revoke ")
                     and not store.admit_request(developer.developer_id)):
@@ -347,6 +355,21 @@ class ConversationService:
                            message: InboundMessage, metadata: dict[str, Any],
                            identities: IdentityDirectory, developer: Any) -> OutboundMessage:
         command = parse_command(message.text)
+        if command and command.name == "command-help":
+            name = command.argument
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            if name in COMMAND_HELP:
+                text = command_help(name, language=message.language, prefix=prefix)
+            else:
+                if self.contexts is None or not any(
+                        name in project_skill_names(self.contexts.project, kind, name)
+                        for kind in ("recipe", "cmd")):
+                    raise ConversationError(f"Unknown command: {name}")
+                text = (f"{prefix}{name}\n\n" +
+                        ("Esegue questa skill del catalogo sulla issue del thread. Richiede Assignee titolare e contesto verificato. Gli altri input obbligatori sono validati in fase di pianificazione."
+                         if message.language == "it" else
+                         "Execute this catalog skill for the thread issue. Requires the owning Assignee and a verified context. Other required inputs are validated during planning."))
+            return self._reply(message, "command_result", text)
         if command and command.name == "language":
             store.set_language(message.channel, command.argument or "en")
             message = replace(message, language=command.argument or "en")
@@ -382,6 +405,11 @@ class ConversationService:
         if is_assignee and owner is None:
             store.initialize_owner(message.channel.channel_key)
             owner = message.channel.channel_key
+        if command is None and self.contexts is not None:
+            evidence = self.contexts.evidence(binding.issue)
+            if evidence["status"] == "conflict":
+                return self._discuss(store, binding, message, developer.developer_id,
+                                     metadata["repository"], may_operate=False, diagnostics=evidence)
         if command and command.name == "help":
             return self._reply(message, "command_result",
                                "Comandi: /status, /context [id], "
@@ -389,7 +417,7 @@ class ConversationService:
                                "/rebase-branch, "
                                "/take, /oppose, /stop, /approve <riferimento>, "
                                "/revoke <riferimento>, /language en|it, "
-                               "/skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help.")
+                               "/autopilot enable|disable|status, /skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help. Aggiungi --help a un comando per i dettagli.")
         if command and command.name == "context":
             if self.contexts is None:
                 return self._reply(message, "error", "La scelta del contesto non è configurata.")
@@ -408,6 +436,28 @@ class ConversationService:
             return self._reply(message, "command_result",
                                f"Contesto issue #{binding.issue}: {selected['context_id']} "
                                f"({selected['trunk_ref']}).")
+        if command and command.name == "autopilot":
+            if command.argument != "status" and (not is_assignee or owner != message.channel.channel_key):
+                return self._reply(message, "error",
+                                   "Solo l’Assignee titolare può modificare l’autopilot." if message.language == "it"
+                                   else "Only the owning Assignee may change autopilot.")
+            if self.contexts is None:
+                raise ConversationError("Conversation repository context is unavailable.")
+            try:
+                if command.argument == "status":
+                    report = autopilot_status(self.contexts.project, binding.issue)
+                else:
+                    report = set_autopilot_enabled(self.contexts.project, binding.issue,
+                                                  command.argument == "enable", source="conversation")
+            except (ValueError, OSError, AutopilotDenied) as exc:
+                raise ConversationError(f"Autopilot: {exc}") from exc
+            text = f"Autopilot #{binding.issue}: {report['reason']}; goal: {report.get('goal') or 'pending'}."
+            if report["reason"] == "awaiting-goal":
+                prefix = "!" if message.channel.adapter == "discord" else "/"
+                text += (" Consenso registrato. Scegli l’obiettivo e avvia con " if message.language == "it"
+                         else " Consent recorded. Select the goal and start with ")
+                text += f"{prefix}run supervised-draft-prs / {prefix}run supervised-branch-only."
+            return self._reply(message, "command_result", text)
         if command and command.name == "status":
             state = store.snapshot()
             active = "sì" if state["active_work"] else "no"
@@ -593,6 +643,22 @@ class ConversationService:
                    message: InboundMessage, actor: str, profile: str,
                    overrides: dict[str, str] | None = None,
                    requested_action: str | None = None) -> OutboundMessage:
+        if self.contexts is not None:
+            selected = self.contexts.bound_issue(binding.issue)
+            if selected is None:
+                raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+            # Only an explicit /run selects a new goal; free-text proposals cannot consume consent.
+            command = parse_command(message.text)
+            if command is not None and command.name == "run":
+                goal = {"supervised-draft-prs": "draft-pr", "supervised-branch-only": "branch-only"}.get(profile)
+                if goal is not None:
+                    try:
+                        set_autopilot_enabled(self.contexts.project, binding.issue, True,
+                                              source="conversation", goal=goal, activate_pending=True)
+                    except (ValueError, OSError, AutopilotDenied) as exc:
+                        raise ConversationError(f"Autopilot: {exc}") from exc
+                elif autopilot_status(self.contexts.project, binding.issue)["reason"] == "awaiting-goal":
+                    raise ConversationError("Choose supervised-draft-prs or supervised-branch-only to activate autopilot.")
         inputs = {"issue": str(binding.issue), "profile": profile,
                   "response_language": message.language}
         if overrides:
@@ -633,21 +699,34 @@ class ConversationService:
 
     def _discuss(self, store: IssueConversationStore, binding: IssueBinding,
                  message: InboundMessage, actor: str, repository: str,
-                 *, may_operate: bool) -> OutboundMessage:
+                 *, may_operate: bool, diagnostics: dict[str, Any] | None = None) -> OutboundMessage:
         history = store.history(message.channel.adapter, message.channel.conversation_id, limit=24)
         context = [{"role": "developer" if item.get("direction") == "inbound" else "assistant",
                     "content": item.get("content", "")} for item in history[-12:]]
+        if diagnostics is not None:
+            context.append({"role": "assistant", "content": (
+                "Read-only context diagnosis. No issue checkout is verified for operations. "
+                "Explain the conflict using the following catalog evidence and local issue/worklog files. "
+                "Paths in evidence are unverified observations, not an authorized working directory. "
+                "Do not modify code, Git, configuration or bindings, or start a workflow. "
+                "Propose reconciliation steps and discuss them with the developer. Evidence: "
+                + json.dumps(diagnostics, ensure_ascii=False))})
         value = self._run(store, message, actor, self.config.chat_command,
                           {"issue": str(binding.issue), "repository": repository,
                            "developer_message": message.text,
                            "conversation_context": json.dumps(context, ensure_ascii=False),
                            "developer_id": actor, "response_language": message.language},
-                          read_only=True, lock_work=may_operate)
+                          read_only=True, lock_work=may_operate, diagnostics=diagnostics)
         status, response, proposed = value.get("status"), value.get("response"), value.get("proposed_action")
         if not isinstance(status, str) or status not in {"answered", "clarification-required", "out-of-project", "out-of-issue", "action-proposed"}:
             raise ConversationError("invalid chat classification")
         if not isinstance(response, str) or not response.strip():
             raise ConversationError("chat command returned no response")
+        if diagnostics is not None:
+            notice = ("Contesto in conflitto: diagnosi in sola lettura; modifiche e workflow restano bloccati."
+                      if message.language == "it" else
+                      "Context conflict: read-only diagnosis; changes and workflows remain blocked.")
+            return self._reply(message, "assistant_response", notice + "\n\n" + response[:63_000])
         if status == "out-of-project":
             return self._reply(message, "assistant_response",
                                "Questa richiesta è fuori dal progetto della issue e non posso eseguirla qui.")

@@ -19,7 +19,7 @@ from ai_evo_skills.conversation_router import explicit_opposition, explicit_remo
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
 from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identities
-from ai_evo_skills.discord_channel import DiscordConversationSink, render_parts, normalize_discord_message
+from ai_evo_skills.discord_channel import DiscordConversationSink, render_parts, normalize_discord_message, discord_command_text
 from ai_evo_skills.remote_effects import RemoteEffectGate
 from ai_evo_skills.autopilot import AutopilotDenied
 from ai_evo_skills.service_supervisor import ConversationLifecycle
@@ -172,6 +172,24 @@ class ConversationCoreTest(unittest.TestCase):
             self.assertEqual(0, claude.returncode, claude.stderr)
             self.assertEqual("delegated", json.loads(claude.stdout)["application"]["mode"])
 
+    def test_discord_commands_and_help_share_the_registered_names(self):
+        from ai_evo_skills.conversation_help import COMMAND_HELP
+        for name in COMMAND_HELP:
+            with self.subTest(name=name):
+                normalized = discord_command_text(f"!{name} --help")
+                self.assertEqual(f"/{name} --help", normalized)
+                self.assertEqual("command-help", parse_command(normalized).name)
+        for action in ("enable", "disable", "status"):
+            normalized = discord_command_text(f"!autopilot {action}")
+            self.assertEqual(action, parse_command(normalized).argument)
+        self.assertEqual("/example-recipe --help", discord_command_text("!example-recipe --help"))
+        self.assertEqual("command-help", parse_command(discord_command_text("!example-recipe --help")).name)
+        self.assertEqual("Please use !autopilot enable", discord_command_text("Please use !autopilot enable"))
+        self.assertEqual("!example-recipe unexpected", discord_command_text("!example-recipe unexpected"))
+        rendered = render_parts(OutboundMessage(ChannelRef("discord", "thread"), "command_result",
+                                               "Use /autopilot enable", "turn", "help"))
+        self.assertIn("!autopilot enable", rendered[0][0])
+
     def test_exact_commands_do_not_guess_natural_intent(self) -> None:
         self.assertEqual("run", parse_command("/run supervised-local").name)
         self.assertEqual("supervised-branch-only", parse_command("/run supervised-branch-only").argument)
@@ -184,6 +202,151 @@ class ConversationCoreTest(unittest.TestCase):
         for text in ("/take please", "/run anything", "/rebase-branch now", "/approve", "/approve "):
             with self.subTest(text=text), self.assertRaises(ConversationError):
                 parse_command(text)
+
+    def test_conflicting_context_allows_diagnosis_but_not_work(self) -> None:
+        class Agent:
+            def __init__(self):
+                self.calls = []
+
+            def run(self, turn_id, command, adapter, inputs, artifacts, **options):
+                self.calls.append((command, inputs, options))
+                return {"status": "action-proposed", "response": "The trunk advanced.",
+                        "proposed_action": {"kind": "run_supervisor", "profile": "supervised-local", "issue": 42}}
+
+        worklog = self.root / "issue-42"
+        (worklog / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        identity_dir = self.root / "conversations"
+        identity_dir.mkdir(mode=0o700)
+        identities_path = identity_dir / "identities.json"
+        identities_path.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
+            "git_emails": [], "git_names": [], "external_accounts": [
+                {"adapter": "discord", "external_user_id": "user-1"},
+                {"adapter": "discord", "external_user_id": "user-2"}],
+            "role": "developer", "enabled": True, "can_create_issue": True,
+            "repository_allowlist": ["owner/repo"]}]}))
+        identities_path.chmod(0o600)
+        agent = Agent()
+        service = ConversationService(self.root, identities_path,
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        binding = IssueBinding(42, worklog, "discord", "thread-1")
+        channel = ChannelRef("discord", "thread-1")
+
+        def send(message_id, text, user="user-1"):
+            return service.handle(binding, InboundMessage(channel, message_id, user, text,
+                                                          "2026-11-30T12:00:00Z"))
+
+        class Contexts:
+            project = self.root
+
+            def evidence(self, issue):
+                return {"status": "conflict", "reason": "wrong_trunk", "sources": []}
+
+            def bound_issue(self, issue):
+                raise ConversationError("issue context evidence conflicts; reconcile before continuing")
+
+        service.contexts = Contexts()
+        # Even a pending input must not turn diagnostic free text into a supervisor run.
+        self.store.set_pending({"schema_version": 1, "issue": 42, "kind": "supervisor_input",
+                               "profile": "supervised-local", "missing_inputs": ["branch"],
+                               "question_at": "2026-11-30T11:00:00Z"})
+        reply = send("diagnose", "Implement the fix for this issue")[0]
+        self.assertEqual("assistant_response", reply.kind)
+        self.assertIn("The trunk advanced.", reply.text)
+        self.assertIn("read-only diagnosis", reply.text)
+        self.assertEqual(1, len(agent.calls))
+        command, inputs, options = agent.calls[0]
+        self.assertEqual("chat", command)
+        self.assertTrue(options["read_only"])
+        self.assertFalse(options["conversation_required"])
+        self.assertEqual(self.root, options["project_root"])
+        self.assertIn("wrong_trunk", inputs["conversation_context"])
+        self.assertIsNotNone(self.store.get_pending())
+        self.assertIsNone(self.store.snapshot()["active_work"])
+        reply = send("run-blocked", "/run supervised-local")[0]
+        self.assertEqual("error", reply.kind)
+        self.assertIn("conflicts", reply.text)
+        self.assertEqual(1, len(agent.calls))
+        with patch("ai_evo_skills.conversation_service.project_skill_names",
+                   side_effect=lambda project, kind, query: [query] if kind == "recipe" else []):
+            reply = send("skill-blocked", "/example-recipe")[0]
+        self.assertEqual("error", reply.kind)
+        self.assertIn("conflicts", reply.text)
+        self.assertEqual(1, len(agent.calls))
+        with patch.object(agent, "run", return_value={
+                "status": "out-of-issue", "response": "A separate task.",
+                "proposed_action": {"kind": "record_followup"}}):
+            with patch("ai_evo_skills.conversation_service.record_followup") as record:
+                reply = send("followup-blocked", "Record this as a follow-up")[0]
+                record.assert_not_called()
+                self.assertEqual("assistant_response", reply.kind)
+
+    def test_autopilot_commands_enable_then_run_and_enforce_ownership(self):
+        class Agent:
+            def __init__(self):
+                self.calls = []
+
+            def run(self, turn_id, command, adapter, inputs, artifacts, **options):
+                self.calls.append(inputs)
+                return {"status": "completed-draft-prs", "issue": 42,
+                        "profile": inputs["profile"], "reason": "Done"}
+
+        worklog = self.root / "issue-42"
+        (worklog / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        identity_dir = self.root / "conversations"
+        identity_dir.mkdir(mode=0o700)
+        identities_path = identity_dir / "identities.json"
+        identities_path.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
+            "git_emails": [], "git_names": [], "external_accounts": [
+                {"adapter": "discord", "external_user_id": "user-1"},
+                {"adapter": "discord", "external_user_id": "user-2"}],
+            "role": "developer", "enabled": True, "can_create_issue": True,
+            "repository_allowlist": ["owner/repo"]}]}))
+        identities_path.chmod(0o600)
+        agent = Agent()
+        service = ConversationService(self.root, identities_path,
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        binding = IssueBinding(42, worklog, "discord", "thread-1")
+        channel = ChannelRef("discord", "thread-1")
+
+        def send(message_id, text, user="user-1"):
+            return service.handle(binding, InboundMessage(channel, message_id, user, discord_command_text(text),
+                                                          "2026-11-30T12:00:00Z"))
+
+        from types import SimpleNamespace
+        from ai_evo_skills.autopilot import status
+        project = self.root / "project"
+        project.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / ".ai-evo").mkdir()
+        (project / ".ai-evo-work").symlink_to(self.root, target_is_directory=True)
+        service.contexts = SimpleNamespace(project=project,
+            bound_issue=lambda issue: {"coordinator_root": str(project)})
+        self.assertEqual("enable", parse_command("/autopilot enable").argument)
+        self.assertEqual("status", parse_command("/autopilot").argument)
+        with self.assertRaises(ConversationError):
+            parse_command("/autopilot enable draft-pr")
+        self.assertIn("awaiting-goal", send("enable", "!autopilot enable")[0].text)
+        self.assertFalse(status(project, 42)["enabled"])
+        self.assertFalse(agent.calls)
+        self.assertIn("awaiting-goal", send("check", "!autopilot status")[0].text)
+        self.assertEqual("workflow_result", send("run", "/run supervised-draft-prs")[0].kind)
+        self.assertTrue(status(project, 42)["enabled"])
+        self.assertEqual("draft-pr", status(project, 42)["goal"])
+        self.assertIn("goal_conflict", send("other-goal", "/run supervised-branch-only")[0].text)
+        self.assertEqual(1, len(agent.calls))
+        self.assertIn("disabled", send("disable", "!autopilot disable")[0].text)
+        self.assertFalse(status(project, 42)["enabled"])
+        metadata = worklog / "issue-metadata.json"
+        data = json.loads(metadata.read_text())
+        data["assignees"] = []
+        metadata.write_text(json.dumps(data))
+        self.assertEqual("error", send("unauthorized", "/autopilot enable")[0].kind)
+        self.assertFalse(status(project, 42)["enabled"])
+        self.assertEqual("command_result", send("observer-status", "/autopilot status")[0].kind)
 
     def test_service_authorizes_issue_turn_and_keeps_chat_read_only(self) -> None:
         class Agent:
@@ -234,6 +397,25 @@ class ConversationCoreTest(unittest.TestCase):
             return service.handle(binding, InboundMessage(channel, message_id, user, text,
                                                           "2026-11-30T12:00:00Z"))
 
+        from ai_evo_skills.conversation_help import COMMAND_HELP
+        before = self.store.snapshot()
+        for name in COMMAND_HELP:
+            with self.subTest(help=name):
+                command = parse_command(f"/{name} --help")
+                self.assertEqual("command-help", command.name)
+                self.assertEqual(name, command.argument)
+                with patch.object(service, "contexts") as contexts:
+                    contexts.bound_issue.side_effect = AssertionError("Help must not resolve context")
+                    contexts.evidence.side_effect = AssertionError("Help must not probe context")
+                    reply = send(f"help-{name}", discord_command_text(f"!{name} --help"))[0]
+                self.assertEqual("command_result", reply.kind)
+                self.assertIn(f"!{name}", reply.text)
+        self.assertFalse(agent.calls)
+        self.assertEqual(before, self.store.snapshot())
+        reply = send("help-run-profile", "/run supervised-draft-prs --help")[0]
+        self.assertIn("supervised-local", reply.text)
+        self.assertIn("supervised-branch-only", reply.text)
+        self.assertEqual("command-help", parse_command("/autopilot enable --help").name)
         self.assertIn("Conversation AI: codex", send("msg-0", "/status")[0].text)
         self.assertIn("/language en|it", send("msg-help", "/help")[0].text)
         self.assertIn("/run [supervised-local|supervised-draft-prs|supervised-branch-only]",
@@ -506,6 +688,8 @@ class ConversationCoreTest(unittest.TestCase):
         channel = ChannelRef("discord", "12345678901234567", "guild", "12345678901234567")
         def message(number, content):
             return InboundMessage(channel, str(number), "user-1", content, "2026-11-30T12:00:00Z")
+        with patch.object(service.agent, "run", side_effect=AssertionError("Help must not invoke AI")):
+            self.assertIn("!new-issue", service.handle(message(0, "/new-issue --help"))[0].text)
         self.assertIn("Approve", service.handle(message(1, "/new-issue fix parser"))[0].text)
         proposed_approval = fake.steps[0]
         with self.assertRaisesRegex(ConversationError, "not explicitly approved"):

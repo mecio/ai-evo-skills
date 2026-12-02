@@ -122,3 +122,13 @@ ai-evo-skills work conversations recover --issue 42
 ```
 
 Recovery rejects a still-running process or an assignment belonging to another owner. The bridge log is `.ai-evo-work/conversations/runtime/discord.log`; the transcript and ownership state are in the issue directory. If the wrapper died without proof that its process tree was cleaned up, use `recover --issue 42 --process-tree-verified-dead` after manually checking its children. The option does not bypass assignment owner verification.
+
+When catalog evidence reports a conflicting issue context, free-text messages remain available for read-only diagnosis. The chat receives the conflict evidence and conversation history from the bridge repository checkout, without selecting or changing an issue binding. Its existing read-only workspace and disabled-network policy remain mandatory. Proposed actions and follow-up writes are not executed, and free text does not answer pending supervisor inputs while the conflict persists. Workflow and direct skill execution still require a verified context. Resolve the evidence conflict before resuming operational work.
+
+### Autopilot from the conversation
+
+Use `!autopilot enable`, `!autopilot status`, and `!autopilot disable` in Discord (replace `!` with `/` in the CLI). The issue comes from the thread. Only the owning Assignee may enable or disable; mapped readers may inspect status. Enable records consent without starting work. If the current attempt has no goal yet, consent stays `awaiting-goal` and grants no operations until an explicit `!run supervised-draft-prs` selects `draft-pr`, or `!run supervised-branch-only` selects `branch-only`. `supervised-local` does not select a remote goal. Free-text AI proposals cannot activate pending consent. An existing goal is preserved on re-enable and conflicting run profiles are rejected. Disable revokes consent, and new attempts require their own enable. Enabling does not bypass context verification or repair a conflict; status and disable remain available during a conflict.
+
+### Command help
+
+Append `--help` to any bridge command, for example `!run --help`, `!autopilot --help`, `!autopilot enable --help`, or `!approve --help`. Help shows syntax, purpose and an example in the conversation language; Discord examples use `!`, CLI examples use `/`. It does not execute the command, change ownership, approve effects, or require a resolved Git context. `!new-issue --help` also works in the parent creation channel without starting a draft. `!<catalog-skill-name> --help` explains the bridge invocation after checking that the skill exists; it does not plan or execute the skill. Normal identity checks still apply.

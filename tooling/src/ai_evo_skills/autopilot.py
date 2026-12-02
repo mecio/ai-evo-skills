@@ -321,10 +321,10 @@ def derive_child(start: Path, parent: int, parent_attempt: str, child: int, chil
 
 
 def set_enabled(start: Path, issue: int, enabled: bool, source: str = "cli",
-                goal: str | None = None) -> dict:
-    if source not in {"cli", "recipe-00", "recipe-01"}:
+                goal: str | None = None, *, activate_pending: bool = False) -> dict:
+    if source not in {"cli", "recipe-00", "recipe-01", "conversation"}:
         raise ValueError("invalid autopilot source")
-    if enabled and goal not in GOALS:
+    if enabled and goal not in GOALS and not (source == "conversation" and goal is None):
         raise AutopilotDenied("goal_required")
     if not enabled and goal is not None:
         raise AutopilotDenied("goal_not_applicable")
@@ -339,13 +339,21 @@ def set_enabled(start: Path, issue: int, enabled: bool, source: str = "cli",
             # A new worklog attempt starts with no inherited authorization.
             # An explicit CLI or recipe decision may create its own record.
             old = None
+        if activate_pending:
+            if source != "conversation" or not enabled or goal not in GOALS:
+                raise ValueError("invalid pending activation")
+            if not old or old.get("state") not in {"awaiting-goal", "enabled"}:
+                return status(start, issue)
         if old and old.get("state") == "completed":
             raise AutopilotDenied("completed_attempt")
+        if enabled and source == "conversation" and goal is None and old:
+            goal = old.get("goal")
         if old and enabled and old.get("goal") in GOALS and old["goal"] != goal:
             raise AutopilotDenied("goal_conflict")
-        if old and enabled and old.get("goal") is None:
+        if (old and enabled and old.get("goal") is None
+                and old.get("source") != "conversation"):
             raise AutopilotDenied("legacy_goal_requires_migration")
-        state = "enabled" if enabled else "disabled"
+        state = ("awaiting-goal" if goal is None else "enabled") if enabled else "disabled"
         if old and old.get("state") == state:
             return status(start, issue)
         record = {"schema_version": 1, "repository": identity, "issue": issue,
@@ -354,7 +362,7 @@ def set_enabled(start: Path, issue: int, enabled: bool, source: str = "cli",
                   "source": source, "decision_id": uuid.uuid4().hex,
                   "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         _write(directory / "autopilot.json", record)
-        return {**record, "enabled": enabled, "reason": state}
+        return {**record, "enabled": state == "enabled", "reason": state}
 
 
 def set_pending_decision(start: Path, session: str, answer: str,

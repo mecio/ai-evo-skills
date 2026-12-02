@@ -21,9 +21,19 @@ def parse_command(text: str) -> LocalCommand | None:
     """Return None for natural language, including text merely resembling slash commands."""
     if not isinstance(text, str) or not text.startswith("/"):
         return None
+    if text.endswith(" --help"):
+        name = text.split()[0][1:]
+        if re.fullmatch(r"[a-z][a-z0-9-]{2,127}", name):
+            return LocalCommand("command-help", name)
+        raise ConversationError("invalid help command")
     if text in {"/status", "/stop", "/take", "/help", "/oppose", "/context",
                 "/rebase-branch"}:
         return LocalCommand(text[1:])
+    if text == "/autopilot" or text.startswith("/autopilot "):
+        argument = text.partition(" ")[2] or "status"
+        if argument not in {"enable", "disable", "status"}:
+            raise ConversationError("use /autopilot enable|disable|status")
+        return LocalCommand("autopilot", argument)
     if text == "/skill":
         return LocalCommand("skill")
     if text.startswith("/skill"):

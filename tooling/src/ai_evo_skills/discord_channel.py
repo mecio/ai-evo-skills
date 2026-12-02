@@ -8,12 +8,12 @@ from typing import Any
 from .channel_protocol import DeliveryReceipt
 from .conversation_models import ChannelRef, ConversationError, InboundMessage, OutboundMessage
 from .discord_client import DiscordRestClient
+from .conversation_help import COMMAND_HELP
 
 
-_COMMAND = re.compile(r"^!(status|run|rebase-branch|take|oppose|stop|approve|revoke|language|context|skill|help|new-issue)(?=\s|$)")
-_DISPLAY_COMMAND = re.compile(
-    r"(?<![A-Za-z0-9_])/(status|run|rebase-branch|take|oppose|stop|approve|revoke|language|context|skill|help|new-issue)\b"
-)
+_COMMAND_NAMES = "|".join(re.escape(name) for name in COMMAND_HELP)
+_COMMAND = re.compile(rf"^!({_COMMAND_NAMES})(?=\s|$)")
+_DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
 _KIND_SYMBOL = {
     "activity": "🔵", "assistant_response": "🔵", "command_result": "🔵",
     "workflow_result": "🟦", "handoff_result": "🟦",
@@ -26,7 +26,7 @@ def discord_command_text(content: str) -> str:
     """Normalize Discord text commands without changing ordinary messages."""
     normalized = _COMMAND.sub(r"/\1", content, count=1)
     if normalized == content:
-        normalized = re.sub(r"^!([a-z][a-z0-9-]{2,127})$", r"/\1", content, count=1)
+        normalized = re.sub(r"^!([a-z][a-z0-9-]{2,127})( --help)?$", r"/\1\2", content, count=1)
     return normalized
 
 

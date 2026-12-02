@@ -312,7 +312,12 @@ class DiscordGatewayBridge:
                 "webhook_id": str(message.webhook_id) if message.webhook_id else None,
             }
             command_text = discord_command_text(message.content)
-            if command_text == "/stop" and self.bot_user_id is not None:
+            if command_text.endswith(" --help"):
+                try:
+                    await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
+                except (ConversationError, DiscordClientError, OSError):
+                    pass  # The ordered worker retries delivery.
+            elif command_text == "/stop" and self.bot_user_id is not None:
                 try:
                     binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
                     normalized = normalize_discord_message(raw, parent_id=self.parent_id,
@@ -361,6 +366,7 @@ class DiscordGatewayBridge:
             elif (command_text in {"/status", "/oppose", "/help", "/context",
                                    "/language en", "/language it"}
                   or command_text.startswith("/context ")
+                  or command_text.startswith("/autopilot")
                   or command_text.startswith("/skill")
                   or command_text.startswith(("/approve ", "/revoke "))):
                 try:

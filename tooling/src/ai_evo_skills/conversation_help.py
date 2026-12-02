@@ -1,0 +1,27 @@
+"""Static, side-effect-free help for conversation commands."""
+from __future__ import annotations
+
+# Syntax, Italian description, English description, example arguments.
+COMMAND_HELP = {
+    "run": ("[supervised-local|supervised-branch-only|supervised-draft-prs]", "Avvia o riprende il workflow. supervised-local: implementazione e review locali (predefinito); supervised-branch-only: anche push dei branch; supervised-draft-prs: anche PR draft. Richiede Assignee titolare e contesto verificato. L'autopilot va abilitato separatamente.", "Start or resume the workflow. supervised-local: local implementation and review (default); supervised-branch-only: also push branches; supervised-draft-prs: also create draft PRs. Requires the owning Assignee and a verified context. Enable autopilot separately.", "supervised-draft-prs"),
+    "autopilot": ("enable|disable|status", "Registra o revoca il consenso, oppure mostra lo stato. enable non avvia il lavoro: il successivo run sceglie l'obiettivo. Solo l'Assignee titolare può modificare il consenso.", "Record or revoke consent, or show status. enable does not start work: the next run selects the goal. Only the owning Assignee can change consent.", "enable"),
+    "status": ("", "Mostra stato, IA, titolare e blocchi della issue.", "Show issue status, AI adapter, owner and blockers.", ""),
+    "context": ("[id]", "Elenca i contesti o seleziona quello della issue. Solo l'Assignee titolare può selezionarlo; un conflitto nelle evidenze richiede riconciliazione.", "List contexts or select the issue context. Only the owning Assignee may select it; conflicting evidence needs reconciliation.", ""),
+    "take": ("", "Chiede il controllo della conversazione. Il titolare può opporsi entro 10 secondi; il lavoro attivo termina prima del passaggio.", "Request conversation ownership. The owner has 10 seconds to oppose; active work finishes before handoff.", ""),
+    "oppose": ("", "Il titolare rifiuta il passaggio di controllo pendente.", "The owner rejects a pending handoff.", ""),
+    "stop": ("", "Richiede l'interruzione del lavoro. Può essere necessaria una verifica di recovery prima di riprendere.", "Request cancellation of active work. Recovery checks may be needed before resuming.", ""),
+    "approve": ("<reference>", "Approva lo specifico effetto remoto pendente usando il riferimento mostrato dal bot.", "Approve a specific pending remote effect using the reference shown by the bot.", "<reference>"),
+    "revoke": ("<reference>", "Revoca l'autorizzazione dell'effetto remoto indicato.", "Revoke authorization for the specified remote effect.", "<reference>"),
+    "language": ("en|it", "Imposta la lingua di questa conversazione.", "Set this conversation's language.", "it"),
+    "skill": ("recipe|cmd [name]", "Elenca o cerca recipe e comandi del catalogo. Per eseguire una skill usa il suo nome come comando; la issue viene dal thread.", "List or search catalog recipes and commands. Execute a skill by using its name as a command; the issue comes from the thread.", "recipe"),
+    "rebase-branch": ("", "Riprende una pausa per rebase del profilo supervised-branch-only, richiedendo rebase e ripubblicazione del branch. Non richiede una PR; restano i controlli sugli effetti remoti.", "Resume a supervised-branch-only rebase pause, requesting rebase and branch republication. Does not request a PR; remote-effect checks still apply.", ""),
+    "new-issue": ("", "Avvia il dialogo di creazione nel canale padre. Richiede il permesso di creare issue; contesto e conferme vengono richiesti durante il flusso.", "Start issue design in the parent channel. Requires issue creation permission; context and confirmations are requested during the flow.", ""),
+    "help": ("", "Elenca i comandi. Aggiungi --help a un comando per sintassi e dettagli senza eseguirlo.", "List commands. Append --help to a command for syntax and details without executing it.", ""),
+}
+
+
+def command_help(name: str, *, language: str, prefix: str) -> str:
+    syntax, italian, english, example = COMMAND_HELP[name]
+    invocation = f"{prefix}{name}" + (f" {syntax}" if syntax else "")
+    sample = f"{prefix}{name}" + (f" {example}" if example else "")
+    return f"{invocation}\n\n{italian if language == 'it' else english}\n\n{'Esempio' if language == 'it' else 'Example'}: {sample}"

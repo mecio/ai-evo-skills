@@ -102,3 +102,5 @@ For a `waiting` activity event, use the existing `work activity note` command wi
 ```
 
 The report includes `local_event`, `publisher_configured`, `publisher_lock_held`, `activity_muted`, `delivery`, and `message_id`. `confirmed` means the local publisher state records that exact event and its Discord message ID. `local_only`, `pending_confirmation`, `skipped_or_unknown`, and `not_individually_confirmed` do not prove delivery. A configured publisher or a held process lock does not prove delivery either. This command only inspects local evidence; it does not query Discord. Event IDs are scoped to sessions; pass `--session` if an ID occurs in multiple sessions.
+
+Conversation consent uses source `conversation` and can record state `awaiting-goal` with `goal: null`. This is not an enabled delegation and passes no phase/effect gate. An explicit run selects the goal atomically via `set_enabled(..., source="conversation", goal=..., activate_pending=True)`; activation cannot revive disabled or stale consent. Existing CLI calls still require a goal when enabling. Existing legacy records with no goal still require explicit migration.

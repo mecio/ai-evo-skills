@@ -24,6 +24,9 @@ _CREATE_TEXT = re.compile(
     r"\b(?:autorizzo|confermo|approve)\b.{0,80}\b(?:creazione|creare|create)\b.{0,80}\bissue\b"
     r"|\b(?:crea|create)\b.{0,40}\bissue\b", re.IGNORECASE)
 _NEGATION = re.compile(r"\b(?:non|no|nega|annulla|cancel)\b", re.IGNORECASE)
+from .conversation_help import COMMAND_HELP, command_help
+
+
 _TRIGGER = re.compile(r"(?:/new-issue\b|\b(?:crea|create|apr[io])\s+(?:una?\s+)?issue\b)", re.IGNORECASE)
 _STAGES = {"question", "draft-review", "creation-approval", "ready", "cancelled"}
 
@@ -116,6 +119,13 @@ class IssueCreationService:
         if not identities.can_create(developer):
             return ([self._reply(message, "Non sei autorizzato a creare issue da questo canale.")]
                     if _TRIGGER.search(message.text) else [])
+        if message.text.endswith(" --help"):
+            name = message.text.split()[0].removeprefix("/")
+            if name in COMMAND_HELP:
+                return [self._reply(message, command_help(
+                    name, language=message.language,
+                    prefix="!" if message.channel.adapter == "discord" else "/"))]
+            return [self._reply(message, "Unknown command; use !help.")]
         _private_directory(self.root)
         legacy_key = hashlib.sha256(f"{repository}:{developer.developer_id}".encode()).hexdigest()[:32]
         key = hashlib.sha256(

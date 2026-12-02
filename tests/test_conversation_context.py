@@ -162,6 +162,7 @@ else:
         self.assertTrue(agent.run.call_args.kwargs["conversation_required"])
 
     def test_discord_branch_only_run_requires_context_before_ai(self) -> None:
+        (self.project / ".ai-evo").mkdir()
         private = self.root / "conversations"
         private.mkdir(mode=0o700, exist_ok=True)
         identities = private / "identities.json"

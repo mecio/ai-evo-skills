@@ -18,6 +18,33 @@ from ai_evo_skills.remote_effects import RemoteEffectGate
 
 
 class AutopilotTest(unittest.TestCase):
+    def test_conversation_consent_requires_goal_and_does_not_survive_revocation_or_attempt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            (root / ".ai-evo-work").mkdir()
+            pending = set_enabled(root, 42, True, source="conversation")
+            self.assertEqual("awaiting-goal", pending["reason"])
+            self.assertFalse(pending["enabled"])
+            self.assertFalse(phase_status(root, 42, "attempt-01")["ready"])
+            self.assertEqual(pending["decision_id"], set_enabled(root, 42, True, source="conversation")["decision_id"])
+            set_enabled(root, 42, False, source="conversation")
+            self.assertFalse(set_enabled(root, 42, True, source="conversation", goal="draft-pr",
+                                         activate_pending=True)["enabled"])
+            set_enabled(root, 42, True, source="conversation")
+            result = set_enabled(root, 42, True, source="conversation", goal="draft-pr", activate_pending=True)
+            self.assertTrue(result["enabled"])
+            self.assertEqual("draft-pr", result["goal"])
+            with self.assertRaisesRegex(AutopilotDenied, "goal_conflict"):
+                set_enabled(root, 42, True, source="conversation", goal="branch-only", activate_pending=True)
+            set_enabled(root, 42, False, source="conversation")
+            self.assertEqual("draft-pr", set_enabled(root, 42, True, source="conversation")["goal"])
+            (root / ".ai-evo-work/issue-42/attempt-02").mkdir()
+            result = set_enabled(root, 42, True, source="conversation", goal="draft-pr", activate_pending=True)
+            self.assertFalse(result["enabled"])
+            self.assertEqual("stale_attempt", result["reason"])
+
     def test_goal_persists_and_is_bound_to_attempt(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
