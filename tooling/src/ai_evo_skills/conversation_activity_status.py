@@ -62,11 +62,11 @@ def _supervisor_status(root: Path, issue: int, language: str) -> tuple[str | Non
         if english:
             reason = "execution timed out" if timed_out else "turn stopped or crashed"
             line = f"- 🔴 Supervisor: interrupted ({reason}){when_label}{profile_label}."
-            action = "- 🟡 Next: inspect local changes and reconcile the incomplete recipe before another /run."
+            action = "- 🟡 Next: use /resume to check and continue the interrupted recipe without discarding local changes."
         else:
             reason = "timeout dell'esecuzione" if timed_out else "turno fermato o terminato in errore"
             line = f"- 🔴 Supervisor: interrotto ({reason}){when_label}{profile_label}."
-            action = "- 🟡 Prossimo passo: controlla le modifiche locali e riconcilia la recipe incompleta prima di un altro /run."
+            action = "- 🟡 Prossimo passo: usa /resume per verificare e continuare la recipe interrotta senza scartare modifiche locali."
         return status, line + "\n" + action
     label = ({"active": "active", "released": "paused", "completed": "completed"} if english else
              {"active": "attivo", "released": "in pausa", "completed": "completato"})[status]

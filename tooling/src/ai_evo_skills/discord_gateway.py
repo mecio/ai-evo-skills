@@ -72,7 +72,7 @@ class DiscordGatewayBridge:
         try:
             message = normalize_discord_message(raw, parent_id=self.parent_id,
                                                 guild_id=self.guild_id, bot_user_id=self.bot_user_id)
-            if (message is None or message.text not in {"/rebase-branch", "/run"}
+            if (message is None or message.text not in {"/rebase-branch", "/run", "/resume"}
                     and not message.text.startswith("/run ")
                     and not _is_direct_skill_request(message.text)):
                 return None
@@ -81,10 +81,13 @@ class DiscordGatewayBridge:
         except (ConversationError, OSError):
             return None
         rebase = message.text == "/rebase-branch"
-        skill = not rebase and message.text != "/run" and not message.text.startswith("/run ")
-        label = "rebase" if rebase else "skill" if skill else "run"
+        resume = message.text == "/resume"
+        skill = not rebase and not resume and message.text != "/run" and not message.text.startswith("/run ")
+        label = "rebase" if rebase else "resume" if resume else "skill" if skill else "run"
         body = ("Richiesta di rebase e ripubblicazione del branch ricevuta. Verifico autorizzazioni e contesto; "
                 "seguirà l'esito del turno o un errore." if rebase else
+                "Richiesta di ripresa ricevuta. Verifico l'assegnazione interrotta e il contesto; "
+                "seguirà l'esito del turno o un errore." if resume else
                 "Richiesta di esecuzione della skill ricevuta. Verifico autorizzazioni e contesto; "
                 "seguirà l'esito del turno o un errore." if skill else
                 "Richiesta di lavorazione ricevuta. Verifico autorizzazioni e contesto; "
@@ -409,7 +412,7 @@ class DiscordGatewayBridge:
                         await asyncio.to_thread(self.sink.send, acknowledgement)
                 except (ConversationError, DiscordClientError, OSError):
                     pass
-            elif (command_text in {"/run", "/rebase-branch"}
+            elif (command_text in {"/run", "/rebase-branch", "/resume"}
                   or command_text.startswith("/run ")
                   or _is_direct_skill_request(command_text)):
                 try:

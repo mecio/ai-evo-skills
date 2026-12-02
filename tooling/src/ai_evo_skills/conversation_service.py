@@ -250,6 +250,46 @@ class ConversationService:
         except (OSError, ValueError, UnicodeError, KeyError):
             return None
 
+    @staticmethod
+    def _interrupted_supervisor_profile(store: IssueConversationStore) -> str:
+        """Accept only the current, consistent interrupted assignment for an explicit resume."""
+        root = store.issue_root / "supervisor"
+
+        def read(path: Path) -> dict[str, Any]:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+                raise ValueError("unsafe supervisor record")
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(value, dict) or value.get("schema_version") != 1:
+                raise ValueError("invalid supervisor record")
+            return value
+
+        if store.issue_root.is_symlink() or root.is_symlink() or (root / "runs").is_symlink():
+            raise ConversationError("L'assegnazione del supervisor non è verificabile.")
+        try:
+            state = read(root / "state.json")
+            assignment_id = state.get("current_assignment")
+            profile = state.get("profile")
+            if (state.get("issue") != store.issue or state.get("status") != "interrupted"
+                    or not isinstance(assignment_id, str)
+                    or re.fullmatch(r"run-[0-9]{3,}", assignment_id) is None
+                    or profile not in {"supervised-local", "supervised-branch-only", "supervised-draft-prs"}):
+                raise ValueError("no interrupted supervisor")
+            run_root = root / "runs" / assignment_id
+            if run_root.is_symlink():
+                raise ValueError("unsafe supervisor run")
+            assignment = read(run_root / "assignment.json")
+            run = read(run_root / "run.json")
+            if (assignment.get("issue") != store.issue or assignment.get("assignment_id") != assignment_id
+                    or assignment.get("status") != "interrupted" or assignment.get("profile") != profile
+                    or assignment.get("supervisor") != state.get("supervisor")
+                    or not isinstance(assignment.get("turn_id"), str) or not assignment["turn_id"]
+                    or run.get("assignment_id") != assignment_id or run.get("status") != "interrupted"):
+                raise ValueError("inconsistent interrupted assignment")
+            return profile
+        except (OSError, ValueError, UnicodeError) as exc:
+            raise ConversationError("Non risulta un'assegnazione interrotta e coerente per questa issue.") from exc
+
     def signal_stop(self, binding: IssueBinding, message: InboundMessage) -> str:
         """Urgent, authorization-checked cancellation while a worker is busy."""
         if message.text != "/stop" or binding.adapter != message.channel.adapter:
@@ -499,14 +539,14 @@ class ConversationService:
         if command and command.name == "help":
             if message.language == "it":
                 text = ("Comandi: /status, /context [id], "
-                        "/run [supervised-local|supervised-draft-prs|supervised-branch-only], "
+                        "/run [supervised-local|supervised-draft-prs|supervised-branch-only], /resume, "
                         "/rebase-branch, "
                         "/take, /oppose, /stop, /approve <riferimento>, "
                         "/revoke <riferimento>, /language en|it, "
                         "/autopilot enable|disable|status, /skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help. Aggiungi --help a un comando per i dettagli.")
             else:
                 text = ("Commands: /status, /context [id], "
-                        "/run [supervised-local|supervised-draft-prs|supervised-branch-only], "
+                        "/run [supervised-local|supervised-draft-prs|supervised-branch-only], /resume, "
                         "/rebase-branch, "
                         "/take, /oppose, /stop, /approve <reference>, "
                         "/revoke <reference>, /language en|it, "
@@ -689,6 +729,16 @@ class ConversationService:
         if command and command.name == "run":
             return self._supervise(store, binding, message, developer.developer_id,
                                    command.argument or "supervised-local")
+        if command and command.name == "resume":
+            if store.snapshot()["active_work"] is not None:
+                return self._reply(message, "error", "Un turno della issue è ancora attivo; usa /status.")
+            if store.cancel_request() is not None:
+                return self._reply(message, "error", "La richiesta di stop richiede recovery prima di /resume.")
+            if store.get_pending() is not None:
+                return self._reply(message, "error", "Rispondi alla domanda pendente prima di /resume.")
+            profile = self._interrupted_supervisor_profile(store)
+            return self._supervise(store, binding, message, developer.developer_id, profile,
+                                   requested_action="resume-interrupted-implementation")
         if command and command.name == "rebase-branch":
             pause = self._last_supervisor_pause(store)
             if (pause is None or pause["event_type"] != "handoff"

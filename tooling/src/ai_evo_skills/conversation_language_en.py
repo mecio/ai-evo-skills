@@ -61,6 +61,8 @@ EXACT = {
         "Skill request received. I will check authorization and context; a result or error will follow.",
     "Richiesta di rebase e ripubblicazione del branch ricevuta. Verifico autorizzazioni e contesto; seguirà l'esito del turno o un errore.":
         "Rebase and branch republication request received. I will check authorization and context; a result or error will follow.",
+    "Richiesta di ripresa ricevuta. Verifico l'assegnazione interrotta e il contesto; seguirà l'esito del turno o un errore.":
+        "Resume request received. I will check the interrupted assignment and context; a result or error will follow.",
     "Il catalogo delle skill non è configurato.": "The skill catalog is not configured.",
     "La scelta del contesto non è configurata.": "Context selection is not configured.",
     "Solo l'Assignee titolare può scegliere il contesto.":

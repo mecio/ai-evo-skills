@@ -129,14 +129,89 @@ class ConversationCoreTest(unittest.TestCase):
         italian = workflow_status(self.root, 42, "it")
         self.assertIn("Workflow: interrotto durante implement_issue", italian)
         self.assertIn("Supervisor: interrotto (timeout dell'esecuzione) alle 2026-12-02T21:53:01Z", italian)
-        self.assertIn("controlla le modifiche locali", italian)
+        self.assertIn("usa /resume per verificare e continuare", italian)
         self.assertNotIn("secret details", italian)
         english = workflow_status(self.root, 42, "en")
         self.assertIn("Workflow: interrupted during implement_issue", english)
         self.assertIn("Supervisor: interrupted (execution timed out) at 2026-12-02T21:53:01Z", english)
+        self.assertIn("use /resume to check and continue", english)
 
         diagnostic.unlink()
         self.assertIn("turno fermato o terminato in errore", workflow_status(self.root, 42, "it"))
+
+    def test_resume_delegates_only_consistent_interrupted_assignment(self) -> None:
+        worklog = self.root / "issue-42"
+        (worklog / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        identity_dir = self.root / "conversations"
+        identity_dir.mkdir(mode=0o700)
+        identities = identity_dir / "identities.json"
+        identities.write_text(json.dumps({"schema_version": 1, "identities": [{
+            "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
+            "git_emails": [], "git_names": [], "external_accounts": [
+                {"adapter": "discord", "external_user_id": "user-1"}],
+            "role": "developer", "enabled": True, "can_create_issue": False,
+            "repository_allowlist": ["owner/repo"]}]}))
+        identities.chmod(0o600)
+
+        class Agent:
+            def __init__(self):
+                self.calls = []
+
+            def run(self, turn_id, command, adapter, inputs, artifacts, **options):
+                self.calls.append((command, inputs))
+                return {"status": "incomplete", "issue": 42, "profile": inputs["profile"],
+                        "reason": "Recovery checkpoint saved.", "missing_inputs": []}
+
+        agent = Agent()
+        service = ConversationService(self.root, identities,
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        binding = IssueBinding(42, worklog, "discord", "thread-1")
+        channel = ChannelRef("discord", "thread-1")
+
+        def send(message_id, content, user="user-1"):
+            return service.handle(binding, InboundMessage(
+                channel, message_id, user, discord_command_text(content), NOW.isoformat()))[0]
+
+        self.assertEqual("resume", parse_command("/resume").name)
+        self.assertEqual("/resume", discord_command_text("!resume"))
+        self.assertEqual("error", send("no-assignment", "!resume").kind)
+        self.assertEqual([], agent.calls)
+
+        run_root = worklog / "supervisor/runs/run-002"
+        run_root.mkdir(parents=True)
+        state = {"schema_version": 1, "issue": 42, "status": "interrupted",
+                 "current_assignment": "run-002", "profile": "supervised-draft-prs",
+                 "supervisor": "conversation:discord:alice:old-turn"}
+        assignment = {"schema_version": 1, "issue": 42, "assignment_id": "run-002",
+                      "status": "interrupted", "profile": "supervised-draft-prs",
+                      "supervisor": state["supervisor"], "turn_id": "old-turn"}
+        (worklog / "supervisor/state.json").write_text(json.dumps(state))
+        assignment_path = run_root / "assignment.json"
+        assignment_path.write_text(json.dumps(assignment))
+        (run_root / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-002", "status": "interrupted"}))
+        self.assertEqual("error", send("other-channel", "!resume", "user-unknown").kind)
+        assignment["profile"] = "supervised-local"
+        assignment_path.write_text(json.dumps(assignment))
+        self.assertEqual("error", send("wrong-profile", "!resume").kind)
+        self.assertEqual([], agent.calls)
+        assignment["profile"] = "supervised-draft-prs"
+        assignment_path.write_text(json.dumps(assignment))
+
+        response = send("resume", "!resume")
+        self.assertEqual("workflow_result", response.kind)
+        self.assertEqual("Recovery checkpoint saved.", response.text)
+        self.assertEqual("supervise", agent.calls[0][0])
+        self.assertEqual("supervised-draft-prs", agent.calls[0][1]["profile"])
+        self.assertEqual("resume-interrupted-implementation", agent.calls[0][1]["requested_action"])
+        self.assertEqual("42", agent.calls[0][1]["issue"])
+        self.assertIsNone(self.store.snapshot()["active_work"])
+        self.store.set_pending({"schema_version": 1, "issue": 42, "kind": "supervisor_input",
+                                "profile": "supervised-draft-prs", "missing_inputs": ["branch"],
+                                "question_at": NOW.isoformat()})
+        self.assertEqual("error", send("resume-pending", "!resume").kind)
+        self.assertEqual(1, len(agent.calls))
 
     def test_owner_persists_and_transfer_requires_request_and_ten_seconds(self) -> None:
         self.assertEqual("cli", self.store.initialize_owner("cli")["owner_channel"])
@@ -665,6 +740,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("/run [supervised-local|supervised-draft-prs|supervised-branch-only]",
                       send("msg-help-branch", "/help")[0].text)
         self.assertIn("/rebase-branch", send("msg-help-rebase", "/help")[0].text)
+        self.assertIn("/resume", send("msg-help-resume", "/help")[0].text)
         self.assertEqual("Lingua impostata su it per questa conversazione.",
                          send("msg-language", "/language it")[0].text)
         self.assertIn("IA del dialogo: codex", send("msg-status-it", "/status")[0].text)
@@ -1247,6 +1323,10 @@ else:
         self.assertIsNotNone(rebase_ack)
         self.assertIn("Rebase and branch republication request received", rebase_ack.text)
         self.assertNotEqual(acknowledgment.idempotency_key, rebase_ack.idempotency_key)
+        resume_ack = bridge.run_acknowledgement({**run_raw, "content": "!resume"})
+        self.assertIsNotNone(resume_ack)
+        self.assertIn("Resume request received", resume_ack.text)
+        self.assertNotEqual(acknowledgment.idempotency_key, resume_ack.idempotency_key)
         self.assertIsNone(bridge.run_acknowledgement({**run_raw, "author": {
             "id": "66666666666666666", "bot": True}}))
         recovered = bridge.recover()
