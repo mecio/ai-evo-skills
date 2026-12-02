@@ -697,6 +697,15 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual(first, sink.send(message))
         self.assertEqual(len(first.message_ids), client.posts)
 
+    def test_discord_sink_keeps_short_paragraphs_together(self) -> None:
+        cards = [f"**S{number}** " + "dettaglio " * 24 for number in range(1, 16)]
+        message = OutboundMessage(ChannelRef("discord", "12345678901234567"), "command_result",
+                                  "\n\n".join(cards), "turn-2", "reply-2")
+        parts = render_parts(message)
+        self.assertGreater(len(parts), 1)
+        for card in cards:
+            self.assertTrue(any(card.strip() in content for content, _ in parts), card[:10])
+
     def test_discord_reconciliation_ignores_user_spoofed_marker(self) -> None:
         client = DiscordRestClient("test-token")
         thread = "33333333333333333"

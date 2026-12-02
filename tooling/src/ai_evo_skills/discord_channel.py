@@ -70,7 +70,11 @@ def render_parts(message: OutboundMessage) -> list[tuple[str, str]]:
         if len(text) <= width:
             pieces.append(text)
             break
-        cut = max(text.rfind("\n", 0, width), text.rfind(" ", 0, width))
+        cut = text.rfind("\n\n", 0, width)
+        if cut >= width // 2:
+            cut += 1
+        else:
+            cut = max(text.rfind("\n", 0, width), text.rfind(" ", 0, width))
         if cut < width // 2:
             cut = width
         pieces.append(text[:cut].rstrip())
