@@ -352,6 +352,13 @@ class ConversationService:
             message = replace(message, language=command.argument or "en")
             return self._reply(message, "command_result", f"Language set to {command.argument} for this conversation.")
         if command and command.name == "skill":
+            if command.argument is None:
+                prefix = "!" if message.channel.adapter == "discord" else "/"
+                guidance = (f"Usa {prefix}skill recipe per elencare le recipe o "
+                            f"{prefix}skill cmd per elencare i comandi." if message.language == "it" else
+                            f"Use {prefix}skill recipe to list recipes or "
+                            f"{prefix}skill cmd to list commands.")
+                return self._reply(message, "command_result", guidance)
             if self.contexts is None:
                 return self._reply(message, "error", "Il catalogo delle skill non è configurato.")
             kind, _, query = (command.argument or "").partition(" ")

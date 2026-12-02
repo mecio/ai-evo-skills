@@ -24,6 +24,8 @@ def parse_command(text: str) -> LocalCommand | None:
     if text in {"/status", "/stop", "/take", "/help", "/oppose", "/context",
                 "/rebase-branch"}:
         return LocalCommand(text[1:])
+    if text == "/skill":
+        return LocalCommand("skill")
     if text.startswith("/skill"):
         match = re.fullmatch(r"/skill (recipe|cmd)(?: ([A-Za-z0-9][A-Za-z0-9_-]{0,63}))?", text)
         if match is None:

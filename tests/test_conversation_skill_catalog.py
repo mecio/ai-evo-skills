@@ -45,8 +45,10 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.assertEqual(["demo-cmd-resume-work"], project_skill_names(self.project, "cmd"))
 
         self.assertEqual("recipe resume", parse_command("/skill recipe resume").argument)
+        self.assertIsNone(parse_command("/skill").argument)
+        self.assertEqual("/skill", discord_command_text("!skill"))
         self.assertEqual("/skill recipe resume", discord_command_text("!skill recipe resume"))
-        for invalid in ("/skill", "/skill command", "/skill recipe two words"):
+        for invalid in ("/skill command", "/skill recipe two words"):
             with self.subTest(invalid=invalid), self.assertRaises(ConversationError):
                 parse_command(invalid)
 
@@ -59,6 +61,13 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.assertEqual("command_result", response.kind)
         self.assertIn("demo-recipe-resume-work", response.text)
         self.assertNotIn("demo-recipe-build-work", response.text)
+        guidance = service._handle_authorized(None, None,
+                                              InboundMessage(ChannelRef("discord", "thread-42"),
+                                                             "message-2", "user-1", "/skill",
+                                                             "2026-11-30T12:00:00Z"), {}, None, None)
+        self.assertEqual("command_result", guidance.kind)
+        self.assertIn("!skill recipe", guidance.text)
+        self.assertIn("!skill cmd", guidance.text)
 
     def test_rejects_symlinked_skill_entry(self) -> None:
         source = self.add_skill("catalog/recipes", "demo-recipe-source", "recipe")
