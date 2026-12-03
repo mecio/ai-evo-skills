@@ -208,6 +208,17 @@ class ConversationService:
                 f"Reply with the value alone or `{missing[0]}=<value>`, without a `!` prefix.")
 
     @staticmethod
+    def _workspace_actions(decision_id: str, language: str) -> tuple[dict[str, str], ...]:
+        return (
+            {"label": "Worktree separata" if language == "it" else "Separate worktree",
+             "command": f"!choose {decision_id} isolated"},
+            {"label": "Checkout corrente" if language == "it" else "Current checkout",
+             "command": f"!choose {decision_id} current"},
+            {"label": "Discutiamone" if language == "it" else "Discuss",
+             "command": f"!discuss-choice {decision_id}"},
+        )
+
+    @staticmethod
     def _last_supervisor_pause(store: IssueConversationStore) -> dict[str, Any] | None:
         """Read the latest released supervisor pause as an advisory, never as effect authority."""
         root = store.issue_root / "supervisor"
@@ -904,6 +915,10 @@ class ConversationService:
                         label = "Blocco: mancano" if message.language == "it" else "Blocked: missing"
                         summary += f" {label} {', '.join(str(item) for item in missing)}."
                         summary += "\n\n" + self._input_hint([str(item) for item in missing], message.language)
+                        if (missing == ["workspace_mode"] and message.channel.adapter == "discord"
+                                and is_assignee and owner == message.channel.channel_key
+                                and isinstance(pending_input.get("decision_id"), str)):
+                            status_actions = self._workspace_actions(pending_input["decision_id"], message.language)
                 else:
                     pause = self._last_supervisor_pause(store)
                     if pause is not None:
@@ -1011,9 +1026,24 @@ class ConversationService:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
         if command and command.name in {"choose", "discuss-choice"}:
+            pending_input = store.get_pending()
+            question_id = command.argument.split(" ", 1)[0] if command.argument else ""
+            if (isinstance(pending_input, dict) and pending_input.get("kind") == "supervisor_input"
+                    and pending_input.get("missing_inputs") == ["workspace_mode"]
+                    and pending_input.get("decision_id") == question_id):
+                if command.name == "discuss-choice":
+                    discussion = replace(message, text=(
+                        "Spiega le differenze tra workspace_mode=isolated e workspace_mode=current "
+                        "per questa issue. Non scegliere e non eseguire operazioni."))
+                    return self._discuss(store, binding, discussion, developer.developer_id,
+                                         metadata["repository"], may_operate=False, inquiry_only=True)
+                option_id = command.argument.split(" ", 1)[1]
+                if option_id not in {"isolated", "current"}:
+                    return self._reply(message, "error", "Opzione non valida per la domanda corrente.")
+                return self._supervise(store, binding, message, developer.developer_id,
+                                       pending_input["profile"], {"workspace_mode": option_id})
             notice = store.supervisor_notice()
             request = notice.get("decision_request") if notice and notice.get("waiting") else None
-            question_id = command.argument.split(" ", 1)[0] if command.argument else ""
             if (not isinstance(request, dict) or request.get("id") != question_id
                     or notice.get("attempt") != _attempt(store.issue_root)):
                 return self._reply(message, "error", "Questa domanda non è più attiva. Usa !status per quella corrente.")
@@ -1305,15 +1335,19 @@ class ConversationService:
             if not isinstance(missing, list) or not missing or any(not isinstance(item, str) for item in missing):
                 raise ConversationError("supervisor returned invalid missing inputs")
             store.set_supervisor_notice("", waiting=False)
+            decision_id = uuid.uuid4().hex[:16] if missing == ["workspace_mode"] else None
             store.set_pending({"schema_version": 1, "issue": binding.issue, "kind": "supervisor_input",
                                "profile": profile, "missing_inputs": missing,
-                               "question_at": datetime.now(timezone.utc).isoformat()})
+                               "question_at": datetime.now(timezone.utc).isoformat(),
+                               **({"decision_id": decision_id} if decision_id else {})})
             hint = self._input_hint(missing, message.language)
             if missing == ["workspace_mode"]:
                 text = hint + "\n\n" + reason
             else:
                 text = f"{reason}\n\nDati richiesti: {', '.join(missing)}.\n\n" + hint
-            return self._reply(message, "input_request", text)
+            actions = (self._workspace_actions(decision_id, message.language)
+                       if decision_id and message.channel.adapter == "discord" else ())
+            return self._reply(message, "input_request", text, actions=actions)
         if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs",
                           "completed-branch-only", "handoff-required", "blocked",
                           "incomplete", "policy-violation"}:

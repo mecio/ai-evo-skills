@@ -700,6 +700,24 @@ class ConversationCoreTest(unittest.TestCase):
             self.assertTrue(reply.text.startswith("**"))
             self.assertIn("\n\n- `isolated`:", reply.text)
             self.assertIn("\n- `current`:", reply.text)
+            self.assertEqual(3, len(reply.actions))
+            self.assertEqual("Discutiamone" if language == "it" else "Discuss",
+                             reply.actions[-1]["label"])
+            choice = InboundMessage(channel, "button-choice", "alice",
+                                    discord_command_text(reply.actions[0]["command"]),
+                                    (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(),
+                                    language=language)
+            with patch.object(service, "_supervise", return_value="resumed") as resume:
+                self.assertEqual("resumed", service._handle_authorized(
+                    self.store, binding, choice, metadata, identities, developer))
+            self.assertEqual({"workspace_mode": "isolated"}, resume.call_args.args[-1])
+            discuss = InboundMessage(channel, "button-discuss", "alice",
+                                     discord_command_text(reply.actions[-1]["command"]),
+                                     choice.received_at, language=language)
+            with patch.object(service, "_discuss", return_value="explained") as explanation:
+                self.assertEqual("explained", service._handle_authorized(
+                    self.store, binding, discuss, metadata, identities, developer))
+            self.assertTrue(explanation.call_args.kwargs["inquiry_only"])
             for answer in ("isolated", "workspace_mode=isolated"):
                 message = InboundMessage(channel, answer, "alice", answer,
                     (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(), language=language)
@@ -710,6 +728,11 @@ class ConversationCoreTest(unittest.TestCase):
             status_message = InboundMessage(channel, "status", "alice", "/status", NOW.isoformat(), language=language)
             reply = service._handle_authorized(self.store, binding, status_message, metadata, identities, developer)
             self.assertIn("`workspace_mode=isolated`", reply.text)
+            self.assertEqual(3, len(reply.actions))
+            self.store.set_pending(None)
+            stale = service._handle_authorized(self.store, binding, choice, metadata, identities, developer)
+            self.assertEqual("error", stale.kind)
+            self.assertIn("non è più attiva", stale.text)
 
     def test_questions_are_purple_without_turning_handoffs_into_pending_inputs(self):
         from unittest.mock import Mock
