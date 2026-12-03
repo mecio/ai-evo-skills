@@ -29,7 +29,7 @@ from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
-from .conversation_help import COMMAND_HELP, command_help, command_list
+from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
 from .conversation_progress import _turn_process, detailed_progress, station_progress
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
@@ -1071,11 +1071,24 @@ class ConversationService:
     def _invoke_project_skill(self, store: IssueConversationStore, binding: IssueBinding,
                               message: InboundMessage, actor: str, name: str) -> OutboundMessage:
         if self.contexts is None:
+            suggestion = suggested_command(name)
+            if suggestion is not None:
+                lead = ("Comando o skill non trovata" if message.language == "it" else
+                        "Command or skill not found")
+                hint = ("Intendevi" if message.language == "it" else "Did you mean")
+                raise ConversationError(f"{lead}: {name}. {hint} /{suggestion}?")
             raise ConversationError("Il catalogo delle skill non è configurato.")
         matches = [kind for kind in ("recipe", "cmd")
                    if name in project_skill_names(self.contexts.project, kind, name)]
         if not matches:
-            raise ConversationError(f"Skill del progetto non trovata: {name}.")
+            suggestion = suggested_command(name)
+            if suggestion is not None:
+                lead = ("Comando o skill non trovata" if message.language == "it" else
+                        "Command or skill not found")
+                hint = ("Intendevi" if message.language == "it" else "Did you mean")
+                raise ConversationError(f"{lead}: {name}. {hint} /{suggestion}?")
+            raise ConversationError((f"Skill del progetto non trovata: {name}." if message.language == "it" else
+                                     f"Project skill not found: {name}."))
         if len(matches) != 1:
             raise ConversationError(f"Nome skill ambiguo: {name}.")
         selected = self.contexts.bound_issue(binding.issue)

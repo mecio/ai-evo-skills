@@ -1,6 +1,7 @@
 """Issue-scoped ownership and identity checks shared by CLI and external channels."""
 from __future__ import annotations
 
+import asyncio
 import json
 import hashlib
 import os
@@ -1010,6 +1011,15 @@ class ConversationCoreTest(unittest.TestCase):
                                                           "2026-11-30T12:00:00Z"))
 
         from ai_evo_skills.conversation_help import COMMAND_HELP
+        typo = send("typo-progress", discord_command_text("!pregress"))[0]
+        self.assertEqual("error", typo.kind)
+        self.assertIn("Did you mean /progress?", typo.text)
+        self.assertIn("!progress?", render_parts(typo)[0][0])
+        self.store.set_language(channel, "it")
+        self.assertIn("Intendevi /progress?",
+                      send("typo-progress-it", discord_command_text("!pregress"))[0].text)
+        self.store.set_language(channel, "en")
+        self.assertFalse(agent.calls)
         before = self.store.snapshot()
         for name in COMMAND_HELP:
             with self.subTest(help=name):
@@ -1666,6 +1676,31 @@ else:
         self.assertEqual(2, service.queue_snapshots[-1]["total"])
         self.assertEqual(later["id"], self.store.inbound_cursor("discord", thread))
         self.assertEqual([], bridge.recover())
+
+    def test_gateway_distinguishes_unknown_commands_from_catalog_skills(self) -> None:
+        from types import SimpleNamespace
+
+        service = SimpleNamespace(contexts=SimpleNamespace(project=self.root), config=None)
+        bridge = DiscordGatewayBridge(self.root, "22222222222222222", "11111111111111111",
+                                      object(), service)
+        def names(_project, kind, query):
+            return ["valid-skill"] if kind == "cmd" and query == "valid-skill" else []
+
+        with patch("ai_evo_skills.discord_gateway.project_skill_names", side_effect=names):
+            self.assertTrue(bridge.unknown_project_skill("/pregress"))
+            self.assertFalse(bridge.unknown_project_skill("/valid-skill"))
+            self.assertFalse(bridge.unknown_project_skill("/progress"))
+
+        async def immediately(callback, *args, **kwargs):
+            return callback(*args, **kwargs)
+
+        raw = {"content": "!pregress", "channel_id": "33333333333333333"}
+        with (patch("ai_evo_skills.discord_gateway.asyncio.to_thread", side_effect=immediately),
+              patch.object(bridge, "unknown_project_skill", return_value=True),
+              patch.object(bridge, "process_raw") as process):
+            self.assertTrue(asyncio.run(bridge._answer_unknown_project_skill(raw, "/pregress")))
+            process.assert_called_once_with(raw, advance_cursor=False)
+            self.assertFalse(asyncio.run(bridge._answer_unknown_project_skill(raw, "/progress")))
 
     def test_gateway_routes_questions_during_work_to_read_only_turn(self) -> None:
         parent, thread, guild = ("22222222222222222", "33333333333333333", "11111111111111111")

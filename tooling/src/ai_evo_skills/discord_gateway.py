@@ -9,6 +9,7 @@ from typing import Any
 from .conversation_binding import resolve_discord_thread
 from .conversation_models import ChannelRef, ConversationError, OutboundMessage
 from .conversation_service import ConversationService
+from .conversation_skill_catalog import project_skill_names
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_channel import DiscordConversationSink, discord_command_text, normalize_discord_message
@@ -51,6 +52,32 @@ class DiscordGatewayBridge:
                          if getattr(getattr(service, "config", None), "creation_step_command", None)
                          else None)
         self.parent_cursor_path = worklog_root / "conversations" / "creation" / "parent-cursor.json"
+
+    def unknown_project_skill(self, text: str) -> bool:
+        """Check whether an apparent direct skill name is absent from the catalog."""
+        command = parse_command(text)
+        if command is None or command.name != "project-skill":
+            return False
+        contexts = getattr(self.service, "contexts", None)
+        if contexts is None:
+            return True
+        name = command.argument or ""
+        try:
+            return not any(name in project_skill_names(contexts.project, kind, name)
+                           for kind in ("recipe", "cmd"))
+        except (ConversationError, OSError):
+            return False  # Catalog failure is reported by the ordered worker.
+
+    async def _answer_unknown_project_skill(self, raw: dict[str, Any], text: str) -> bool:
+        if not _is_direct_skill_request(text):
+            return False
+        if not await asyncio.to_thread(self.unknown_project_skill, text):
+            return False
+        try:
+            await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
+        except (ConversationError, DiscordClientError, OSError):
+            pass  # The ordered worker retries delivery without starting a skill.
+        return True
 
     def queue_snapshot(self, channel_id: str) -> dict[str, Any]:
         """Capture pending messages on the event loop, without exposing message text."""
@@ -457,6 +484,8 @@ class DiscordGatewayBridge:
                         await asyncio.to_thread(self.sink.send, acknowledgement)
                 except (ConversationError, DiscordClientError, OSError):
                     pass
+            elif await self._answer_unknown_project_skill(raw, command_text):
+                pass  # Answered now; ordered replay only advances the durable cursor.
             elif (command_text in {"/run", "/rebase-branch", "/resume"}
                   or command_text.startswith("/run ")
                   or _is_direct_skill_request(command_text)):

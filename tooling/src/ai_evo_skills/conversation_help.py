@@ -1,6 +1,8 @@
 """Static, side-effect-free help for conversation commands."""
 from __future__ import annotations
 
+from difflib import get_close_matches
+
 # Syntax, Italian description, English description, example arguments.
 COMMAND_HELP = {
     "run": ("[supervised-local|supervised-branch-only|supervised-draft-prs]", "Avvia o riprende il workflow. supervised-local: implementazione e review locali (predefinito); supervised-branch-only: anche push dei branch; supervised-draft-prs: anche PR draft. Richiede Assignee titolare e contesto verificato. L'autopilot va abilitato separatamente.", "Start or resume the workflow. supervised-local: local implementation and review (default); supervised-branch-only: also push branches; supervised-draft-prs: also create draft PRs. Requires the owning Assignee and a verified context. Enable autopilot separately.", "supervised-draft-prs"),
@@ -22,6 +24,12 @@ COMMAND_HELP = {
     "new-issue": ("", "Avvia il dialogo di creazione nel canale padre. Richiede il permesso di creare issue; contesto e conferme vengono richiesti durante il flusso.", "Start issue design in the parent channel. Requires issue creation permission; context and confirmations are requested during the flow.", ""),
     "help": ("", "Elenca i comandi. Aggiungi --help a un comando per sintassi e dettagli senza eseguirlo.", "List commands. Append --help to a command for syntax and details without executing it.", ""),
 }
+
+
+def suggested_command(name: str) -> str | None:
+    """Suggest only a close built-in command, never an unverified project skill."""
+    matches = get_close_matches(name, COMMAND_HELP, n=1, cutoff=0.75)
+    return matches[0] if matches else None
 
 
 def command_help(name: str, *, language: str, prefix: str) -> str:
