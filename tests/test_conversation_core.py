@@ -1076,7 +1076,8 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("`!queue` — Show waiting Discord messages", help_text)
         self.assertNotIn("!new-issue", help_text)
         from ai_evo_skills.conversation_help import ISSUE_COMMAND_ORDER
-        self.assertEqual(set(COMMAND_HELP) - {"new-issue"}, set(ISSUE_COMMAND_ORDER))
+        self.assertEqual(set(COMMAND_HELP) - {"new-issue", "issue", "import-issue"},
+                         set(ISSUE_COMMAND_ORDER))
         for name in ISSUE_COMMAND_ORDER:
             self.assertEqual(1, len(re.findall(rf"`!{name}(?:`| )", help_text)))
         self.assertEqual("Lingua impostata su it per questa conversazione.",

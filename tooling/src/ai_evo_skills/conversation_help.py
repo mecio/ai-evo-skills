@@ -21,7 +21,9 @@ COMMAND_HELP = {
     "language": ("en|it", "Imposta la lingua di questa conversazione.", "Set this conversation's language.", "it"),
     "skill": ("recipe|cmd [name]", "Elenca o cerca recipe e comandi del catalogo. Per eseguire una skill usa il suo nome come comando; la issue viene dal thread.", "List or search catalog recipes and commands. Execute a skill by using its name as a command; the issue comes from the thread.", "recipe"),
     "rebase-branch": ("", "Riprende una pausa per rebase del profilo supervised-branch-only, richiedendo rebase e ripubblicazione del branch. Non richiede una PR; restano i controlli sugli effetti remoti.", "Resume a supervised-branch-only rebase pause, requesting rebase and branch republication. Does not request a PR; remote-effect checks still apply.", ""),
-    "new-issue": ("", "Avvia il dialogo di creazione nel canale padre. Richiede il permesso di creare issue; contesto e conferme vengono richiesti durante il flusso.", "Start issue design in the parent channel. Requires issue creation permission; context and confirmations are requested during the flow.", ""),
+    "new-issue": ("", "Avvia il dialogo di creazione nel thread issue-project o nel canale padre. Richiede il permesso di creare issue; contesto e conferme vengono richiesti durante il flusso.", "Start issue design in issue-project or the parent channel. Requires issue creation permission; context and confirmations are requested during the flow.", ""),
+    "issue": ("<number>", "Mostra i dettagli di una issue GitHub del repository del progetto senza importarla.", "Show details of a GitHub issue in the project repository without importing it.", "42"),
+    "import-issue": ("<number>", "Registra una issue GitHub esistente e crea o recupera il suo thread Discord tramite il publisher.", "Register an existing GitHub issue and create or recover its Discord thread through the publisher.", "42"),
     "help": ("", "Elenca i comandi. Aggiungi --help a un comando per sintassi e dettagli senza eseguirlo.", "List commands. Append --help to a command for syntax and details without executing it.", ""),
 }
 
@@ -34,6 +36,8 @@ def suggested_command(name: str) -> str | None:
 
 def command_help(name: str, *, language: str, prefix: str) -> str:
     syntax, italian, english, example = COMMAND_HELP[name]
+    if language == "it":
+        syntax = syntax.replace("<number>", "<numero>")
     invocation = f"{prefix}{name}" + (f" {syntax}" if syntax else "")
     sample = f"{prefix}{name}" + (f" {example}" if example else "")
     return f"{invocation}\n\n{italian if language == 'it' else english}\n\n{'Esempio' if language == 'it' else 'Example'}: {sample}"

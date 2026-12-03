@@ -108,11 +108,41 @@ def handle_project(service, binding, message):
         elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
             response = "Language updated."
-        elif text in {"/help", "/status"}:
+        elif text == "/status":
             response = (f"issue-project: project {config.project_repository}; AI: {config.ai_adapter}. "
-                        "Read-only discussion. Commands: /issues, /context [id], /language en|it, "
-                        "/skill recipe [name], /skill cmd [name], /help, /status. "
-                        "Use a numbered issue conversation for workflow actions.")
+                        "Read-only discussion. Use /help for commands.")
+        elif text == "/help":
+            prefix = "!" if binding.adapter == "discord" else "/"
+            if message.language == "it":
+                response = (f"issue-project · {config.project_repository}\n"
+                            f"- {prefix}issues — Elenca le issue aperte assegnate a te.\n"
+                            f"- {prefix}context [id] — Elenca o seleziona un checkout.\n"
+                            f"- {prefix}skill recipe [nome] — Cerca recipe nel catalogo.\n"
+                            f"- {prefix}skill cmd [nome] — Cerca comandi nel catalogo.\n"
+                            f"- {prefix}language en|it — Imposta la lingua.\n"
+                            f"- {prefix}status — Mostra lo stato del progetto.\n"
+                            f"- {prefix}help — Mostra questo elenco.")
+                if binding.adapter == "discord":
+                    response += ("\n- !new-issue — Avvia la creazione guidata; richiede approvazione "
+                                 "della bozza e autorizzazione alla pubblicazione."
+                                 "\n- !issue <numero> — Mostra i dettagli di una issue GitHub senza importarla."
+                                 "\n- !import-issue <numero> — Importa una issue esistente e crea o "
+                                 "recupera il suo thread Discord.")
+            else:
+                response = (f"issue-project · {config.project_repository}\n"
+                            f"- {prefix}issues — List open issues assigned to you.\n"
+                            f"- {prefix}context [id] — List or select a checkout.\n"
+                            f"- {prefix}skill recipe [name] — Search catalog recipes.\n"
+                            f"- {prefix}skill cmd [name] — Search catalog commands.\n"
+                            f"- {prefix}language en|it — Set the language.\n"
+                            f"- {prefix}status — Show project status.\n"
+                            f"- {prefix}help — Show this list.")
+                if binding.adapter == "discord":
+                    response += ("\n- !new-issue — Start guided issue creation; draft approval "
+                                 "and publication authorization are required."
+                                 "\n- !issue <number> — Show GitHub issue details without importing it."
+                                 "\n- !import-issue <number> — Import an existing issue and create or "
+                                 "recover its Discord thread.")
         elif text == "/skill" or text.startswith("/skill "):
             command = parse_command(text)
             reply = service._list_skills(message, command.argument)
@@ -130,6 +160,8 @@ def handle_project(service, binding, message):
                     _write_json(store.state_dir / "context.json", {
                         "scope": "project", "repository": config.project_repository, **selected})
                 response = "Project context selected: " + selected["context_id"]
+        elif text == "/new-issue" or text.startswith("/new-issue "):
+            raise ConversationError("Issue creation is not configured for this project repository.")
         elif text.startswith("/"):
             raise ConversationError("Command unavailable in issue-project; use a numbered issue conversation.")
         else:

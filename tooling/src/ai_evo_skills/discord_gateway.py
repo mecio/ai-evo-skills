@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_channel import DiscordConversationSink, discord_command_text, normalize_discord_message
 from .discord_client import DiscordClientError, DiscordRestClient
-from .discord_publisher import StateError, load_state
+from .discord_publisher import PublisherError, StateError, load_state
 from .worklog_paths import discover_issue_worklogs
 from .remote_effects import RemoteEffectGate
 from .issue_creation import IssueCreationService
@@ -22,6 +23,7 @@ from .conversation_identity import IdentityDirectory, read_issue_assignees
 from .conversation_language import translate
 from .conversation_router import clear_work_request, parse_command
 from .project_conversation import _assigned_issues_request
+from .project_issue_import import ProjectIssueImportService
 
 
 def _is_direct_skill_request(text: str) -> bool:
@@ -51,6 +53,10 @@ class DiscordGatewayBridge:
                                               getattr(service, "contexts", None))
                          if getattr(getattr(service, "config", None), "creation_step_command", None)
                          else None)
+        repository = getattr(getattr(service, "config", None), "project_repository", None)
+        self.issue_import = (ProjectIssueImportService(worklog_root, repository,
+                                                      service.identities_path, parent_id, rest)
+                             if repository else None)
         self.parent_cursor_path = worklog_root / "conversations" / "creation" / "parent-cursor.json"
 
     def unknown_project_skill(self, text: str) -> bool:
@@ -199,7 +205,23 @@ class DiscordGatewayBridge:
             message = normalize_discord_message(raw, parent_id=self.parent_id,
                                                 guild_id=self.guild_id, bot_user_id=self.bot_user_id)
             if message is not None:
-                for response in self.service.handle(ProjectBinding("discord", raw["channel_id"]), message):
+                project_store = ProjectConversationStore(self.worklog_root)
+                message = replace(message, language=project_store.language(message.channel))
+                creation_responses = (
+                    self.creation.handle(message)
+                    if self.creation is not None
+                    and self.service.config.creation_repository == self.service.config.project_repository
+                    else [])
+                try:
+                    import_responses = (self.issue_import.handle(message)
+                                        if not creation_responses and self.issue_import is not None else [])
+                except (ConversationError, PublisherError, OSError) as exc:
+                    import_responses = [OutboundMessage(
+                        message.channel, "error", str(exc), message.event_id + ":issue-import-error",
+                        message.event_id + ":issue-import-error")]
+                responses = (creation_responses or import_responses or
+                             self.service.handle(ProjectBinding("discord", raw["channel_id"]), message))
+                for response in responses:
                     self.sink.send(response)
             if advance_cursor:
                 ProjectConversationStore(self.worklog_root).advance_inbound_cursor(

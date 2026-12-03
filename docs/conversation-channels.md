@@ -126,7 +126,7 @@ ai-evo-skills work conversations stop --adapter discord
 ai-evo-skills work conversations restart --adapter discord
 ```
 
-`run` stays in the foreground; `start` launches a separate process. `restart` stops that process and starts it with the existing configuration. If issue turns require recovery after stopping, it reports them without starting the bridge. The bridge receives issue dialogue only in managed publisher threads. In the parent channel, `!new-issue` starts issue design for a mapped developer with `can_create_issue`. The developer selects a checkout with `!context <id>` before the first design turn; the choice belongs to that draft and is promoted to the issue after verified creation. The core stores a draft per actor and channel, verifies text approval, and requests remote creation authorization in a later turn. If the remote call has an uncertain outcome, creation stops for manual reconciliation. On connection, the bridge rereads REST messages from its local cursor. On first startup it sets the parent channel cursor without replaying older history. Bot messages, webhooks, DMs, archived threads, and attachments do not start AI turns. Long replies are split into parts with delivery markers; the Discord client disables mentions.
+`run` stays in the foreground; `start` launches a separate process. `restart` stops that process and starts it with the existing configuration. If issue turns require recovery after stopping, it reports them without starting the bridge. The bridge receives issue dialogue only in managed publisher threads. In the parent channel or `issue-project` thread, `!new-issue` starts issue design for a mapped developer with `can_create_issue`. The developer selects a checkout with `!context <id>` before the first design turn; the choice belongs to that draft and is promoted to the issue after verified creation. The core stores a draft per actor and channel, verifies text approval, and requests remote creation authorization in a later turn. If the remote call has an uncertain outcome, creation stops for manual reconciliation. On connection, the bridge rereads REST messages from its local cursor. On first startup it sets the parent channel cursor without replaying older history. Bot messages, webhooks, DMs, archived threads, and attachments do not start AI turns. Long replies are split into parts with delivery markers; the Discord client disables mentions.
 
 Conversation replies use colored symbols for quick scanning: 🔵 information, 🟦 workflow or handoff result,
 🟡 requested input, 🟣 approval or ownership request, 🟢 a created PR, and 🔴 errors. These symbols do not
@@ -172,6 +172,20 @@ worker calls GitHub, then sends the list or an error. Results are limited to 100
 Command and catalog-skill `--help` also work without a
 checkout; workflow commands and direct skill execution require a numbered issue.
 AI project discussion is read-only and offline; action proposals never start a supervisor.
+In the Discord `issue-project` thread, `!new-issue` starts the separate creation
+dialogue when creation is configured for the project repository and the mapped developer
+has `can_create_issue`. The developer selects a draft checkout with `!context <id>`,
+approves the proposed title and description, and separately authorizes the GitHub write.
+This also works when the publisher parent is a Forum or media channel, where users
+cannot send a message directly to the parent.
+
+`!issue <number>` previews an existing GitHub issue in the project repository, including
+its title, description, state and assignees. `!import-issue <number>` registers that issue
+in the active worklog: it creates `issue-<number>/issue-metadata.json` when the worklog is
+absent, or keeps an existing worklog and its metadata. The enabled Discord publisher
+then creates or recovers the managed thread under the configured parent. An archived
+worklog must be restored first. Importing does not create or edit a GitHub issue.
+`!help` lists these commands; append `--help` to one for its syntax and details.
 
 Catalogs may add the optional `commands.project_discussion` role to
 `skills/config/conversations.yaml` (schema version 1). The command must enforce
@@ -195,7 +209,7 @@ both `project_chat_command` and `project_repository` (owner/name). State, transc
 language, recovery cursor and checkout selection live under
 `.ai-evo-work/issue-project/conversations/`. The selected checkout is revalidated per turn;
 `project` does not select or imply a Git branch. Read-only discussions do not use issue baton
-ownership. Issue creation continues through the existing parent-channel creation flow.
+ownership. The parent-channel creation flow remains available for text and announcement parents.
 
 Setup migrates the earlier `conversations/issue-project/` storage into the new project
 folder when no destination exists; conflicting directories require reconciliation.

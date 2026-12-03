@@ -111,6 +111,7 @@ class ProjectConversationTest(unittest.TestCase):
         self.send("/context dev")
         for command in ("/run", "/approve abc", "/some-catalog-skill", "/take"):
             self.assertEqual("error", self.send(command).kind)
+        self.assertIn("not configured", self.send("/new-issue").text)
         self.contexts.candidates.return_value = []
         self.assertEqual("error", self.send("Explain project").kind)
         self.agent.run.assert_not_called()
@@ -121,7 +122,8 @@ class ProjectConversationTest(unittest.TestCase):
 
         self.service.config = replace(self.service.config, project_thread_id="123")
         channel = ChannelRef("discord", "123")
-        for index, content in enumerate(("!run --help", "!autopilot enable --help", "!approve --help")):
+        for index, content in enumerate(("!run --help", "!autopilot enable --help", "!approve --help",
+                                         "!new-issue --help", "!issue --help", "!import-issue --help")):
             message = InboundMessage(channel, f"help-{index}", "user-1",
                                      discord_command_text(content), "2026-12-02T12:00:00+00:00")
             reply = self.service.handle(ProjectBinding("discord", "123"), message)[0]
@@ -130,6 +132,33 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("/run", self.send("/run --help").text)
         self.assertEqual("error", self.send("/unknown-command --help").kind)
         self.assertEqual("error", self.send("/run").kind)
+        self.contexts.candidates.assert_not_called()
+        self.agent.run.assert_not_called()
+
+    def test_discord_project_help_describes_creation_preview_and_import(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_channel import discord_command_text
+
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        channel = ChannelRef("discord", "123")
+
+        def send(number, content):
+            message = InboundMessage(channel, str(number), "user-1",
+                                     discord_command_text(content), "2026-12-02T12:00:00+00:00")
+            return self.service.handle(ProjectBinding("discord", "123"), message)[0].text
+
+        help_text = send(1, "!help")
+        self.assertIn("!new-issue — Start guided issue creation", help_text)
+        self.assertIn("draft approval and publication authorization", help_text)
+        self.assertIn("!issue <number> — Show GitHub issue details", help_text)
+        self.assertIn("!import-issue <number> — Import an existing issue", help_text)
+        self.assertIn("!import-issue <number>", send(4, "!import-issue --help"))
+        send(2, "!language it")
+        italian = send(3, "!help")
+        self.assertIn("!new-issue — Avvia la creazione guidata", italian)
+        self.assertIn("!issue <numero> — Mostra i dettagli", italian)
+        self.assertIn("!import-issue <numero> — Importa una issue", italian)
+        self.assertIn("!import-issue <numero>", send(5, "!import-issue --help"))
         self.contexts.candidates.assert_not_called()
         self.agent.run.assert_not_called()
 
@@ -193,6 +222,54 @@ class ProjectConversationTest(unittest.TestCase):
         rest.get_thread.return_value["locked"] = True
         bridge.process_raw(raw)
         sink.send.assert_not_called()
+
+    def test_discord_project_thread_routes_issue_creation_dialogue(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_gateway import DiscordGatewayBridge
+        from ai_evo_skills.conversation_models import OutboundMessage
+
+        self.service.config = replace(self.service.config, project_thread_id="123",
+                                      creation_step_command="design-step",
+                                      creation_command="create-issue",
+                                      creation_repository="acme/repo")
+        rest, sink = Mock(), Mock()
+        rest.get_thread.return_value = {"parent_id": "456", "archived": False, "locked": False}
+        bridge = DiscordGatewayBridge(self.root, "456", "789", rest, self.service)
+        bridge.sink = sink
+        bridge.bot_user_id = "999"
+        seen = []
+
+        def creation_reply(message):
+            seen.append(message.text)
+            if message.text in {"/new-issue", "Approvo il testo della bozza",
+                                "Autorizzo la creazione della issue"}:
+                return [OutboundMessage(message.channel, "assistant_response", "Creation dialogue",
+                                        message.event_id, message.event_id)]
+            return []
+
+        bridge.creation = Mock()
+        bridge.creation.handle.side_effect = creation_reply
+        bridge.issue_import = Mock()
+        bridge.issue_import.handle.side_effect = lambda message: (
+            [OutboundMessage(message.channel, "command_result", "Imported issue",
+                             message.event_id, message.event_id)]
+            if message.text == "/import-issue 51" else [])
+
+        def send(number, content):
+            raw = {"id": str(number), "channel_id": "123", "guild_id": "789",
+                   "author": {"id": "111", "bot": False}, "content": content,
+                   "timestamp": "2026-12-02T12:00:00+00:00"}
+            bridge.process_raw(raw)
+            return sink.send.call_args.args[0]
+
+        self.assertIn("issue-project", send(1000, "!status").text)
+        self.assertEqual("Creation dialogue", send(1001, "!new-issue").text)
+        self.assertEqual("Creation dialogue", send(1002, "Approvo il testo della bozza").text)
+        self.assertEqual("Creation dialogue", send(1003, "Autorizzo la creazione della issue").text)
+        self.assertEqual("Imported issue", send(1004, "!import-issue 51").text)
+        self.assertEqual(["/status", "/new-issue", "Approvo il testo della bozza",
+                          "Autorizzo la creazione della issue", "/import-issue 51"], seen)
+        self.assertEqual("1004", ProjectConversationStore(self.root).inbound_cursor("discord", "123"))
 
     def test_setup_provisions_folder_and_thread_idempotently(self):
         from ai_evo_skills.conversation_setup import _setup_project_conversation
