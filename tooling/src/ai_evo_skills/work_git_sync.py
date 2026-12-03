@@ -63,6 +63,8 @@ _PRIVATE_FILES = (
     "integrations/connectors/discord/config.json",
     "integrations/connectors/discord/secrets.json",
 )
+_RUNTIME_FILES = ("conversations/runtime/discord.log", "conversations/runtime/discord.pid")
+_RUNTIME_IGNORES = ("runtime/", "*.log", "*.pid", "*.lock")
 
 
 def _unsafe_path(path: str) -> bool:
@@ -80,6 +82,25 @@ def _stage_allowed(root: Path) -> None:
     allowed = [path for path in paths if not _unsafe_path(path)]
     for offset in range(0, len(allowed), 100):
         _git(root, "--literal-pathspecs", "add", "-A", "--", *allowed[offset:offset + 100])
+
+
+def _ignore_runtime(root: Path) -> None:
+    path = root / ".gitignore"
+    if path.is_symlink() or path.exists() and (not path.is_file() or path.stat().st_size > 64 * 1024):
+        raise WorkGitError("work repository .gitignore is unsafe")
+    current = path.read_text(encoding="utf-8") if path.exists() else ""
+    missing = [rule for rule in _RUNTIME_IGNORES if rule not in current.splitlines()]
+    if missing:
+        with path.open("a", encoding="utf-8") as stream:
+            if current and not current.endswith("\n"):
+                stream.write("\n")
+            stream.write("\n".join(missing) + "\n")
+
+
+def _untrack_runtime(root: Path) -> None:
+    tracked = _git(root, "ls-files", "--cached", "--", *_RUNTIME_FILES).splitlines()
+    if tracked:
+        _git(root, "rm", "--cached", "-f", "--", *tracked)
 
 
 @contextmanager
@@ -112,9 +133,12 @@ def synchronize(root: Path) -> dict[str, str | bool]:
         tracked = _git(root, "ls-files", "--cached", "--", *_PRIVATE_FILES)
         if tracked:
             raise WorkGitError(f"sensitive file is tracked; remove it from the index first: {tracked.splitlines()[0]}")
+        _ignore_runtime(root)
+        _untrack_runtime(root)
         _stage_allowed(root)
         staged = _git(root, "diff", "--cached", "--name-only").splitlines()
-        unsafe = next((path for path in staged if _unsafe_path(path)), None)
+        staged_content = _git(root, "diff", "--cached", "--name-only", "--diff-filter=ACMRTUXB").splitlines()
+        unsafe = next((path for path in staged_content if _unsafe_path(path)), None)
         if unsafe:
             raise WorkGitError(f"private runtime file is staged; unstage it first: {unsafe}")
         committed = bool(staged)

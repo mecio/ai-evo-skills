@@ -77,9 +77,13 @@ class WorkGitSyncTests(unittest.TestCase):
             self.assertTrue((work / "remote.txt").exists())
             self.assertNotIn("secrets.json", git(work, "ls-files"))
             self.assertNotIn("session.json", git(work, "ls-files"))
+            self.assertNotIn("discord.log", git(work, "ls-files"))
+            self.assertNotIn("discord.pid", git(work, "ls-files"))
+            self.assertIn("runtime/", (work / ".gitignore").read_text(encoding="utf-8"))
             self.assertFalse(synchronize(work)["committed"])
             self.assertEqual("live log", (runtime / "discord.log").read_text(encoding="utf-8"))
             self.assertEqual("live pid", (runtime / "discord.pid").read_text(encoding="utf-8"))
+            self.assertEqual("", git(work, "status", "--porcelain"))
             self.assertEqual(git(work, "rev-parse", "HEAD"), git(remote, "rev-parse", "HEAD"))
 
     def test_refuses_repository_without_upstream(self) -> None:
