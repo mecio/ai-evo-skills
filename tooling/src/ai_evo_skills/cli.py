@@ -1818,7 +1818,12 @@ def cmd_conversation_lifecycle(args: argparse.Namespace) -> None:
     project = repo_root()
     root = resolve_worklog_root(project)
     lifecycle = ConversationLifecycle(root)
-    if args.conversation_command == "start":
+    if args.conversation_command in {"start", "restart"}:
+        stopped = lifecycle.stop() if args.conversation_command == "restart" else None
+        if stopped is not None and stopped["status"] != "stopped":
+            print(json.dumps(stopped, ensure_ascii=False, sort_keys=True))
+            return
+
         def start_prompt(question: str) -> str:
             if not sys.stdin.isatty():
                 raise ConversationSetupError(
@@ -2593,9 +2598,11 @@ def parser() -> argparse.ArgumentParser:
     conversation_run = conversations_sub.add_parser("run", help="run the Discord conversation bridge in foreground")
     conversation_run.add_argument("--adapter", choices=("discord",), default="discord")
     conversation_run.set_defaults(func=cmd_conversation_discord_run)
-    for action in ("start", "status", "stop"):
+    for action in ("start", "status", "stop", "restart"):
         summary = ("complete first-run setup and start the detached Discord conversation bridge"
-                   if action == "start" else f"{action} the detached Discord conversation bridge")
+                   if action == "start" else
+                   "stop and start the detached Discord conversation bridge" if action == "restart" else
+                   f"{action} the detached Discord conversation bridge")
         item = conversations_sub.add_parser(action, help=summary)
         item.add_argument("--adapter", choices=("discord",), default="discord")
         item.set_defaults(func=cmd_conversation_lifecycle)

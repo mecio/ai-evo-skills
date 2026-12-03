@@ -435,6 +435,35 @@ class ConversationSetupTest(unittest.TestCase):
         self.assertFalse(guided.call_args.kwargs["confirm_start"])
         lifecycle.return_value.start.assert_not_called()
 
+    @patch("ai_evo_skills.cli.ConversationLifecycle")
+    @patch("ai_evo_skills.cli.guided_conversation_setup")
+    @patch("ai_evo_skills.cli.resolve_worklog_root")
+    @patch("ai_evo_skills.cli.repo_root")
+    def test_restart_stops_then_starts_and_respects_recovery(self, repo_root, resolve_root,
+                                                              guided, lifecycle) -> None:
+        repo_root.return_value = self.project
+        resolve_root.return_value = self.root
+        instance = lifecycle.return_value
+        instance.stop.return_value = {"status": "stopped", "pid": None, "recovery_issues": []}
+        instance.status.return_value = {"status": "running", "pid": 123}
+        parsed = parser().parse_args(["work", "conversations", "restart", "--adapter", "discord"])
+        self.assertEqual("restart", parsed.conversation_command)
+        output = StringIO()
+        with redirect_stdout(output):
+            cmd_conversation_lifecycle(parsed)
+        instance.stop.assert_called_once_with()
+        self.assertFalse(guided.call_args.kwargs["confirm_start"])
+        self.assertEqual("running", json.loads(output.getvalue())["status"])
+
+        instance.stop.return_value = {"status": "recovery-required", "pid": None,
+                                      "recovery_issues": [42]}
+        guided.reset_mock()
+        output = StringIO()
+        with redirect_stdout(output):
+            cmd_conversation_lifecycle(parsed)
+        guided.assert_not_called()
+        self.assertEqual([42], json.loads(output.getvalue())["recovery_issues"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -320,7 +320,8 @@ second terminal in the same application worktree:
 ```
 
 Send `!status` in the test issue thread for the first dialogue check. Stop the bridge with
-`work conversations stop --adapter discord`; stop the foreground publisher with Ctrl+C.
+`work conversations stop --adapter discord`, or restart it with
+`work conversations restart --adapter discord`; stop the foreground publisher with Ctrl+C.
 `conversations start` does not publish activity notifications, and `discord run` does not receive dialogue.
 
 Use area-specific help to inspect all options and nested operations:
