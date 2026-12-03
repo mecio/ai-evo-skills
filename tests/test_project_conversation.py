@@ -95,6 +95,24 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual("error", self.send("Explain project").kind)
         self.agent.run.assert_not_called()
 
+    def test_command_help_available_without_context_or_workflow(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_channel import discord_command_text
+
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        channel = ChannelRef("discord", "123")
+        for index, content in enumerate(("!run --help", "!autopilot enable --help", "!approve --help")):
+            message = InboundMessage(channel, f"help-{index}", "user-1",
+                                     discord_command_text(content), "2026-12-02T12:00:00+00:00")
+            reply = self.service.handle(ProjectBinding("discord", "123"), message)[0]
+            self.assertEqual("command_result", reply.kind)
+            self.assertIn(content.split()[0], reply.text)
+        self.assertIn("/run", self.send("/run --help").text)
+        self.assertEqual("error", self.send("/unknown-command --help").kind)
+        self.assertEqual("error", self.send("/run").kind)
+        self.contexts.candidates.assert_not_called()
+        self.agent.run.assert_not_called()
+
     def test_skill_catalog_is_available_without_context_but_execution_is_blocked(self):
         from dataclasses import replace
         from ai_evo_skills.discord_channel import discord_command_text
@@ -108,6 +126,9 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("/skill recipe", self.send("/skill").text)
         self.assertIn("demo-recipe-resume-work", self.send("/skill recipe").text)
         self.assertIn("demo-recipe-resume-work", self.send("/skill recipe RESUME").text)
+        skill_help = self.send("/demo-recipe-resume-work --help")
+        self.assertEqual("command_result", skill_help.kind)
+        self.assertIn("/demo-recipe-resume-work", skill_help.text)
         self.service.config = replace(self.service.config, project_thread_id="123")
         discord_message = InboundMessage(ChannelRef("discord", "123"), "discord-1", "user-1",
                                          discord_command_text("!skill recipe"),

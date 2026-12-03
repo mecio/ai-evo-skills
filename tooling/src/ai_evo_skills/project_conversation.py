@@ -98,6 +98,10 @@ def handle_project(service, binding, message):
                          "Non richiede /context.") if message.language == "it" else
                         "/issues — list open issues assigned to your mapped GitHub account in the project repository. "
                         "No /context is required.")
+        elif text.endswith(" --help"):
+            command = parse_command(text)
+            reply = service._command_help(message, command.argument)
+            kind, response = reply.kind, reply.text
         elif _assigned_issues_request(text):
             response = _assigned_issues(config.project_repository, developer.github_login,
                                         message.language == "it" or text.casefold().startswith(("elenca", "mostra", "lista")))

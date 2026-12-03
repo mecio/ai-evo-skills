@@ -710,26 +710,28 @@ class ConversationService:
                    f"\nTo execute a skill, send {prefix}<name> in the issue thread.")
         return self._reply(message, "command_result", result)
 
+    def _command_help(self, message: InboundMessage, name: str) -> OutboundMessage:
+        prefix = "!" if message.channel.adapter == "discord" else "/"
+        if name in COMMAND_HELP:
+            text = command_help(name, language=message.language, prefix=prefix)
+        else:
+            if self.contexts is None or not any(
+                    name in project_skill_names(self.contexts.project, kind, name)
+                    for kind in ("recipe", "cmd")):
+                raise ConversationError(f"Unknown command: {name}")
+            text = (f"{prefix}{name}\n\n" +
+                    ("Esegue questa skill del catalogo sulla issue del thread. Richiede Assignee titolare e contesto verificato. Gli altri input obbligatori sono validati in fase di pianificazione."
+                     if message.language == "it" else
+                     "Execute this catalog skill for the thread issue. Requires the owning Assignee and a verified context. Other required inputs are validated during planning."))
+        return self._reply(message, "command_result", text)
+
     def _handle_authorized(self, store: IssueConversationStore, binding: IssueBinding,
                            message: InboundMessage, metadata: dict[str, Any],
                            identities: IdentityDirectory, developer: Any,
                            *, queue_snapshot: dict[str, Any] | None = None) -> OutboundMessage:
         command = parse_command(message.text)
         if command and command.name == "command-help":
-            name = command.argument
-            prefix = "!" if message.channel.adapter == "discord" else "/"
-            if name in COMMAND_HELP:
-                text = command_help(name, language=message.language, prefix=prefix)
-            else:
-                if self.contexts is None or not any(
-                        name in project_skill_names(self.contexts.project, kind, name)
-                        for kind in ("recipe", "cmd")):
-                    raise ConversationError(f"Unknown command: {name}")
-                text = (f"{prefix}{name}\n\n" +
-                        ("Esegue questa skill del catalogo sulla issue del thread. Richiede Assignee titolare e contesto verificato. Gli altri input obbligatori sono validati in fase di pianificazione."
-                         if message.language == "it" else
-                         "Execute this catalog skill for the thread issue. Requires the owning Assignee and a verified context. Other required inputs are validated during planning."))
-            return self._reply(message, "command_result", text)
+            return self._command_help(message, command.argument)
         if command and command.name == "language":
             store.set_language(message.channel, command.argument or "en")
             message = replace(message, language=command.argument or "en")
