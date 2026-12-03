@@ -984,13 +984,26 @@ class ConversationCoreTest(unittest.TestCase):
         idle_status = send("msg-0-workflow", "/status")[0].text
         self.assertIn("- 🔵 Conversation: Owner channel: discord; active turn: no", idle_status)
         self.assertIn("- ⚪ Workflow: no recorded activity", idle_status)
-        self.assertIn("/language en|it", send("msg-help", "/help")[0].text)
-        self.assertIn("/run [supervised-local|supervised-draft-prs|supervised-branch-only]",
-                      send("msg-help-branch", "/help")[0].text)
-        self.assertIn("/rebase-branch", send("msg-help-rebase", "/help")[0].text)
-        self.assertIn("/resume", send("msg-help-resume", "/help")[0].text)
+        help_reply = send("msg-help", "/help")[0]
+        help_text = help_reply.text
+        self.assertEqual(1, len(render_parts(help_reply)))
+        self.assertIn("`!language en|it` — Set this conversation's language", help_text)
+        self.assertIn("`!run [supervised-local|supervised-branch-only|supervised-draft-prs]` — Start or resume", help_text)
+        self.assertIn("`!rebase-branch` — Resume", help_text)
+        self.assertIn("`!resume` — Resume", help_text)
+        self.assertIn("`!progress` — Show the run", help_text)
+        self.assertIn("`!queue` — Show waiting Discord messages", help_text)
+        self.assertNotIn("!new-issue", help_text)
+        from ai_evo_skills.conversation_help import ISSUE_COMMAND_ORDER
+        self.assertEqual(set(COMMAND_HELP) - {"new-issue"}, set(ISSUE_COMMAND_ORDER))
+        for name in ISSUE_COMMAND_ORDER:
+            self.assertEqual(1, help_text.count(f"`!{name}"))
         self.assertEqual("Lingua impostata su it per questa conversazione.",
                          send("msg-language", "/language it")[0].text)
+        italian_help = send("msg-help-it", "/help")[0].text
+        self.assertIn("Comandi della issue:", italian_help)
+        self.assertIn("`!queue` — Mostra messaggi Discord in attesa", italian_help)
+        self.assertIn("`!progress` — Mostra run", italian_help)
         self.assertIn("IA del dialogo: codex", send("msg-status-it", "/status")[0].text)
         self.assertEqual("Usa /language en oppure /language it.",
                          send("msg-language-invalid", "/language fr")[0].text)

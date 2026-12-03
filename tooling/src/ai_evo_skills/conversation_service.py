@@ -29,7 +29,7 @@ from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
-from .conversation_help import COMMAND_HELP, command_help
+from .conversation_help import COMMAND_HELP, command_help, command_list
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
 from .conversation_progress import _turn_process, detailed_progress
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
@@ -747,20 +747,8 @@ class ConversationService:
                 return self._discuss(store, binding, message, developer.developer_id,
                                      metadata["repository"], may_operate=False, diagnostics=evidence)
         if command and command.name == "help":
-            if message.language == "it":
-                text = ("Comandi: /status, /progress, /queue, /context [id], "
-                        "/run [supervised-local|supervised-draft-prs|supervised-branch-only], /resume, "
-                        "/rebase-branch, "
-                        "/take, /oppose, /stop, /approve <riferimento>, "
-                        "/revoke <riferimento>, /language en|it, "
-                        "/autopilot enable|disable|status, /skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help. Aggiungi --help a un comando per i dettagli.")
-            else:
-                text = ("Commands: /status, /progress, /queue, /context [id], "
-                        "/run [supervised-local|supervised-draft-prs|supervised-branch-only], /resume, "
-                        "/rebase-branch, "
-                        "/take, /oppose, /stop, /approve <reference>, "
-                        "/revoke <reference>, /language en|it, "
-                        "/autopilot enable|disable|status, /skill recipe [name], /skill cmd [name], /<skill-name>, /help. Add --help to a command for details.")
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            text = command_list(language=message.language, prefix=prefix)
             return self._reply(message, "command_result", text)
         if command and command.name == "context":
             if self.contexts is None:

@@ -28,3 +28,26 @@ def command_help(name: str, *, language: str, prefix: str) -> str:
     invocation = f"{prefix}{name}" + (f" {syntax}" if syntax else "")
     sample = f"{prefix}{name}" + (f" {example}" if example else "")
     return f"{invocation}\n\n{italian if language == 'it' else english}\n\n{'Esempio' if language == 'it' else 'Example'}: {sample}"
+
+
+ISSUE_COMMAND_ORDER = (
+    "status", "progress", "queue", "context", "run", "resume", "rebase-branch",
+    "skill", "autopilot", "take", "oppose", "stop", "approve", "revoke",
+    "language", "help",
+)
+
+
+def command_list(*, language: str, prefix: str) -> str:
+    """List issue-thread commands with short descriptions from their detailed help."""
+    italian = language == "it"
+    lines = ["Comandi della issue:" if italian else "Issue commands:"]
+    for name in ISSUE_COMMAND_ORDER:
+        syntax, description_it, description_en, _ = COMMAND_HELP[name]
+        invocation = f"{prefix}{name}" + (f" {syntax}" if syntax else "")
+        description = (description_it if italian else description_en).split(". ", 1)[0].rstrip(".")
+        lines.append(f"- `{invocation}` — {description}.")
+    lines.append("- `" + prefix + ("<nome-skill>` — Esegue una skill del catalogo per questa issue."
+                                    if italian else "<skill-name>` — Run a catalog skill for this issue."))
+    lines.append((f"Dettagli: {prefix}<comando> --help." if italian else
+                  f"Details: {prefix}<command> --help."))
+    return "\n".join(lines)
