@@ -87,6 +87,26 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("No open issues", reply.text)
         self.contexts.candidates.assert_not_called()
 
+    def test_discord_issues_acknowledged_before_lookup(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_gateway import DiscordGatewayBridge
+
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        bridge = DiscordGatewayBridge(self.root, "456", "789", Mock(), self.service)
+        bridge.bot_user_id = "999"
+        raw = {"id": "1000", "channel_id": "123", "guild_id": "789",
+               "author": {"id": "111", "bot": False}, "content": "!issues",
+               "timestamp": "2026-12-02T12:00:00+00:00", "attachments": []}
+        acknowledgement = bridge.project_issues_acknowledgement(raw)
+        self.assertIsNotNone(acknowledgement)
+        self.assertIn("Request received", acknowledgement.text)
+        self.assertEqual(acknowledgement.idempotency_key,
+                         bridge.project_issues_acknowledgement(raw).idempotency_key)
+        self.assertIsNone(bridge.project_issues_acknowledgement({**raw, "channel_id": "456"}))
+        self.identity.resolve.side_effect = ConversationError("denied")
+        self.assertIsNone(bridge.project_issues_acknowledgement(raw))
+        self.agent.run.assert_not_called()
+
     def test_workflow_commands_blocked_and_changed_checkout_rejected(self):
         self.send("/context dev")
         for command in ("/run", "/approve abc", "/some-catalog-skill", "/take"):

@@ -20,6 +20,7 @@ from .issue_creation import IssueCreationService
 from .conversation_identity import IdentityDirectory, read_issue_assignees
 from .conversation_language import translate
 from .conversation_router import clear_work_request, parse_command
+from .project_conversation import _assigned_issues_request
 
 
 def _is_direct_skill_request(text: str) -> bool:
@@ -110,6 +111,31 @@ class DiscordGatewayBridge:
             message.channel, "command_result",
             translate(body, language),
             f"{label}-received:{message.event_id}", f"{label}-received:{message.event_id}")
+
+    def project_issues_acknowledgement(self, raw: dict[str, Any]) -> OutboundMessage | None:
+        """Acknowledge a project issue lookup before the ordered worker calls GitHub."""
+        from .project_conversation import ProjectConversationStore
+
+        config = getattr(self.service, "config", None)
+        if (self.bot_user_id is None or config is None
+                or raw.get("channel_id") != config.project_thread_id):
+            return None
+        try:
+            message = normalize_discord_message(raw, parent_id=self.parent_id,
+                                                guild_id=self.guild_id, bot_user_id=self.bot_user_id)
+            if message is None or not _assigned_issues_request(message.text.strip()):
+                return None
+            IdentityDirectory.load(self.service.identities_path).resolve(
+                "discord", message.external_user_id, config.project_repository)
+            language = ProjectConversationStore(self.worklog_root).language(message.channel)
+        except (ConversationError, OSError):
+            return None
+        body = ("Richiesta ricevuta: sto recuperando da GitHub le issue aperte assegnate a te. "
+                "Ti invierò l'elenco o un errore appena la ricerca termina." if language == "it" else
+                "Request received: fetching your open assigned issues from GitHub. "
+                "I'll send the list or an error when the lookup finishes.")
+        key = f"project-issues-received:{message.event_id}"
+        return OutboundMessage(message.channel, "command_result", body, key, key)
 
     def process_raw(self, raw: dict[str, Any], *, advance_cursor: bool = True,
                     inquiry_only: bool = False,
@@ -436,6 +462,14 @@ class DiscordGatewayBridge:
                   or _is_direct_skill_request(command_text)):
                 try:
                     acknowledgment = await asyncio.to_thread(self.run_acknowledgement, raw)
+                    if acknowledgment is not None:
+                        await asyncio.to_thread(self.sink.send, acknowledgment)
+                except (ConversationError, DiscordClientError, OSError):
+                    pass  # The ordered worker still returns the final result or error.
+            elif (raw["channel_id"] == getattr(getattr(self.service, "config", None), "project_thread_id", None)
+                  and _assigned_issues_request(command_text.strip())):
+                try:
+                    acknowledgment = await asyncio.to_thread(self.project_issues_acknowledgement, raw)
                     if acknowledgment is not None:
                         await asyncio.to_thread(self.sink.send, acknowledgment)
                 except (ConversationError, DiscordClientError, OSError):
