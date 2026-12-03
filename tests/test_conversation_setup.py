@@ -15,6 +15,7 @@ from ai_evo_skills.connector_identities import (identity_value, migrate_connecto
                                                 write_connector_identities)
 from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identities
 from ai_evo_skills.conversation_models import ChannelRef, ConversationError
+from ai_evo_skills.conversation_model_routing import ModelRouting, default_value
 from ai_evo_skills.conversation_service import ConversationConfig
 from ai_evo_skills.conversation_setup import ConversationSetupError, _preflight, guided_setup
 from ai_evo_skills.conversation_store import IssueConversationStore, _default_control
@@ -269,19 +270,30 @@ class ConversationSetupTest(unittest.TestCase):
         self.assertFalse(any("command" in question.lower() or "script" in question.lower()
                              for question in prompts))
         self.assertEqual(["config.json", "integrations/connectors/github/config.json",
-                          "integrations/connectors/discord/accounts.json"], result["created"])
+                          "integrations/connectors/discord/accounts.json",
+                          "integrations/connectors/claude/model-routing.json",
+                          "integrations/connectors/codex/model-routing.json"], result["created"])
         directory = self.root / "conversations"
         self.assertEqual(0o700, directory.stat().st_mode & 0o777)
         github_path = self.root / "integrations/connectors/github/config.json"
         discord_path = self.root / "integrations/connectors/discord/accounts.json"
         self.assertEqual(0o600, github_path.stat().st_mode & 0o777)
         self.assertEqual(0o600, discord_path.stat().st_mode & 0o777)
-        for path in (directory / "config.json", github_path, discord_path):
+        routing = self.root / "integrations/connectors/claude/model-routing.json"
+        codex_routing = self.root / "integrations/connectors/codex/model-routing.json"
+        for path in (directory / "config.json", routing, codex_routing, github_path, discord_path):
             contents = path.read_text(encoding="utf-8")
             self.assertIn("\n  \"", contents)
             self.assertTrue(contents.endswith("\n"))
         config = ConversationConfig.load(directory / "config.json")
         self.assertEqual("demo-cmd-discuss-github-issue", config.chat_command)
+        self.assertEqual(default_value("claude"), json.loads(routing.read_text()))
+        self.assertEqual(default_value("codex"), json.loads(codex_routing.read_text()))
+        self.assertEqual(0o600, routing.stat().st_mode & 0o777)
+        customized = json.loads(routing.read_text())
+        customized["routes"]["inquiry"] = "claude-haiku-test"
+        routing.write_text(json.dumps(customized))
+        self.assertEqual("claude-haiku-test", ModelRouting.load(self.root, "claude").model("inquiry"))
         identity = IdentityDirectory.load(directory / "identities.json").developers[0]
         self.assertEqual(("demo/project",), identity.repository_allowlist)
         self.assertFalse(identity.can_create_issue)
@@ -290,6 +302,7 @@ class ConversationSetupTest(unittest.TestCase):
                               probe=self.probe, start=False)
         self.assertEqual([], result["created"])
         self.assertEqual(before, (github_path.read_bytes(), discord_path.read_bytes()))
+        self.assertEqual(customized, json.loads(routing.read_text()))
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_invalid_discord_id_does_not_write_configuration(self, _preflight) -> None:
@@ -299,6 +312,18 @@ class ConversationSetupTest(unittest.TestCase):
                          probe=self.probe, start=False)
         self.assertFalse((self.root / "conversations/config.json").exists())
         self.assertFalse((self.root / "integrations/connectors/github/config.json").exists())
+
+    @patch("ai_evo_skills.conversation_setup._preflight")
+    def test_setup_rejects_invalid_existing_model_routing_without_overwrite(self, _preflight) -> None:
+        routing = self.root / "integrations/connectors/claude/model-routing.json"
+        routing.parent.mkdir(mode=0o700, parents=True)
+        routing.write_text(json.dumps({"schema_version": 1, "adapter": "claude",
+                                       "routes": {"inquiry": "--unsafe"}}))
+        routing.chmod(0o600)
+        with self.assertRaisesRegex(ConversationError, "invalid model routing for claude"):
+            guided_setup(self.project, self.root, prompt=self.prompt, probe=self.probe, start=False)
+        self.assertFalse((self.root / "conversations/config.json").exists())
+        self.assertEqual("--unsafe", json.loads(routing.read_text())["routes"]["inquiry"])
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_missing_catalog_index_stops_before_prompt_or_write(self, _preflight) -> None:

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .conversation_models import ConversationError
+from .conversation_model_routing import MODEL_NAME
 from .process_tree import _birth
 
 
@@ -30,8 +31,14 @@ class CatalogAgentRunner:
         self._running: dict[str, subprocess.Popen[str]] = {}
         self._lock = threading.Lock()
 
+    def running_count(self) -> int:
+        """Count live native AI executions owned by this bridge process."""
+        with self._lock:
+            return sum(process.poll() is None for process in self._running.values())
+
     def run(self, turn_id: str, command: str, adapter: str, inputs: Mapping[str, str],
             artifacts: Path, *, read_only: bool = False,
+            model: str | None = None,
             project_root: Path | None = None,
             conversation_required: bool = False,
             conversation_draft_id: str | None = None,
@@ -39,6 +46,8 @@ class CatalogAgentRunner:
             on_finish: Callable[[int], None] | None = None) -> CommandResult:
         if not turn_id or not command or adapter not in {"codex", "claude"}:
             raise ConversationError("invalid conversation command")
+        if model is not None and (not isinstance(model, str) or MODEL_NAME.fullmatch(model) is None):
+            raise ConversationError("invalid conversation model")
         if any(not isinstance(k, str) or not isinstance(v, str) for k, v in inputs.items()):
             raise ConversationError("invalid command inputs")
         execution_root = project_root.resolve(strict=True) if project_root is not None else self.project_root
@@ -82,6 +91,12 @@ class CatalogAgentRunner:
         if (not isinstance(application, dict) or application.get("mode") != "delegated"
                 or "output_contract" not in application or application.get("executor") != adapter):
             raise ConversationError("conversation command needs a delegated structured output contract")
+        if model is not None:
+            options = application.get("cli_arguments")
+            if (not isinstance(options, list) or not all(isinstance(item, str) for item in options)
+                    or any(item in {"--model", "-m"} or item.startswith("--model=") for item in options)):
+                raise ConversationError("conversation plan cannot accept a model override")
+            application["cli_arguments"] = [*options, "--model", model]
         if response_language is not None:
             if not isinstance(plan.get("with"), dict):
                 raise ConversationError("conversation command plan lacks inputs")

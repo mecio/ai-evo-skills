@@ -51,6 +51,20 @@ class DiscordGatewayBridge:
                          else None)
         self.parent_cursor_path = worklog_root / "conversations" / "creation" / "parent-cursor.json"
 
+    def queue_snapshot(self, channel_id: str) -> dict[str, Any]:
+        """Capture pending messages on the event loop, without exposing message text."""
+        pending = tuple(self.queue._queue)
+        same_thread = [item for item in pending if item.get("channel_id") == channel_id]
+        labels = []
+        for item in same_thread[:5]:
+            content = item.get("content")
+            try:
+                command = parse_command(discord_command_text(content)) if isinstance(content, str) else None
+            except ConversationError:
+                command = None
+            labels.append(command.name if command is not None else "message")
+        return {"total": len(pending), "issue": len(same_thread), "next": labels}
+
     def _parent_cursor(self) -> str | None:
         value = _read_json(self.parent_cursor_path)
         if value is None:
@@ -98,7 +112,8 @@ class DiscordGatewayBridge:
             f"{label}-received:{message.event_id}", f"{label}-received:{message.event_id}")
 
     def process_raw(self, raw: dict[str, Any], *, advance_cursor: bool = True,
-                    inquiry_only: bool = False) -> None:
+                    inquiry_only: bool = False,
+                    queue_snapshot: dict[str, Any] | None = None) -> None:
         if self.bot_user_id is None:
             raise ConversationError("Discord bot identity is unavailable")
         if raw.get("guild_id") != self.guild_id or not isinstance(raw.get("channel_id"), str):
@@ -158,8 +173,12 @@ class DiscordGatewayBridge:
             if advance_cursor:
                 store.advance_inbound_cursor("discord", raw["channel_id"], raw["id"])
             return
-        responses = (self.service.handle(binding, message, inquiry_only=True) if inquiry_only
-                     else self.service.handle(binding, message))
+        if inquiry_only:
+            responses = self.service.handle(binding, message, inquiry_only=True)
+        elif queue_snapshot is not None:
+            responses = self.service.handle(binding, message, queue_snapshot=queue_snapshot)
+        else:
+            responses = self.service.handle(binding, message)
         for response in responses:
             self.sink.send(response)
         if advance_cursor:
@@ -427,6 +446,12 @@ class DiscordGatewayBridge:
                                             inquiry_only=True)
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The ordered worker retries delivery after the work turn.
+            elif command_text == "/queue":
+                try:
+                    await asyncio.to_thread(self.process_raw, raw, advance_cursor=False,
+                                            queue_snapshot=self.queue_snapshot(raw["channel_id"]))
+                except (ConversationError, DiscordClientError, OSError):
+                    pass  # The ordered worker retries without skipping older messages.
             elif (command_text in {"/status", "/progress", "/oppose", "/help", "/context",
                                    "/language en", "/language it"}
                   or command_text.startswith("/context ")

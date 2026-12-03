@@ -16,6 +16,7 @@ from typing import Any, Protocol
 from .conversation_binding import IssueBinding
 from .conversation_identity import IdentityDirectory, _unique_object, read_issue_assignees
 from .conversation_models import ChannelRef, ConversationError, InboundMessage, OutboundMessage
+from .conversation_model_routing import ModelRouting
 from .conversation_router import (clear_work_request, explicit_opposition,
                                   explicit_remote_confirmation, explicit_remote_revocation,
                                   parse_command, references_another_issue,
@@ -30,13 +31,14 @@ from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
-from .conversation_progress import detailed_progress
+from .conversation_progress import _turn_process, detailed_progress
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
 class AgentPort(Protocol):
     def run(self, turn_id: str, command: str, adapter: str, inputs: dict[str, str],
             artifacts: Path, *, read_only: bool = False,
+            model: str | None = None,
             on_start: Any = None, on_finish: Any = None,
             project_root: Path | None = None,
             conversation_required: bool = False,
@@ -130,12 +132,16 @@ class ConversationConfig:
 class ConversationService:
     def __init__(self, worklog_root: Path, identities_path: Path,
                  config: ConversationConfig, agent: AgentPort,
-                 contexts: ConversationContexts | None = None):
+                 contexts: ConversationContexts | None = None,
+                 model_routing: ModelRouting | None = None):
         self.worklog_root = worklog_root
         self.identities_path = identities_path
         self.config = config
         self.agent = agent
         self.contexts = contexts
+        if model_routing is not None and model_routing.adapter != config.ai_adapter:
+            raise ConversationError("model routing adapter does not match conversation adapter")
+        self.model_routing = model_routing or ModelRouting.load(worklog_root, config.ai_adapter)
 
     @staticmethod
     def _reply(message: InboundMessage, kind: str, text: str) -> OutboundMessage:
@@ -534,7 +540,8 @@ class ConversationService:
 
     def _run(self, store: IssueConversationStore, message: InboundMessage, actor: str,
              command: str, inputs: dict[str, str], *, read_only: bool = False,
-             lock_work: bool = True, diagnostics: dict[str, Any] | None = None) -> dict[str, Any]:
+             lock_work: bool = True, diagnostics: dict[str, Any] | None = None,
+             model_route: str | None = None) -> dict[str, Any]:
         turn_id = uuid.uuid4().hex
         execution_root = None
         if diagnostics is not None:
@@ -562,6 +569,10 @@ class ConversationService:
                            if lock_work else None,
                            "on_finish": (lambda code: store.mark_execution_finished(turn_id, code))
                            if lock_work else None}
+            route = model_route or ("supervisor" if command == self.config.supervisor_command else "discussion")
+            model = self.model_routing.model(route)
+            if model is not None:
+                run_options["model"] = model
             if execution_root is not None:
                 run_options["project_root"] = execution_root
                 run_options["conversation_required"] = diagnostics is None
@@ -618,7 +629,8 @@ class ConversationService:
         return {"status": "interrupted", "issue": issue, "turn_id": turn_id}
 
     def handle(self, binding: IssueBinding, message: InboundMessage,
-               *, inquiry_only: bool = False) -> list[OutboundMessage]:
+               *, inquiry_only: bool = False,
+               queue_snapshot: dict[str, Any] | None = None) -> list[OutboundMessage]:
         from .project_conversation import ProjectBinding, handle_project
         if isinstance(binding, ProjectBinding):
             return handle_project(self, binding, message)
@@ -649,9 +661,9 @@ class ConversationService:
             return [self._reply(message, previous["kind"], previous["content"])]
 
         try:
-            if inquiry_only and message.text not in {"/status", "/progress"} and parse_command(message.text) is not None:
+            if inquiry_only and message.text not in {"/status", "/progress", "/queue"} and parse_command(message.text) is not None:
                 result = self._reply(message, "error", "Questo turno risponde solo a domande sul lavoro in corso.")
-            elif (message.text not in {"/status", "/progress", "/stop", "/oppose", "/help"}
+            elif (message.text not in {"/status", "/progress", "/queue", "/stop", "/oppose", "/help"}
                     and not message.text.endswith(" --help")
                     and not message.text.startswith("/autopilot")
                     and not message.text.startswith("/language")
@@ -663,7 +675,8 @@ class ConversationService:
                     result = self._discuss(store, binding, message, developer.developer_id,
                                            repository, may_operate=False, inquiry_only=True)
                 else:
-                    result = self._handle_authorized(store, binding, message, metadata, identities, developer)
+                    result = self._handle_authorized(store, binding, message, metadata, identities,
+                                                     developer, queue_snapshot=queue_snapshot)
         except ConversationError as exc:
             result = self._reply(message, "error", str(exc))
         store.append_outbound(message.channel.adapter, message.channel.conversation_id,
@@ -699,7 +712,8 @@ class ConversationService:
 
     def _handle_authorized(self, store: IssueConversationStore, binding: IssueBinding,
                            message: InboundMessage, metadata: dict[str, Any],
-                           identities: IdentityDirectory, developer: Any) -> OutboundMessage:
+                           identities: IdentityDirectory, developer: Any,
+                           *, queue_snapshot: dict[str, Any] | None = None) -> OutboundMessage:
         command = parse_command(message.text)
         if command and command.name == "command-help":
             name = command.argument
@@ -734,14 +748,14 @@ class ConversationService:
                                      metadata["repository"], may_operate=False, diagnostics=evidence)
         if command and command.name == "help":
             if message.language == "it":
-                text = ("Comandi: /status, /progress, /context [id], "
+                text = ("Comandi: /status, /progress, /queue, /context [id], "
                         "/run [supervised-local|supervised-draft-prs|supervised-branch-only], /resume, "
                         "/rebase-branch, "
                         "/take, /oppose, /stop, /approve <riferimento>, "
                         "/revoke <riferimento>, /language en|it, "
                         "/autopilot enable|disable|status, /skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help. Aggiungi --help a un comando per i dettagli.")
             else:
-                text = ("Commands: /status, /progress, /context [id], "
+                text = ("Commands: /status, /progress, /queue, /context [id], "
                         "/run [supervised-local|supervised-draft-prs|supervised-branch-only], /resume, "
                         "/rebase-branch, "
                         "/take, /oppose, /stop, /approve <reference>, "
@@ -798,6 +812,45 @@ class ConversationService:
         if command and command.name == "progress":
             return self._reply(message, "command_result", detailed_progress(
                 store.issue_root, binding.issue, store.snapshot()["active_work"], message.language))
+        if command and command.name == "queue":
+            state = store.snapshot()
+            active = state["active_work"]
+            live = _turn_process(active).startswith("active:")
+            running_count = getattr(self.agent, "running_count", None)
+            native = running_count() if callable(running_count) else None
+            pending_total = queue_snapshot.get("total") if queue_snapshot else None
+            pending_issue = queue_snapshot.get("issue") if queue_snapshot else None
+            next_items = queue_snapshot.get("next") if queue_snapshot else None
+            pending_label = (f"{pending_issue} per questa issue; {pending_total} nel bridge"
+                             if message.language == "it" else
+                             f"{pending_issue} for this issue; {pending_total} in the bridge")
+            if pending_total is None or pending_issue is None:
+                pending_label = "non disponibile da questo canale" if message.language == "it" else "unavailable from this channel"
+            if message.language == "it":
+                lines = [f"Coda issue #{binding.issue}.",
+                         f"- Messaggi Discord in attesa: {pending_label}.",
+                         f"- Richieste di passaggio di titolarità per questa issue: {len(state['queue'])}.",
+                         "- Turno operativo della issue: "
+                         + ("processo verificato attivo" if live else "registrato, processo non verificato"
+                            if active else "nessuno") + ".",
+                         "- Esecuzioni AI native nel bridge (tutte le issue): "
+                         + (str(native) if native is not None else "non disponibile") + ".",
+                         "- Sub agent del bridge: 0 (non previsti dall'architettura attuale)."]
+            else:
+                lines = [f"Issue #{binding.issue} queue.",
+                         f"- Waiting Discord messages: {pending_label}.",
+                         f"- Ownership handoff requests for this issue: {len(state['queue'])}.",
+                         "- Issue work turn: "
+                         + ("verified live process" if live else "recorded, process unverified"
+                            if active else "none") + ".",
+                         "- Native AI executions in the bridge (all issues): "
+                         + (str(native) if native is not None else "unavailable") + ".",
+                         "- Bridge subagents: 0 (not used by the current architecture)."]
+            if isinstance(next_items, list) and next_items:
+                labels = ", ".join(str(item) for item in next_items)
+                lines.insert(2, ("- Prossimi tipi nella coda della issue: " if message.language == "it"
+                                 else "- Next types in this issue queue: ") + labels + ".")
+            return self._reply(message, "command_result", "\n".join(lines))
         if command and command.name == "status":
             state = store.snapshot()
             active = ("sì" if message.language == "it" else "yes") if state["active_work"] else "no"
@@ -1170,7 +1223,8 @@ class ConversationService:
                            "developer_message": message.text,
                            "conversation_context": json.dumps(context, ensure_ascii=False),
                            "developer_id": actor, "response_language": message.language},
-                          read_only=True, lock_work=may_operate, diagnostics=diagnostics)
+                          read_only=True, lock_work=may_operate, diagnostics=diagnostics,
+                          model_route="inquiry" if inquiry_only else "discussion")
         status, response, proposed = value.get("status"), value.get("response"), value.get("proposed_action")
         if not isinstance(status, str) or status not in {"answered", "clarification-required", "out-of-project", "out-of-issue", "action-proposed"}:
             raise ConversationError("invalid chat classification")

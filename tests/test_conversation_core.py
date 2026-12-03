@@ -22,6 +22,7 @@ from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
 from ai_evo_skills.conversation_activity_status import workflow_status
 from ai_evo_skills.conversation_progress import detailed_progress
+from ai_evo_skills.conversation_model_routing import ModelRouting, default_value
 from ai_evo_skills.conversation_language import translate
 from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identities
 from ai_evo_skills.discord_channel import DiscordConversationSink, render_parts, normalize_discord_message, discord_command_text
@@ -65,6 +66,31 @@ class ConversationCoreTest(unittest.TestCase):
             with self.subTest(message=italian):
                 self.assertEqual(english, translate(italian, "en"))
                 self.assertEqual(italian, translate(italian, "it"))
+
+    def test_conversation_routes_models_by_turn_role(self) -> None:
+        value = default_value("claude")
+        value["routes"]["inquiry"] = "claude-fast"
+        value["routes"]["supervisor"] = "claude-strong"
+
+        class Agent:
+            def __init__(self):
+                self.models = []
+
+            def run(self, _turn, _command, _adapter, _inputs, _artifacts, **options):
+                self.models.append(options.get("model"))
+                return {"status": "answered"}
+
+        agent = Agent()
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "claude"), agent,
+                                      model_routing=ModelRouting("claude", value["routes"]))
+        message = InboundMessage(ChannelRef("discord", "thread-1"), "model-route", "user-1",
+                                 "Question?", NOW.isoformat())
+        service._run(self.store, message, "alice", "chat", {}, read_only=True,
+                     lock_work=False, model_route="inquiry")
+        self.store.initialize_owner("discord")
+        service._run(self.store, message, "alice", "supervise", {})
+        self.assertEqual(["claude-fast", "claude-strong"], agent.models)
 
     def test_workflow_status_separates_last_event_from_unfinished_step(self) -> None:
         path = self.root / "issue-42/activity/events.jsonl"
@@ -205,6 +231,9 @@ class ConversationCoreTest(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
+            def running_count(self):
+                return 2
+
             def run(self, turn_id, command, adapter, inputs, artifacts, **options):
                 self.calls.append((command, inputs))
                 return {"status": "incomplete", "issue": 42, "profile": inputs["profile"],
@@ -222,6 +251,16 @@ class ConversationCoreTest(unittest.TestCase):
 
         self.assertEqual("progress", parse_command(discord_command_text("!progress")).name)
         self.assertEqual("command_result", send("initial-progress", "!progress").kind)
+        self.assertEqual("queue", parse_command(discord_command_text("!queue")).name)
+        queue_reply = service.handle(binding, InboundMessage(
+            channel, "queue-with-snapshot", "user-1", "/queue", NOW.isoformat()),
+            queue_snapshot={"total": 3, "issue": 2, "next": ["resume", "message"]})[0]
+        self.assertEqual("command_result", queue_reply.kind)
+        self.assertIn("Waiting Discord messages: 2 for this issue; 3 in the bridge", queue_reply.text)
+        self.assertIn("Next types in this issue queue: resume, message", queue_reply.text)
+        self.assertIn("Native AI executions in the bridge (all issues): 2", queue_reply.text)
+        self.assertIn("Bridge subagents: 0", queue_reply.text)
+        self.assertEqual([], agent.calls)
 
         self.assertEqual("resume", parse_command("/resume").name)
         self.assertEqual("/resume", discord_command_text("!resume"))
@@ -1446,11 +1485,13 @@ if sys.argv[1:4] == ['runtime', 'command', 'plan']:
     assert '--input' not in sys.argv
     assert json.load(sys.stdin) == {'issue': '42'}
     print(json.dumps({'with': {'issue': '42'}, 'application': {'mode': 'delegated', 'executor': 'codex',
+        'cli_arguments': [],
         'output_contract': {'format': 'json-object', 'schema': {'type': 'object'}},
         'execution_policy': {'workspace': 'read-only', 'network': 'disabled', 'capabilities': []}}}))
 else:
     plan = json.load(sys.stdin)
     assert plan['application']['mode'] == 'delegated'
+    assert plan['application']['cli_arguments'] == ['--model', 'gpt-fast']
     assert plan['with']['response_language'] == 'it'
     assert '--conversation-origin' in sys.argv
     print(json.dumps({'status': 'answered', 'response': 'ok'}))
@@ -1458,8 +1499,11 @@ else:
         fake.chmod(0o700)
         runner = CatalogAgentRunner(project, executable=(str(fake),))
         result = runner.run("turn-1", "chat-command", "codex", {"issue": "42", "response_language": "it"},
-                            project / "artifacts" / "turn-1", read_only=True)
+                            project / "artifacts" / "turn-1", read_only=True, model="gpt-fast")
         self.assertEqual("ok", result.value["response"])
+        with self.assertRaisesRegex(ConversationError, "invalid conversation model"):
+            runner.run("turn-2", "chat-command", "codex", {"issue": "42"},
+                       project / "artifacts" / "turn-2", model="--unsafe")
 
     def test_discord_history_recovers_oldest_first_without_cursor(self) -> None:
         base = 12345678901234567
@@ -1513,14 +1557,22 @@ else:
         class Service:
             def __init__(self):
                 self.messages = []
+                self.queue_snapshots = []
 
-            def handle(self, binding, message):
+            def handle(self, binding, message, *, queue_snapshot=None):
                 self.messages.append(message.message_id)
+                self.queue_snapshots.append(queue_snapshot)
                 return []
 
         service = Service()
         bridge = DiscordGatewayBridge(self.root, parent, guild, Rest(), service)
         bridge.bot_user_id = "66666666666666666"
+        bridge.queue.put_nowait({"channel_id": thread, "content": "!resume"})
+        bridge.queue.put_nowait({"channel_id": "another-thread", "content": "other"})
+        self.assertEqual({"total": 2, "issue": 1, "next": ["resume"]},
+                         bridge.queue_snapshot(thread))
+        bridge.queue.get_nowait()
+        bridge.queue.get_nowait()
         run_raw = {**raw, "guild_id": guild, "channel_id": thread,
                    "content": "!run supervised-branch-only"}
         acknowledgment = bridge.run_acknowledgement(run_raw)
@@ -1545,6 +1597,10 @@ else:
         self.assertEqual(1, len(recovered))
         bridge.process_raw(recovered[0])
         self.assertEqual([later["id"]], service.messages)
+        bridge.process_raw({**recovered[0], "id": "44444444444444446", "content": "!queue"},
+                           advance_cursor=False, queue_snapshot={"total": 2, "issue": 1,
+                                                                 "next": ["resume"]})
+        self.assertEqual(2, service.queue_snapshots[-1]["total"])
         self.assertEqual(later["id"], self.store.inbound_cursor("discord", thread))
         self.assertEqual([], bridge.recover())
 

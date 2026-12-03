@@ -87,11 +87,15 @@ def handle_project(service, binding, message):
             context = [{"role": "developer" if e.get("direction") == "inbound" else "assistant",
                         "content": e.get("content", "")} for e in history]
             turn = uuid.uuid4().hex
+            options = {"read_only": True, "project_root": Path(selected["coordinator_root"])}
+            model = service.model_routing.model("project_discussion")
+            if model is not None:
+                options["model"] = model
             result = service.agent.run(turn, config.project_chat_command, config.ai_adapter, {
                 "repository": config.project_repository, "developer_id": developer.developer_id,
                 "developer_message": message.text, "conversation_context": json.dumps(context),
                 "response_language": message.language}, store.state_dir / "artifacts" / turn,
-                read_only=True, project_root=Path(selected["coordinator_root"]))
+                **options)
             value = result.value if hasattr(result, "value") else result
             if (not isinstance(value, dict) or value.get("status") not in {
                     "answered", "clarification-required", "out-of-project", "action-proposed"}

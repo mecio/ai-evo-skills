@@ -18,6 +18,8 @@ from .connector_paths import discord_directory
 from .connector_identities import (connector_identities_present, identity_value as export_identity_value,
                                    migrate_connector_layout, write_connector_identities)
 from .conversation_models import ConversationError
+from .conversation_model_routing import (ADAPTERS, ModelRouting,
+                                         ensure_default as ensure_model_routing_default, routing_path)
 from .conversation_service import ConversationConfig
 from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_publisher import PublisherError, load_global_config, load_secrets
@@ -363,6 +365,9 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
             launch = True
 
     # Validate all inputs before changing an existing configuration.
+    for model_adapter in ADAPTERS:
+        if os.path.lexists(routing_path(root, model_adapter)):
+            ModelRouting.load(root, model_adapter, repair_permissions=True)
     if current_config is None:
         _write_json(config_path, config_value)
         created.append("config.json")
@@ -378,6 +383,9 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
         updated.extend(["integrations/connectors/github/config.json",
                         "integrations/connectors/discord/accounts.json"])
     ConversationConfig.load(config_path)
+    for model_adapter in ADAPTERS:
+        if ensure_model_routing_default(root, model_adapter):
+            created.append(f"integrations/connectors/{model_adapter}/model-routing.json")
     IdentityDirectory.load(identities_path)
     _setup_project_conversation(root, config_path)
 
