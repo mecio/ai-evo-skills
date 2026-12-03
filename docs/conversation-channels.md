@@ -169,9 +169,8 @@ account in the configured repository; the Italian request `elenca le issue githu
 does the same. This authenticated GitHub read needs no checkout and reports an error if
 the bridge host cannot reach GitHub. Discord acknowledges the lookup before the ordered
 worker calls GitHub, then sends the list or an error. Results are limited to 1000.
-Command and catalog-skill
-`--help` also work without a checkout; workflow commands and direct skill execution
-require a numbered issue.
+Command and catalog-skill `--help` also work without a
+checkout; workflow commands and direct skill execution require a numbered issue.
 AI project discussion is read-only and offline; action proposals never start a supervisor.
 
 Catalogs may add the optional `commands.project_discussion` role to
