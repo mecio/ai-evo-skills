@@ -578,7 +578,8 @@ class ConversationService:
             if execution_root is not None:
                 run_options["project_root"] = execution_root
                 run_options["conversation_required"] = diagnostics is None
-            result = self.agent.run(turn_id, command, self.config.ai_adapter, inputs, artifacts,
+            result = self.agent.run(turn_id, command, self.config.ai_adapter,
+                                    {**inputs, "output_adapter": message.channel.adapter}, artifacts,
                                     **run_options)
             value = result.value if hasattr(result, "value") else result
             if not isinstance(value, dict):
@@ -620,9 +621,9 @@ class ConversationService:
             control = ProjectSupervisorControl(project, self.worklog_root,
                                                self.config.supervisor_control_script)
             assignment = control.inspect(issue)
-            if assignment is not None and (assignment["owner"] != owner or assignment["turn_id"] != turn_id):
-                raise ConversationError("another supervisor owns this issue; recovery required")
             if assignment is not None and assignment["status"] == "active":
+                if assignment["owner"] != owner or assignment["turn_id"] != turn_id:
+                    raise ConversationError("another supervisor owns this issue; recovery required")
                 control.interrupt_owned(issue, assignment["assignment_id"], owner, turn_id)
         if active is not None:
             store.finish_work(turn_id)

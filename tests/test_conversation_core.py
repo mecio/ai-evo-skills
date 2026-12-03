@@ -1598,6 +1598,41 @@ class ConversationCoreTest(unittest.TestCase):
                 process.kill()
                 process.wait()
 
+    def test_dead_turn_recovers_after_older_supervisor_was_interrupted(self) -> None:
+        service = ConversationService(
+            self.root, self.root / "identities.json",
+            ConversationConfig("chat", "supervise", "codex", "scripts/fake-supervisor"), object())
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "later-turn")
+        self.store.attach_supervisor_owner("later-turn", "conversation:discord:alice:later-turn")
+        self.store.attach_process("later-turn", 999999999, 1)
+        self.store.mark_execution_finished("later-turn", 1)
+        with patch("ai_evo_skills.conversation_service.ProjectSupervisorControl") as control:
+            control.return_value.inspect.return_value = {
+                "status": "interrupted", "assignment_id": "run-001",
+                "owner": "conversation:discord:alice:earlier-turn", "turn_id": "earlier-turn"}
+            self.assertEqual("interrupted", service.recover_issue(42)["status"])
+            control.return_value.interrupt_owned.assert_not_called()
+        self.assertIsNone(self.store.snapshot()["active_work"])
+
+    def test_dead_turn_cannot_recover_another_active_supervisor(self) -> None:
+        service = ConversationService(
+            self.root, self.root / "identities.json",
+            ConversationConfig("chat", "supervise", "codex", "scripts/fake-supervisor"), object())
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "later-turn")
+        self.store.attach_supervisor_owner("later-turn", "conversation:discord:alice:later-turn")
+        self.store.attach_process("later-turn", 999999999, 1)
+        self.store.mark_execution_finished("later-turn", 1)
+        with patch("ai_evo_skills.conversation_service.ProjectSupervisorControl") as control:
+            control.return_value.inspect.return_value = {
+                "status": "active", "assignment_id": "run-002",
+                "owner": "conversation:discord:bob:other-turn", "turn_id": "other-turn"}
+            with self.assertRaisesRegex(ConversationError, "another supervisor owns"):
+                service.recover_issue(42)
+            control.return_value.interrupt_owned.assert_not_called()
+        self.assertIsNotNone(self.store.snapshot()["active_work"])
+
     def test_supervisor_control_rejects_other_owner_and_verifies_interruption(self) -> None:
         project = self.root / "project"
         worklog = project / ".ai-evo-work"
@@ -1711,12 +1746,14 @@ else:
     assert plan['application']['mode'] == 'delegated'
     assert plan['application']['cli_arguments'] == ['--model', 'gpt-fast']
     assert plan['with']['response_language'] == 'it'
+    assert plan['with']['output_adapter'] == 'discord'
     assert '--conversation-origin' in sys.argv
     print(json.dumps({'status': 'answered', 'response': 'ok'}))
 """)
         fake.chmod(0o700)
         runner = CatalogAgentRunner(project, executable=(str(fake),))
-        result = runner.run("turn-1", "chat-command", "codex", {"issue": "42", "response_language": "it"},
+        result = runner.run("turn-1", "chat-command", "codex", {"issue": "42", "response_language": "it",
+                                                                  "output_adapter": "discord"},
                             project / "artifacts" / "turn-1", read_only=True, model="gpt-fast")
         self.assertEqual("ok", result.value["response"])
         with self.assertRaisesRegex(ConversationError, "invalid conversation model"):

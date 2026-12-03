@@ -72,6 +72,9 @@ class CatalogAgentRunner:
         response_language = supplied.pop("response_language", None)
         if response_language is not None and response_language not in {"en", "it"}:
             raise ConversationError("unsupported conversation language")
+        output_adapter = supplied.pop("output_adapter", None)
+        if output_adapter is not None and output_adapter not in {"discord", "cli"}:
+            raise ConversationError("unsupported conversation output adapter")
         argv = [*self.executable, "runtime", "command", "plan", command,
                 "--adapter", adapter, "--conversation-origin", "--inputs-json-stdin"]
         try:
@@ -97,10 +100,13 @@ class CatalogAgentRunner:
                     or any(item in {"--model", "-m"} or item.startswith("--model=") for item in options)):
                 raise ConversationError("conversation plan cannot accept a model override")
             application["cli_arguments"] = [*options, "--model", model]
-        if response_language is not None:
+        if response_language is not None or output_adapter is not None:
             if not isinstance(plan.get("with"), dict):
                 raise ConversationError("conversation command plan lacks inputs")
-            plan["with"]["response_language"] = response_language
+            if response_language is not None:
+                plan["with"]["response_language"] = response_language
+            if output_adapter is not None:
+                plan["with"]["output_adapter"] = output_adapter
         if read_only:
             policy = application.get("execution_policy")
             if (not isinstance(policy, dict) or policy.get("workspace") != "read-only"

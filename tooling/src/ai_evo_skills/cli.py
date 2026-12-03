@@ -1622,6 +1622,16 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         name = "English" if response_language == "en" else "Italian"
         envelope["instructions"].append(
             f"Write user-facing response prose in {name}. Preserve structured keys, identifiers, and quoted source text.")
+    output_adapter = step["with"].get("output_adapter")
+    if output_adapter == "discord":
+        envelope["instructions"].append(
+            "The user receives this result in a Discord issue thread. For a discrete decision supported by the "
+            "supervisor output contract, return decision_request with explicit options so the user can choose "
+            "in Discord. Do not direct the user to a local terminal for that decision. Keep terminal commands "
+            "only when the workflow has no supported Discord action, and explain the actual blocker.")
+    elif output_adapter == "cli":
+        envelope["instructions"].append(
+            "The user receives this result in an interactive CLI session. Use CLI syntax for follow-up actions.")
     if args.conversation_origin:
         envelope["instructions"].append(
             "Format user-facing questions in response/reason as readable Markdown inside the existing JSON string fields. "
