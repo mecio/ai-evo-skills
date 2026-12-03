@@ -2663,16 +2663,16 @@ def parser() -> argparse.ArgumentParser:
     work_git_sub = work_git.add_subparsers(dest="work_git_command", required=True)
     work_git_sub.add_parser("once", help="commit, pull and push once").set_defaults(func=cmd_work_git_once)
     work_git_run = work_git_sub.add_parser("run", help="synchronize continuously in the foreground")
-    work_git_run.add_argument("--interval", type=positive_timeout, default=60.0,
-                              help="seconds between cycles (default: 60)")
+    work_git_run.add_argument("--interval", type=positive_timeout, default=300.0,
+                              help="seconds between cycles (default: 300)")
     work_git_run.add_argument("--max-backoff", type=positive_timeout, default=300.0,
                               help="maximum retry delay after an error (default: 300)")
     work_git_run.set_defaults(func=cmd_work_git_run)
     for action in ("start", "status", "stop", "restart"):
         item = work_git_sub.add_parser(action, help=f"{action} the detached work Git sync")
         if action in {"start", "restart"}:
-            item.add_argument("--interval", type=positive_timeout, default=60.0,
-                              help="seconds between cycles (default: 60)")
+            item.add_argument("--interval", type=positive_timeout, default=300.0,
+                              help="seconds between cycles (default: 300)")
             item.add_argument("--max-backoff", type=positive_timeout, default=300.0,
                               help="maximum retry delay after an error (default: 300)")
         item.set_defaults(func=cmd_work_git_lifecycle)

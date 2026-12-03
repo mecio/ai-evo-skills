@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ai_evo_skills import work_git_sync
+from ai_evo_skills.cli import parser
 from ai_evo_skills.work_git_sync import WorkGitError, synchronize
 
 
@@ -16,6 +17,12 @@ def git(root: Path, *args: str) -> str:
 
 
 class WorkGitSyncTests(unittest.TestCase):
+    def test_default_interval_is_five_minutes(self) -> None:
+        for action in ("run", "start", "restart"):
+            with self.subTest(action=action):
+                args = parser().parse_args(["work", "git", action])
+                self.assertEqual(300.0, args.interval)
+
     def test_commits_pulls_and_pushes_work_repository(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
