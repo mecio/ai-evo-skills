@@ -49,6 +49,8 @@ The developer-owned model rules live in `integrations/connectors/claude/model-ro
 
 The Codex file has the same routes with `"adapter": "codex"`. A `null` value keeps the native CLI model choice. Set one route to a model identifier supported by that adapter to override only that route; `inquiry` covers read-only questions arriving during work. The runner passes the choice as `--model` to the native Claude or Codex command. Invalid or unsafe values block startup and setup. These files contain no credentials and can be committed in a Git-backed `.ai-evo-work` repository; setup does not commit them. Catalog recipe steps and direct skill invocations keep their catalog-defined model behavior.
 
+Use `/switch-ai` in the CLI or `!switch-ai` on Discord to alternate between Codex and Claude. Add `codex` or `claude` to select one explicitly, for example `!switch-ai claude`. The choice is saved for that conversation thread and applies to subsequent discussion, supervisor and direct skill turns. The existing thread transcript and issue worklogs stay available; a new native AI session receives the recent transcript as conversation context, not the other provider's private session state. The owning Assignee changes the AI in an issue thread when no work turn is active. The `issue-project` thread also accepts the command without a checkout. Its `!toolbar`, issue `!status` and switch responses display buttons for both AIs and mark the selected one. An existing button message keeps the label it had when sent, so request `!toolbar` or `!status` again to see the current selection.
+
 The guided setup fills in your identity. GitHub identity and local Git email mapping live in `integrations/connectors/github/config.json`:
 
 ```json

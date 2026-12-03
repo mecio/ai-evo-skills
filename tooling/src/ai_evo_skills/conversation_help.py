@@ -9,6 +9,7 @@ COMMAND_HELP = {
     "issues": ("[tag ...]", "Elenca le issue aperte assegnate a te. Ogni tag deve comparire nel titolo o nella milestone; usa le virgolette per una frase. Disponibile in issue-project senza selezionare un checkout.", "List open issues assigned to you. Every tag must appear in the title or milestone; quote a phrase to keep it together. Available in issue-project without selecting a checkout.", "parser login"),
     "overview": ("", "Nel thread issue-project elenca le issue locali del repository con stato del supervisor salvato, percentuale delle stazioni completate e verifica attuale del PID IA. Non richiede un checkout.", "In issue-project list local repository issues with saved supervisor status, completed station percentage and a current AI PID check. No checkout required.", ""),
     "usage": ("", "Nel thread issue-project mostra la percentuale di utilizzo IA rimanente, se disponibile dal provider. Non richiede un checkout né avvia un turno IA.", "In issue-project show the remaining AI usage percentage when the provider exposes it. No checkout or AI turn is needed.", ""),
+    "switch-ai": ("[codex|claude]", "Cambia l'IA di questa conversazione conservando il transcript. Senza argomento passa all'altra IA; solo l'Assignee titolare può cambiare una issue.", "Change this conversation's AI while preserving its transcript. With no argument, switch to the other AI; only the owning Assignee may switch an issue.", "claude"),
     "run": ("[supervised-local|supervised-branch-only|supervised-draft-prs]", "Avvia o riprende il workflow. supervised-local: implementazione e review locali (predefinito); supervised-branch-only: anche push dei branch; supervised-draft-prs: anche PR draft. Richiede Assignee titolare e contesto verificato. L'autopilot va abilitato separatamente.", "Start or resume the workflow. supervised-local: local implementation and review (default); supervised-branch-only: also push branches; supervised-draft-prs: also create draft PRs. Requires the owning Assignee and a verified context. Enable autopilot separately.", "supervised-draft-prs"),
     "resume": ("", "Riprende il supervisor interrotto o un segmento di recovery `incomplete` con checkpoint verificato, mantenendo il profilo registrato. Il catalogo verifica worktree e checkpoint prima di agire; non cambia la delega autopilot.", "Resume the interrupted supervisor or an `incomplete` recovery segment with a verified checkpoint, preserving its recorded profile. The catalog checks the worktree and checkpoints before acting; autopilot consent is unchanged.", ""),
     "autopilot": ("enable|disable|status", "Registra o revoca il consenso, oppure mostra lo stato. enable non avvia il lavoro: il successivo run sceglie l'obiettivo. Solo l'Assignee titolare può modificare il consenso.", "Record or revoke consent, or show status. enable does not start work: the next run selects the goal. Only the owning Assignee can change consent.", "enable"),
@@ -52,7 +53,7 @@ def command_help(name: str, *, language: str, prefix: str) -> str:
 ISSUE_COMMAND_ORDER = (
     "status", "progress", "progressbar", "plan-info", "approve-plan", "queue", "context", "run", "resume", "rebase-branch",
     "skill", "autopilot", "take", "oppose", "stop", "approve", "revoke",
-    "language", "help",
+    "language", "switch-ai", "help",
 )
 
 

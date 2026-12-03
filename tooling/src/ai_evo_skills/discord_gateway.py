@@ -51,7 +51,7 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
         return None
     command = custom_id[len("ai-evo:command:"):]
     if not (re.fullmatch(
-            r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
+            r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai (?:codex|claude))",
             command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id):
         return None
     return {"_interaction": True,
@@ -285,6 +285,7 @@ class DiscordGatewayBridge:
                     self.creation.handle(message)
                     if self.creation is not None
                     and self.service.config.creation_repository == self.service.config.project_repository
+                    and not message.text.startswith("/switch-ai")
                     else [])
                 try:
                     import_responses = (self.issue_import.handle(message)

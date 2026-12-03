@@ -151,6 +151,7 @@ else:
         store.issue = 42
         store.state_dir = self.root / "issue-42/conversations"
         store.cancel_request.return_value = None
+        store.ai_adapter.return_value = "codex"
         message = InboundMessage(ChannelRef("discord", "thread"), "1", "user", "Question",
                                  "2026-12-01T10:00:00Z")
         with self.assertRaisesRegex(ConversationError, "Scegli il contesto"):

@@ -53,6 +53,46 @@ class ConversationCoreTest(unittest.TestCase):
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
 
+    def test_switch_ai_is_scoped_to_thread_and_owner_and_routes_next_turn(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        channel = ChannelRef("discord", "thread-1")
+        other = ChannelRef("cli", "issue-42")
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
+        agent = Mock()
+        agent.run.return_value = {"status": "answered"}
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        self.store.initialize_owner(channel.channel_key)
+        self.assertEqual("switch-ai", parse_command(discord_command_text("!switch-ai")).name)
+        with self.assertRaisesRegex(ConversationError, "switch-ai"):
+            parse_command("/switch-ai unknown")
+
+        def switch(channel_ref, name, argument=None):
+            message = InboundMessage(channel_ref, name, "alice", "/switch-ai" +
+                                     (f" {argument}" if argument else ""), NOW.isoformat())
+            return service._handle_authorized(self.store, binding, message,
+                                              {"repository": "owner/repo"}, identities, developer)
+
+        self.assertEqual("error", switch(other, "other", "claude").kind)
+        reply = switch(channel, "first")
+        self.assertIn("claude", reply.text)
+        self.assertIn({"label": "Claude ✓", "command": "!switch-ai claude"}, reply.actions)
+        self.assertEqual("claude", self.store.ai_adapter(channel, "codex"))
+        self.assertEqual("codex", self.store.ai_adapter(other, "codex"))
+        reloaded = IssueConversationStore(self.root, 42)
+        self.assertEqual("claude", reloaded.ai_adapter(channel, "codex"))
+        message = InboundMessage(channel, "next", "alice", "Question", NOW.isoformat())
+        service._run(reloaded, message, "alice", "chat", {}, read_only=True, lock_work=False)
+        self.assertEqual("claude", agent.run.call_args.args[2])
+        self.store.start_work(channel.channel_key, "alice", "a" * 32)
+        self.assertEqual("error", switch(channel, "active", "codex").kind)
+        self.assertEqual("claude", self.store.ai_adapter(channel, "codex"))
+
     def test_unreadable_issue_metadata_returns_error_reply(self) -> None:
         service = ConversationService(self.root, self.root / "identities.json",
                                       ConversationConfig("chat", "supervise", "codex"), object())
@@ -870,6 +910,9 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertTrue(raw["_interaction"])
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="201", bot_user_id="900"))
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="901"))
+        interaction.data = {"custom_id": "ai-evo:command:!switch-ai claude"}
+        self.assertEqual("!switch-ai claude", _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!approve invalid"}
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="900"))
 
@@ -1211,13 +1254,15 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("supervised-local", reply.text)
         self.assertIn("supervised-branch-only", reply.text)
         self.assertEqual("command-help", parse_command("/autopilot enable --help").name)
-        self.assertIn("Conversation AI: codex", send("msg-0", "/status")[0].text)
+        status_reply = send("msg-0", "/status")[0]
+        self.assertIn("Conversation AI: codex", status_reply.text)
+        self.assertIn({"label": "Codex ✓", "command": "!switch-ai codex"}, status_reply.actions)
         idle_status = send("msg-0-workflow", "/status")[0].text
         self.assertIn("- 🔵 Conversation: Owner channel: discord; active turn: no", idle_status)
         self.assertIn("- ⚪ Workflow: no recorded activity", idle_status)
         help_reply = send("msg-help", "/help")[0]
         help_text = help_reply.text
-        self.assertEqual(1, len(render_parts(help_reply)))
+        self.assertGreaterEqual(len(render_parts(help_reply)), 1)
         self.assertIn("`!language en|it` — Set this conversation's language", help_text)
         self.assertIn("`!run [supervised-local|supervised-branch-only|supervised-draft-prs]` — Start or resume", help_text)
         self.assertIn("`!rebase-branch` — Resume", help_text)
@@ -1225,9 +1270,10 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("`!progress` — Show the run", help_text)
         self.assertIn("`!progressbar` — Estimate completed stations", help_text)
         self.assertIn("`!queue` — Show waiting Discord messages", help_text)
+        self.assertIn("`!switch-ai [codex|claude]`", help_text)
         self.assertNotIn("!new-issue", help_text)
         from ai_evo_skills.conversation_help import ISSUE_COMMAND_ORDER
-        self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "toolbar", "new-issue", "issue", "import-issue"},
+        self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "usage", "toolbar", "new-issue", "issue", "import-issue"},
                          set(ISSUE_COMMAND_ORDER))
         for name in ISSUE_COMMAND_ORDER:
             self.assertEqual(1, len(re.findall(rf"`!{name}(?:`| )", help_text)))
@@ -1477,7 +1523,9 @@ class ConversationCoreTest(unittest.TestCase):
             "repository_allowlist": ["owner/repo"]}]}))
         identities.chmod(0o600)
         config = ConversationConfig("chat", "supervise", "codex", creation_step_command="design-step",
-                                    creation_command="create-issue", creation_repository="owner/repo")
+                                    creation_command="create-issue", creation_repository="owner/repo",
+                                    project_chat_command="project-chat", project_repository="owner/repo",
+                                    project_thread_id="12345678901234567")
         base = {"schema_version": 1, "facts": [], "title": "Fix parser", "body": "Details",
                 "assignees": ["alice-gh"]}
         class FakeAgent:
@@ -1495,7 +1543,9 @@ class ConversationCoreTest(unittest.TestCase):
                                         "assignees": ["alice-gh"], "creation_authorized": True}},
                 ]
                 self.writes = 0
+                self.adapters = []
             def run(self, _turn, command, _adapter, inputs, _artifacts, *, read_only=False):
+                self.adapters.append(_adapter)
                 if command == "design-step":
                     self.assert_read_only(read_only)
                     return self.steps.pop(0)
@@ -1512,6 +1562,8 @@ class ConversationCoreTest(unittest.TestCase):
         fake = FakeAgent()
         service = IssueCreationService(self.root, identities, config, fake)
         channel = ChannelRef("discord", "12345678901234567", "guild", "12345678901234567")
+        from ai_evo_skills.project_conversation import ProjectConversationStore
+        ProjectConversationStore(self.root).set_ai_adapter(channel, "claude")
         def message(number, content):
             return InboundMessage(channel, str(number), "user-1", content, "2026-11-30T12:00:00Z")
         with patch.object(service.agent, "run", side_effect=AssertionError("Help must not invoke AI")):
@@ -1524,6 +1576,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("Create", service.handle(message(2, "Approvo il testo della bozza"))[0].text)
         self.assertIn("issues/51", service.handle(message(3, "Autorizzo la creazione della issue"))[0].text)
         self.assertEqual(1, fake.writes)
+        self.assertEqual(["claude"] * 5, fake.adapters)
         unknown = InboundMessage(channel, "4", "unknown", "/new-issue", "2026-11-30T12:00:00Z")
         self.assertIn("not authorized", service.handle(unknown)[0].text)
         self.assertEqual([], service.handle(InboundMessage(

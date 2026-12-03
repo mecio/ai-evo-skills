@@ -583,13 +583,16 @@ class ConversationService:
                            "on_finish": (lambda code: store.mark_execution_finished(turn_id, code))
                            if lock_work else None}
             route = model_route or ("supervisor" if command == self.config.supervisor_command else "discussion")
-            model = self.model_routing.model(route)
+            ai_adapter = store.ai_adapter(message.channel, self.config.ai_adapter)
+            routing = (self.model_routing if ai_adapter == self.config.ai_adapter else
+                       ModelRouting.load(self.worklog_root, ai_adapter))
+            model = routing.model(route)
             if model is not None:
                 run_options["model"] = model
             if execution_root is not None:
                 run_options["project_root"] = execution_root
                 run_options["conversation_required"] = diagnostics is None
-            result = self.agent.run(turn_id, command, self.config.ai_adapter,
+            result = self.agent.run(turn_id, command, ai_adapter,
                                     {**inputs, "output_adapter": message.channel.adapter}, artifacts,
                                     **run_options)
             value = result.value if hasattr(result, "value") else result
@@ -771,6 +774,24 @@ class ConversationService:
             prefix = "!" if message.channel.adapter == "discord" else "/"
             text = command_list(language=message.language, prefix=prefix)
             return self._reply(message, "command_result", text)
+        if command and command.name == "switch-ai":
+            if not is_assignee or owner != message.channel.channel_key:
+                return self._reply(message, "error", "Solo l'Assignee titolare può cambiare IA."
+                                   if message.language == "it" else "Only the owning Assignee may switch AI.")
+            if store.snapshot()["active_work"] is not None:
+                return self._reply(message, "error", "Attendi la fine del turno operativo prima di cambiare IA."
+                                   if message.language == "it" else "Wait for the active work turn before switching AI.")
+            current = store.ai_adapter(message.channel, self.config.ai_adapter)
+            selected = command.argument or ("claude" if current == "codex" else "codex")
+            ModelRouting.load(self.worklog_root, selected)
+            store.set_ai_adapter(message.channel, selected, require_idle=True)
+            actions = tuple({"label": f"{name.title()}{' ✓' if name == selected else ''}",
+                             "command": f"!switch-ai {name}"} for name in ("codex", "claude"))
+            response = (f"IA della conversazione: {selected}. Il transcript resta disponibile ai prossimi turni."
+                        if message.language == "it" else
+                        f"Conversation AI: {selected}. The transcript remains available to future turns.")
+            return self._reply(message, "command_result", response,
+                               actions=actions if message.channel.adapter == "discord" else ())
         if command and command.name == "context":
             if self.contexts is None:
                 return self._reply(message, "error", "La scelta del contesto non è configurata.")
@@ -882,11 +903,11 @@ class ConversationService:
             if message.language == "it":
                 summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "
                            f"turno attivo: {active}; richieste in coda: {len(state['queue'])}; "
-                           f"IA del dialogo: {self.config.ai_adapter}.")
+                           f"IA del dialogo: {store.ai_adapter(message.channel, self.config.ai_adapter)}.")
             else:
                 summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversation: Owner channel: {state['owner_channel'] or 'none'}; "
                            f"active turn: {active}; queued requests: {len(state['queue'])}; "
-                           f"Conversation AI: {self.config.ai_adapter}.")
+                           f"Conversation AI: {store.ai_adapter(message.channel, self.config.ai_adapter)}.")
             summary += f"{remote}{missing_assignees}\n{workflow_status(self.worklog_root, binding.issue, message.language)}"
             recovery_hint = self._status_recovery_hint(store, state, message, is_assignee=is_assignee)
             if recovery_hint:
@@ -976,6 +997,12 @@ class ConversationService:
                     label = ("**In attesa di una tua risposta**" if message.language == "it"
                              else "**Waiting for your reply**")
                     summary = label + "\n\n" + summary
+            if (not status_actions and message.channel.adapter == "discord"
+                    and is_assignee and owner == message.channel.channel_key):
+                selected = store.ai_adapter(message.channel, self.config.ai_adapter)
+                status_actions = tuple(
+                    {"label": f"{name.title()}{' ✓' if name == selected else ''}",
+                     "command": f"!switch-ai {name}"} for name in ("codex", "claude"))
             return self._reply(message, "input_request" if waiting_for_input else "command_result",
                                summary, actions=status_actions)
         if not is_assignee:
@@ -1256,7 +1283,8 @@ class ConversationService:
         store.start_work(message.channel.channel_key, actor, turn_id)
         try:
             result = self.agent.invoke_skill(
-                turn_id, name, matches[0], binding.issue, self.config.ai_adapter,
+                turn_id, name, matches[0], binding.issue,
+                store.ai_adapter(message.channel, self.config.ai_adapter),
                 store.state_dir / "artifacts" / turn_id,
                 project_root=Path(selected["coordinator_root"]),
                 on_start=lambda pid, ticks: store.attach_process(turn_id, pid, ticks),

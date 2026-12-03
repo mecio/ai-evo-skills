@@ -50,6 +50,21 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual(self.root, kwargs["project_root"])
         self.assertFalse((self.root / "issue-0").exists())
 
+    def test_switch_ai_preserves_project_history_and_updates_toolbar(self):
+        self.send("/context dev")
+        self.send("First question")
+        selected = self.send("/switch-ai claude")
+        self.assertIn("claude", selected.text)
+        self.assertEqual("claude", ProjectConversationStore(self.root).ai_adapter(
+            ChannelRef("cli", "issue-project"), "codex"))
+        self.send("Second question")
+        args = self.agent.run.call_args.args
+        self.assertEqual("claude", args[2])
+        history = json.loads(args[3]["conversation_context"])
+        self.assertTrue(any("First question" in item["content"] for item in history))
+        self.assertIn("AI: claude", self.send("/status").text)
+        self.assertIn("codex", self.send("/switch-ai").text)
+
     def test_assigned_issue_list_needs_no_checkout_and_uses_mapped_login(self):
         self.assertIn("/issues", self.send("/issues --help").text)
         with patch("ai_evo_skills.project_conversation.subprocess.run") as run:
@@ -316,18 +331,27 @@ class ProjectConversationTest(unittest.TestCase):
         binding = ProjectBinding("discord", "123")
         reply = self.service.handle(binding, message)[0]
         self.assertEqual("command_result", reply.kind)
-        self.assertEqual(10, len(reply.actions))
+        self.assertEqual(12, len(reply.actions))
         self.assertEqual("!issues", reply.actions[0]["command"])
         self.assertIn("!usage", [action["command"] for action in reply.actions])
+        self.assertIn({"label": "Codex ✓", "command": "!switch-ai codex"}, reply.actions)
         self.assertIn("!issue <number>", reply.text)
         self.assertEqual(reply.actions, self.service.handle(binding, message)[0].actions)
+        switched = self.service.handle(binding, InboundMessage(
+            channel, "switch-1", "user-1", "/switch-ai claude",
+            "2026-12-02T12:00:01+00:00"))[0]
+        self.assertIn({"label": "Claude ✓", "command": "!switch-ai claude"}, switched.actions)
+        updated = self.service.handle(binding, InboundMessage(
+            channel, "toolbar-2", "user-1", "/toolbar",
+            "2026-12-02T12:00:02+00:00"))[0]
+        self.assertIn({"label": "Claude ✓", "command": "!switch-ai claude"}, updated.actions)
 
         client = Mock()
         client.find_message.return_value = None
         client.send_message.return_value = "500"
         DiscordConversationSink(client).send(reply)
         rows = client.send_message.call_args.kwargs["components"]
-        self.assertEqual([5, 5], [len(row["components"]) for row in rows])
+        self.assertEqual([5, 5, 2], [len(row["components"]) for row in rows])
         self.assertEqual("ai-evo:command:!issues", rows[0]["components"][0]["custom_id"])
 
         interaction = SimpleNamespace(
@@ -551,10 +575,11 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual("Creation dialogue", send(1001, "!new-issue").text)
         self.assertEqual("Creation dialogue", send(1002, "Approvo il testo della bozza").text)
         self.assertEqual("Creation dialogue", send(1003, "Autorizzo la creazione della issue").text)
-        self.assertEqual("Imported issue", send(1004, "!import-issue 51").text)
+        self.assertIn("claude", send(1004, "!switch-ai claude").text)
+        self.assertEqual("Imported issue", send(1005, "!import-issue 51").text)
         self.assertEqual(["/status", "/new-issue", "Approvo il testo della bozza",
                           "Autorizzo la creazione della issue", "/import-issue 51"], seen)
-        self.assertEqual("1004", ProjectConversationStore(self.root).inbound_cursor("discord", "123"))
+        self.assertEqual("1005", ProjectConversationStore(self.root).inbound_cursor("discord", "123"))
 
     def test_setup_provisions_folder_and_thread_idempotently(self):
         from ai_evo_skills.conversation_setup import _setup_project_conversation

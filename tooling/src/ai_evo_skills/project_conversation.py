@@ -15,6 +15,7 @@ from .conversation_store import IssueConversationStore, _private_directory, _rea
 from .conversation_activity_status import _small_object
 from .conversation_progress import _turn_process, station_progress
 from .ai_usage import usage_status
+from .conversation_model_routing import ModelRouting
 
 
 @dataclass(frozen=True)
@@ -233,19 +234,35 @@ def handle_project(service, binding, message):
             response = _project_activities(service.worklog_root, config.project_repository,
                                            message.language == "it")
         elif text == "/usage":
-            response = usage_status(config.ai_adapter, italian=message.language == "it")
+            response = usage_status(store.ai_adapter(message.channel, config.ai_adapter),
+                                    italian=message.language == "it")
+        elif (command := parse_command(text)) is not None and command.name == "switch-ai":
+            current = store.ai_adapter(message.channel, config.ai_adapter)
+            selected = command.argument or ("claude" if current == "codex" else "codex")
+            ModelRouting.load(service.worklog_root, selected)
+            store.set_ai_adapter(message.channel, selected)
+            response = (f"IA della conversazione: {selected}. Il transcript resta disponibile ai prossimi turni."
+                        if message.language == "it" else
+                        f"Conversation AI: {selected}. The transcript remains available to future turns.")
+            if binding.adapter == "discord":
+                actions = tuple({"label": f"{name.title()}{' ✓' if name == selected else ''}",
+                                 "command": f"!switch-ai {name}"} for name in ("codex", "claude"))
         elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
             response = "Language updated."
         elif text == "/status":
-            response = (f"issue-project: project {config.project_repository}; AI: {config.ai_adapter}. "
+            response = (f"issue-project: project {config.project_repository}; AI: "
+                        f"{store.ai_adapter(message.channel, config.ai_adapter)}. "
                         "Read-only discussion. Use /help for commands.")
         elif text == "/toolbar" and binding.adapter == "discord":
             italian = message.language == "it"
+            selected_ai = store.ai_adapter(message.channel, config.ai_adapter)
             buttons = (
                 ("Issue assegnate" if italian else "Assigned issues", "!issues"),
                 ("Panoramica" if italian else "Overview", "!overview"),
                 ("Utilizzo IA" if italian else "AI usage", "!usage"),
+                (f"Codex{' ✓' if selected_ai == 'codex' else ''}", "!switch-ai codex"),
+                (f"Claude{' ✓' if selected_ai == 'claude' else ''}", "!switch-ai claude"),
                 ("Contesti" if italian else "Contexts", "!context"),
                 ("Recipe", "!skill recipe"),
                 ("Comandi" if italian else "Commands", "!skill cmd"),
@@ -274,6 +291,7 @@ def handle_project(service, binding, message):
                             f"- {prefix}status — Mostra lo stato del progetto.\n"
                             f"- {prefix}overview — Mostra stato, avanzamento e PID IA delle issue.\n"
                             f"- {prefix}usage — Mostra la percentuale d'uso IA rimanente, se disponibile.\n"
+                            f"- {prefix}switch-ai [codex|claude] — Cambia IA mantenendo il transcript.\n"
                             f"- {prefix}help — Mostra questo elenco.")
                 if binding.adapter == "discord":
                     response += ("\n- !toolbar — Mostra i comandi come pulsanti."
@@ -292,6 +310,7 @@ def handle_project(service, binding, message):
                             f"- {prefix}status — Show project status.\n"
                             f"- {prefix}overview — Show issue status, progress and AI PID.\n"
                             f"- {prefix}usage — Show the remaining AI usage percentage, when available.\n"
+                            f"- {prefix}switch-ai [codex|claude] — Switch AI and keep the transcript.\n"
                             f"- {prefix}help — Show this list.")
                 if binding.adapter == "discord":
                     response += ("\n- !toolbar — Show commands as buttons."
@@ -333,10 +352,13 @@ def handle_project(service, binding, message):
                         "content": e.get("content", "")} for e in history]
             turn = uuid.uuid4().hex
             options = {"read_only": True, "project_root": Path(selected["coordinator_root"])}
-            model = service.model_routing.model("project_discussion")
+            ai_adapter = store.ai_adapter(message.channel, config.ai_adapter)
+            routing = (service.model_routing if ai_adapter == config.ai_adapter else
+                       ModelRouting.load(service.worklog_root, ai_adapter))
+            model = routing.model("project_discussion")
             if model is not None:
                 options["model"] = model
-            result = service.agent.run(turn, config.project_chat_command, config.ai_adapter, {
+            result = service.agent.run(turn, config.project_chat_command, ai_adapter, {
                 "repository": config.project_repository, "developer_id": developer.developer_id,
                 "developer_message": message.text, "conversation_context": json.dumps(context),
                 "response_language": message.language}, store.state_dir / "artifacts" / turn,

@@ -218,7 +218,13 @@ class IssueCreationService:
                       "draft_context": json.dumps(current["context"] or {}, ensure_ascii=False),
                       "response_language": message.language}
             artifacts = self.root / "artifacts" / key / turn_id
-            result = self.agent.run(turn_id, self.config.creation_step_command, self.config.ai_adapter,
+            ai_adapter = self.config.ai_adapter
+            if (message.channel.adapter == "discord"
+                    and message.channel.conversation_id == self.config.project_thread_id):
+                from .project_conversation import ProjectConversationStore
+                ai_adapter = ProjectConversationStore(self.worklog_root).ai_adapter(
+                    message.channel, self.config.ai_adapter)
+            result = self.agent.run(turn_id, self.config.creation_step_command, ai_adapter,
                                     inputs, artifacts, read_only=True,
                                     **({"project_root": execution_root,
                                         "conversation_required": True,
@@ -234,7 +240,7 @@ class IssueCreationService:
                 current["last_response"] = "Creazione della issue avviata; attendo la verifica remota."
                 _write_json(path, current)
                 create_id = uuid.uuid4().hex
-                created = self.agent.run(create_id, self.config.creation_command, self.config.ai_adapter,
+                created = self.agent.run(create_id, self.config.creation_command, ai_adapter,
                                          {"issue_draft": json.dumps(value["approved_draft"], ensure_ascii=False)},
                                          self.root / "artifacts" / key / create_id,
                                          **({"project_root": execution_root,

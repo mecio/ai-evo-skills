@@ -28,9 +28,14 @@ def parse_command(text: str) -> LocalCommand | None:
             return LocalCommand("command-help", name)
         raise ConversationError("invalid help command")
     if text in {"/status", "/progress", "/progressbar", "/queue", "/stop", "/take", "/help", "/toolbar", "/oppose", "/context", "/resume",
-                "/usage",
+                "/usage", "/switch-ai",
                 "/rebase-branch", "/plan-info"}:
         return LocalCommand(text[1:])
+    if text.startswith("/switch-ai "):
+        adapter = text[len("/switch-ai "):]
+        if adapter not in {"codex", "claude"}:
+            raise ConversationError("use /switch-ai [codex|claude]")
+        return LocalCommand("switch-ai", adapter)
     if text == "/autopilot" or text.startswith("/autopilot "):
         argument = text.partition(" ")[2] or "status"
         if argument not in {"enable", "disable", "status"}:

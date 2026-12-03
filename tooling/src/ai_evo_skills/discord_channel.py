@@ -15,7 +15,7 @@ _COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", 
 _COMMAND = re.compile(rf"^!\s*({_COMMAND_NAMES})(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
 PROJECT_TOOLBAR_COMMANDS = frozenset({
-    "!issues", "!overview", "!usage", "!context", "!skill recipe", "!skill cmd",
+    "!issues", "!overview", "!usage", "!switch-ai codex", "!switch-ai claude", "!context", "!skill recipe", "!skill cmd",
     "!status", "!new-issue", "!help", "!language it", "!language en",
 })
 _KIND_SYMBOL = {
