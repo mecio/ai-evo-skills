@@ -33,8 +33,12 @@ class WorkGitSyncTests(unittest.TestCase):
             runtime.mkdir(parents=True)
             (runtime / "discord.log").write_text("initial log", encoding="utf-8")
             (runtime / "discord.pid").write_text("old pid", encoding="utf-8")
+            state = work / "issue-42" / "conversations" / "remote-effect.json"
+            state.parent.mkdir(parents=True)
+            state.write_text("{}", encoding="utf-8")
+            state.chmod(0o664)
             git(work, "add", "initial.txt", "conversations/runtime/discord.log",
-                "conversations/runtime/discord.pid")
+                "conversations/runtime/discord.pid", "issue-42/conversations/remote-effect.json")
             git(work, "commit", "-qm", "initial")
             git(work, "push", "-u", "origin", "HEAD")
             other = base / "other"
@@ -79,6 +83,7 @@ class WorkGitSyncTests(unittest.TestCase):
             self.assertNotIn("session.json", git(work, "ls-files"))
             self.assertNotIn("discord.log", git(work, "ls-files"))
             self.assertNotIn("discord.pid", git(work, "ls-files"))
+            self.assertEqual(0o600, state.stat().st_mode & 0o777)
             self.assertIn("runtime/", (work / ".gitignore").read_text(encoding="utf-8"))
             self.assertFalse(synchronize(work)["committed"])
             self.assertEqual("live log", (runtime / "discord.log").read_text(encoding="utf-8"))

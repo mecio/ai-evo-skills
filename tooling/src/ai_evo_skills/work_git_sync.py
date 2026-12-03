@@ -129,6 +129,10 @@ def synchronize(root: Path) -> dict[str, str | bool]:
         if not remote or not merge_ref.startswith("refs/heads/"):
             raise WorkGitError(f"branch {branch} needs one configured upstream branch")
         _git(root, "pull", "--rebase", "--autostash", remote, merge_ref)
+        # A checkout can recreate tracked conversation files with repository-default
+        # permissions. Restore their private modes before the running bridge reads them.
+        from .conversation_setup import _repair_conversation_permissions
+        _repair_conversation_permissions(root)
         # Refuse to publish sensitive files already tracked before this service was installed.
         tracked = _git(root, "ls-files", "--cached", "--", *_PRIVATE_FILES)
         if tracked:
