@@ -529,7 +529,8 @@ class IssueConversationStore:
             return None
 
     def append_outbound(self, adapter: str, conversation_id: str, *, event_id: str,
-                        kind: str, content: str) -> bool:
+                        kind: str, content: str,
+                        actions: tuple[dict[str, Any], ...] = ()) -> bool:
         if not event_id or not kind or not isinstance(content, str) or len(content) > 64_000:
             raise ConversationError("invalid outbound event")
         with self.locked():
@@ -552,6 +553,7 @@ class IssueConversationStore:
                 return False
             event = {"schema_version": 1, "sequence": len(events) + 1, "event_id": event_id,
                      "direction": "outbound", "kind": kind, "content": redact_text(content),
+                     **({"actions": list(actions)} if actions else {}),
                      "recorded_at": _stamp(_now())}
             descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
@@ -597,7 +599,8 @@ class IssueConversationStore:
                 entries.pop(next(iter(entries)))
             _write_json(path, value)
 
-    def set_supervisor_notice(self, reason: str, *, waiting: bool, profile: str | None = None) -> None:
+    def set_supervisor_notice(self, reason: str, *, waiting: bool, profile: str | None = None,
+                              decision_request: dict[str, Any] | None = None) -> None:
         from .autopilot import _attempt
         from datetime import datetime, timezone
         with self.locked():
@@ -605,7 +608,8 @@ class IssueConversationStore:
             _write_json(self.state_dir / "supervisor-notice.json", {
                 "schema_version": 1, "issue": self.issue, "waiting": waiting, "reason": reason[:64_000],
                 "profile": profile, "attempt": _attempt(self.issue_root),
-                "question_at": datetime.now(timezone.utc).isoformat()})
+                "question_at": datetime.now(timezone.utc).isoformat(),
+                **({"decision_request": decision_request} if decision_request is not None else {})})
 
     def get_pending(self) -> dict[str, Any] | None:
         with self.locked():

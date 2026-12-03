@@ -68,6 +68,16 @@ def parse_command(text: str) -> LocalCommand | None:
         if not PLAN_SHA.fullmatch(digest):
             raise ConversationError("use /approve-plan <sha256>")
         return LocalCommand("approve-plan", digest)
+    if text.startswith("/choose "):
+        value = text[8:]
+        if not re.fullmatch(r"[0-9a-f]{16} [a-z][a-z0-9_-]{0,31}", value):
+            raise ConversationError("use /choose <question-id> <option-id>")
+        return LocalCommand("choose", value)
+    if text.startswith("/discuss-choice "):
+        value = text[16:]
+        if not re.fullmatch(r"[0-9a-f]{16}", value):
+            raise ConversationError("use /discuss-choice <question-id>")
+        return LocalCommand("discuss-choice", value)
     if text.startswith("/revoke "):
         reference = text[8:]
         if not REFERENCE.fullmatch(reference):

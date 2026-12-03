@@ -218,14 +218,18 @@ class DiscordRestClient:
             raise
         return True
 
-    def send_message(self, thread_id: str, content: str) -> str:
+    def send_message(self, thread_id: str, content: str,
+                     *, components: list[dict[str, Any]] | None = None) -> str:
         thread_id = _snowflake(thread_id, "thread id")
         if not isinstance(content, str) or not 1 <= len(content) <= 2000:
             raise ValueError("invalid Discord message")
-        value = self._request("POST", f"/channels/{thread_id}/messages", {
+        payload: dict[str, Any] = {
             "content": content,
             "allowed_mentions": {"parse": []},
-        })
+        }
+        if components is not None:
+            payload["components"] = components
+        value = self._request("POST", f"/channels/{thread_id}/messages", payload)
         message_id = value.get("id") if isinstance(value, dict) else None
         return _snowflake(message_id, "message id")
 

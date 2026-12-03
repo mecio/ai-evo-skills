@@ -34,6 +34,31 @@ def _is_direct_skill_request(text: str) -> bool:
     return command is not None and command.name == "project-skill"
 
 
+def _decision_interaction_raw(interaction: Any, *, parent_id: str,
+                              bot_user_id: str | None) -> dict[str, Any] | None:
+    data = getattr(interaction, "data", None)
+    custom_id = data.get("custom_id") if isinstance(data, dict) else None
+    if not isinstance(custom_id, str) or not custom_id.startswith("ai-evo:command:!"):
+        return None
+    source = getattr(interaction, "message", None)
+    channel = getattr(interaction, "channel", None)
+    if (bot_user_id is None or source is None or channel is None
+            or str(getattr(getattr(source, "author", None), "id", "")) != bot_user_id
+            or str(getattr(channel, "parent_id", "")) != parent_id):
+        return None
+    command = custom_id[len("ai-evo:command:"):]
+    if not re.fullmatch(
+            r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
+            command):
+        return None
+    return {"_interaction": True,
+            "guild_id": str(getattr(interaction.guild, "id", "")),
+            "channel_id": str(channel.id), "id": str(interaction.id),
+            "author": {"id": str(interaction.user.id), "bot": interaction.user.bot},
+            "content": command, "timestamp": interaction.created_at.isoformat(),
+            "attachments": [], "webhook_id": None}
+
+
 class DiscordGatewayBridge:
     def __init__(self, worklog_root: Path, parent_id: str, guild_id: str,
                  rest: DiscordRestClient, service: ConversationService, *, workers: int = 1):
@@ -365,7 +390,10 @@ class DiscordGatewayBridge:
         while True:
             raw = await self.queue.get()
             try:
-                await asyncio.to_thread(self.process_raw, raw)
+                if raw.get("_interaction"):
+                    await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
+                else:
+                    await asyncio.to_thread(self.process_raw, raw)
             except (ConversationError, DiscordClientError, StateError, OSError) as exc:
                 # The cursor is not advanced on failure; REST recovery can retry.
                 print(f"Discord conversation delivery failed: {str(exc)[:300]}")
@@ -572,6 +600,15 @@ class DiscordGatewayBridge:
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The ordered worker retries without skipping older messages.
+            await self.queue.put(raw)
+
+        @client.event
+        async def on_interaction(interaction: Any) -> None:
+            raw = _decision_interaction_raw(interaction, parent_id=self.parent_id,
+                                            bot_user_id=self.bot_user_id)
+            if raw is None:
+                return
+            await interaction.response.defer()
             await self.queue.put(raw)
 
         async def main() -> None:

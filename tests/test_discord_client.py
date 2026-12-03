@@ -73,6 +73,16 @@ class DiscordRestClientTest(unittest.TestCase):
                          json.loads(request.data))
         self.assertEqual("Bot private-token", request.get_header("Authorization"))
 
+    def test_send_guided_message_includes_buttons_and_disables_mentions(self) -> None:
+        client = DiscordRestClient("private-token")
+        buttons = [{"type": 1, "components": [{"type": 2, "style": 1,
+                    "label": "Choose", "custom_id": "ai-evo:command:!choose 0123456789abcdef yes"}]}]
+        with patch("urllib.request.urlopen", return_value=Response({"id": self.MESSAGE})) as opened:
+            self.assertEqual(self.MESSAGE, client.send_message(self.THREAD, "Choose one", components=buttons))
+        payload = json.loads(opened.call_args.args[0].data)
+        self.assertEqual(buttons, payload["components"])
+        self.assertEqual({"parse": []}, payload["allowed_mentions"])
+
     def test_rate_limit_waits_for_retry_after_and_retries_same_request(self) -> None:
         waits = []
         limited = urllib.error.HTTPError(

@@ -145,10 +145,11 @@ class ConversationService:
         self.model_routing = model_routing or ModelRouting.load(worklog_root, config.ai_adapter)
 
     @staticmethod
-    def _reply(message: InboundMessage, kind: str, text: str) -> OutboundMessage:
+    def _reply(message: InboundMessage, kind: str, text: str,
+               *, actions: tuple[dict[str, Any], ...] = ()) -> OutboundMessage:
         digest = hashlib.sha256(message.event_id.encode("utf-8")).hexdigest()
         return OutboundMessage(message.channel, kind, redact_text(translate(text, message.language)),
-                               f"turn:{digest}", f"reply:{digest}:{kind}")
+                               f"turn:{digest}", f"reply:{digest}:{kind}", actions=actions)
 
     def _status_reason(self, store: IssueConversationStore, message: InboundMessage,
                        actor: str, repository: str, reason: str) -> str:
@@ -662,7 +663,8 @@ class ConversationService:
                 # and before executing it. Retrying an operation blindly could
                 # repeat a remote effect, so require explicit recovery.
                 return [self._reply(message, "error", "Turno precedente incompleto: serve recovery manuale.")]
-            return [self._reply(message, previous["kind"], previous["content"])]
+            return [self._reply(message, previous["kind"], previous["content"],
+                                actions=tuple(previous.get("actions", ())))]
 
         try:
             if inquiry_only and message.text not in {"/status", "/progress", "/progressbar", "/queue"} and parse_command(message.text) is not None:
@@ -684,7 +686,8 @@ class ConversationService:
         except ConversationError as exc:
             result = self._reply(message, "error", str(exc))
         store.append_outbound(message.channel.adapter, message.channel.conversation_id,
-                              event_id=f"{message.event_id}:response", kind=result.kind, content=result.text)
+                              event_id=f"{message.event_id}:response", kind=result.kind,
+                              content=result.text, actions=result.actions)
         return [result]
 
     def _list_skills(self, message: InboundMessage, argument: str | None) -> OutboundMessage:
@@ -849,6 +852,7 @@ class ConversationService:
                                  else "- Next types in this issue queue: ") + labels + ".")
             return self._reply(message, "command_result", "\n".join(lines))
         if command and command.name == "status":
+            status_actions: tuple[dict[str, Any], ...] = ()
             state = store.snapshot()
             active = ("sì" if message.language == "it" else "yes") if state["active_work"] else "no"
             pending = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, binding.issue).status()
@@ -933,14 +937,31 @@ class ConversationService:
                     waiting_for_input = True
                     label = ("**In attesa di una tua decisione**" if message.language == "it"
                              else "**Waiting for your decision**")
-                    notice_reason = self._status_reason(store, message, developer.developer_id,
-                                                            metadata["repository"], notice["reason"])
+                    guided = notice.get("decision_request")
+                    notice_reason = (guided["question"] if isinstance(guided, dict)
+                                     and isinstance(guided.get("question"), str) else
+                                     self._status_reason(store, message, developer.developer_id,
+                                                         metadata["repository"], notice["reason"]))
+                    if (isinstance(guided, dict) and isinstance(guided.get("id"), str)
+                            and isinstance(guided.get("options"), list)):
+                        options = guided["options"]
+                        notice_reason += "\n\n" + "\n".join(
+                            f"{index}. **{option['label']}** — {option['description']}"
+                            for index, option in enumerate(options, 1))
+                        if message.channel.adapter == "discord" and is_assignee and owner == message.channel.channel_key:
+                            status_actions = tuple(
+                                {"label": option["label"],
+                                 "command": f"!choose {guided['id']} {option['id']}"}
+                                for option in options)
+                            status_actions += ({"label": "Discutiamone" if message.language == "it" else "Discuss",
+                                                "command": f"!discuss-choice {guided['id']}"},)
                     summary = label + "\n\n" + notice_reason[:48_000] + "\n\n" + summary
                 elif waiting_for_input:
                     label = ("**In attesa di una tua risposta**" if message.language == "it"
                              else "**Waiting for your reply**")
                     summary = label + "\n\n" + summary
-            return self._reply(message, "input_request" if waiting_for_input else "command_result", summary)
+            return self._reply(message, "input_request" if waiting_for_input else "command_result",
+                               summary, actions=status_actions)
         if not is_assignee:
             if command or explicit_opposition(message.text):
                 missing = metadata.get("assignees")
@@ -988,6 +1009,33 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name in {"choose", "discuss-choice"}:
+            notice = store.supervisor_notice()
+            request = notice.get("decision_request") if notice and notice.get("waiting") else None
+            question_id = command.argument.split(" ", 1)[0] if command.argument else ""
+            if (not isinstance(request, dict) or request.get("id") != question_id
+                    or notice.get("attempt") != _attempt(store.issue_root)):
+                return self._reply(message, "error", "Questa domanda non è più attiva. Usa !status per quella corrente.")
+            if command.name == "discuss-choice":
+                discussion = replace(message, text=(
+                    "Spiegami la domanda pendente e le conseguenze delle opzioni. "
+                    "Non prendere alcuna decisione e non eseguire operazioni.\n\n"
+                    + request["question"]))
+                return self._discuss(store, binding, discussion, developer.developer_id,
+                                     metadata["repository"], may_operate=False, inquiry_only=True)
+            option_id = command.argument.split(" ", 1)[1]
+            option = next((item for item in request["options"] if item["id"] == option_id), None)
+            if option is None:
+                return self._reply(message, "error", "Opzione non valida per la domanda corrente.")
+            instructions = json.dumps({
+                "pending_question": request["question"], "selected_option": option,
+                "authenticated_developer_id": developer.developer_id,
+                "scope": "Apply only this selected option after rechecking current evidence and all policy gates. "
+                         "Do not infer consent for later questions or remote effects. Ask the next question "
+                         "separately if another developer decision is needed."
+            }, ensure_ascii=False)
+            return self._supervise(store, binding, message, developer.developer_id,
+                                   notice["profile"], developer_instructions=instructions)
         if command and command.name == "approve-plan":
             if self.contexts is None:
                 raise ConversationError("Il catalogo delle skill non è configurato.")
@@ -1278,12 +1326,53 @@ class ConversationService:
                 or (status == "completed-branch-only" and profile != "supervised-branch-only")
                 or (status.startswith("completed-") and missing not in (None, []))):
             raise ConversationError("supervisor status does not match the requested profile")
+        decision = value.get("decision_request")
+        if decision is not None:
+            if (status != "handoff-required" or not isinstance(decision, dict)
+                    or set(decision) != {"question", "options"}
+                    or not isinstance(decision["question"], str)
+                    or not 1 <= len(decision["question"]) <= 1000
+                    or not isinstance(decision["options"], list)
+                    or not 2 <= len(decision["options"]) <= 4):
+                raise ConversationError("invalid supervisor decision request")
+            ids: set[str] = set()
+            for option in decision["options"]:
+                if (not isinstance(option, dict) or set(option) != {"id", "label", "description"}
+                        or not isinstance(option["id"], str)
+                        or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", option["id"])
+                        or option["id"] in ids
+                        or not isinstance(option["label"], str) or not 1 <= len(option["label"]) <= 80
+                        or not isinstance(option["description"], str)
+                        or not 1 <= len(option["description"]) <= 300):
+                    raise ConversationError("invalid supervisor decision option")
+                ids.add(option["id"])
+            decision = {**decision, "id": uuid.uuid4().hex[:16]}
         store.set_pending(None)
         waiting = status == "handoff-required" or bool(missing)
-        store.set_supervisor_notice(reason, waiting=waiting, profile=profile)
+        store.set_supervisor_notice(reason, waiting=waiting, profile=profile,
+                                    decision_request=decision)
         if message.language == "it":
             store.save_status_translation(reason, "it", reason)
         kind = "input_request" if waiting else "workflow_result"
+        if decision is not None:
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            question = decision["question"] + "\n\n" + "\n".join(
+                f"{index}. **{option['label']}** — {option['description']}"
+                for index, option in enumerate(decision["options"], 1))
+            question += ("\n\nScegli un'opzione o discutiamone. Una scelta risponde solo a questa domanda."
+                         if message.language == "it" else
+                         "\n\nChoose one option or discuss it. A choice answers only this question.")
+            if message.channel.adapter != "discord":
+                question += "\n" + "\n".join(
+                    f"{prefix}choose {decision['id']} {option['id']}"
+                    for option in decision["options"])
+                question += f"\n{prefix}discuss-choice {decision['id']}"
+            actions = tuple({"label": option["label"],
+                             "command": f"!choose {decision['id']} {option['id']}"}
+                            for option in decision["options"])
+            actions += ({"label": "Discutiamone" if message.language == "it" else "Discuss",
+                         "command": f"!discuss-choice {decision['id']}"},)
+            return self._reply(message, kind, question, actions=actions)
         return self._reply(message, kind, reason[:64_000])
 
     def _discuss(self, store: IssueConversationStore, binding: IssueBinding,

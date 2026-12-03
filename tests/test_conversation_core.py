@@ -750,6 +750,106 @@ class ConversationCoreTest(unittest.TestCase):
             reply = service._discuss(self.store, binding, message, "alice", "owner/repo", may_operate=False)
         self.assertTrue(render_parts(reply)[0][0].startswith("🟣"))
 
+    def test_guided_handoff_accepts_one_scoped_choice_and_rejects_stale_click(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        self.store.initialize_owner("discord")
+        request = InboundMessage(channel, "guided", "alice", "/run", NOW.isoformat(), language="it")
+        with patch.object(service, "_run", return_value={
+                "issue": 42, "profile": "supervised-local", "status": "handoff-required",
+                "reason": "Detailed evidence remains in the worklog", "missing_inputs": [],
+                "decision_request": {"question": "Come procediamo con il piano?", "options": [
+                    {"id": "review", "label": "Leggere il piano", "description": "Mostra il piano prima di decidere."},
+                    {"id": "wait", "label": "Attendere", "description": "Rimanda la decisione."}]}}):
+            reply = service._supervise(self.store, binding, request, "alice", "supervised-local")
+        self.assertIn("Come procediamo", reply.text)
+        self.assertNotIn("Detailed evidence", reply.text)
+        self.assertEqual(3, len(reply.actions))
+        self.assertEqual("Discutiamone", reply.actions[-1]["label"])
+        self.assertIsNone(self.store.get_pending())
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        status_message = InboundMessage(channel, "guided-status", "alice", "/status",
+                                        NOW.isoformat(), language="it")
+        status_reply = service._handle_authorized(
+            self.store, binding, status_message, {"repository": "owner/repo", "assignees": ["alice"]},
+            identities, developer)
+        self.assertEqual(reply.actions, status_reply.actions)
+        choice = reply.actions[0]["command"]
+        message = InboundMessage(channel, "choice", "alice", discord_command_text(choice),
+                                 (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(), language="it")
+        with patch.object(service, "_supervise", return_value="continued") as resume:
+            self.assertEqual("continued", service._handle_authorized(
+                self.store, binding, message, {"repository": "owner/repo", "assignees": ["alice"]},
+                identities, developer))
+        instructions = json.loads(resume.call_args.kwargs["developer_instructions"])
+        self.assertEqual("review", instructions["selected_option"]["id"])
+        self.assertEqual("alice", instructions["authenticated_developer_id"])
+        self.assertIn("only this selected option", instructions["scope"])
+        discuss = InboundMessage(channel, "discuss", "alice",
+                                 discord_command_text(reply.actions[-1]["command"]),
+                                 message.received_at, language="it")
+        with patch.object(service, "_discuss", return_value="explained") as explanation:
+            self.assertEqual("explained", service._handle_authorized(
+                self.store, binding, discuss, {"repository": "owner/repo", "assignees": ["alice"]},
+                identities, developer))
+        self.assertFalse(explanation.call_args.kwargs["may_operate"])
+        self.assertTrue(explanation.call_args.kwargs["inquiry_only"])
+        self.store.set_supervisor_notice("new question", waiting=True, profile="supervised-local")
+        stale = service._handle_authorized(self.store, binding, message,
+                                           {"repository": "owner/repo", "assignees": ["alice"]},
+                                           identities, developer)
+        self.assertEqual("error", stale.kind)
+        self.assertIn("non è più attiva", stale.text)
+
+    def test_discord_sink_attaches_guided_buttons_only_to_last_part(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.find_message.return_value = None
+        client.send_message.side_effect = ["1", "2"]
+        sink = DiscordConversationSink(client)
+        message = OutboundMessage(ChannelRef("discord", "12345678901234567"), "input_request",
+                                  "Long text. " * 200, "turn", "guided-buttons", actions=(
+                                      {"label": "Proceed", "command": "!choose 0123456789abcdef proceed"},
+                                      {"label": "Discuss", "command": "!discuss-choice 0123456789abcdef"}))
+        sink.send(message)
+        self.assertGreater(client.send_message.call_count, 1)
+        for call in client.send_message.call_args_list[:-1]:
+            self.assertNotIn("components", call.kwargs)
+        components = client.send_message.call_args_list[-1].kwargs["components"]
+        self.assertEqual(2, len(components[0]["components"]))
+        self.assertEqual("ai-evo:command:!choose 0123456789abcdef proceed",
+                         components[0]["components"][0]["custom_id"])
+
+    def test_guided_actions_survive_outbound_replay(self):
+        actions = ({"label": "Proceed", "command": "!choose 0123456789abcdef proceed"},)
+        self.store.append_outbound("discord", "thread", event_id="answer:response",
+                                   kind="input_request", content="Choose one", actions=actions)
+        recorded = self.store.find_event("discord", "thread", "answer:response")
+        self.assertEqual(list(actions), recorded["actions"])
+
+    def test_decision_interaction_requires_our_message_and_managed_thread(self):
+        from types import SimpleNamespace
+        from ai_evo_skills.discord_gateway import _decision_interaction_raw
+        channel = SimpleNamespace(id=300, parent_id=200)
+        interaction = SimpleNamespace(
+            data={"custom_id": "ai-evo:command:!choose 0123456789abcdef proceed"},
+            message=SimpleNamespace(author=SimpleNamespace(id=900)), channel=channel,
+            guild=SimpleNamespace(id=100), id=400,
+            user=SimpleNamespace(id=500, bot=False), created_at=NOW)
+        raw = _decision_interaction_raw(interaction, parent_id="200", bot_user_id="900")
+        self.assertEqual("!choose 0123456789abcdef proceed", raw["content"])
+        self.assertTrue(raw["_interaction"])
+        self.assertIsNone(_decision_interaction_raw(interaction, parent_id="201", bot_user_id="900"))
+        self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="901"))
+        interaction.data = {"custom_id": "ai-evo:command:!approve invalid"}
+        self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="900"))
+
     def test_italian_status_translates_saved_supervisor_question_once(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock

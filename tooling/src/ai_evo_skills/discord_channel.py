@@ -11,7 +11,7 @@ from .discord_client import DiscordRestClient
 from .conversation_help import COMMAND_HELP
 
 
-_COMMAND_NAMES = "|".join(re.escape(name) for name in COMMAND_HELP)
+_COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "discuss-choice"))
 _COMMAND = re.compile(rf"^!\s*({_COMMAND_NAMES})(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
 _KIND_SYMBOL = {
@@ -107,11 +107,31 @@ class DiscordConversationSink:
         if message.channel.adapter != self.adapter_id:
             raise ConversationError("Discord sink received another channel")
         ids: list[str] = []
-        for content, marker in render_parts(message):
+        parts = render_parts(message)
+        components = None
+        if message.actions:
+            if len(message.actions) > 5:
+                raise ConversationError("Discord supports at most five decision buttons")
+            buttons = []
+            for action in message.actions:
+                label, command = action.get("label"), action.get("command")
+                if (not isinstance(label, str) or not 1 <= len(label) <= 80
+                        or not isinstance(command, str) or not re.fullmatch(
+                            r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
+                            command)):
+                    raise ConversationError("invalid Discord decision action")
+                buttons.append({"type": 2, "style": 2 if command.startswith("!discuss-choice") else 1,
+                                "label": label, "custom_id": "ai-evo:command:" + command})
+            components = [{"type": 1, "components": buttons}]
+        for index, (content, marker) in enumerate(parts):
             found = self._find(message.channel.conversation_id, marker)
             if found is None:
                 try:
-                    found = self.client.send_message(message.channel.conversation_id, content)
+                    if components is not None and index == len(parts) - 1:
+                        found = self.client.send_message(message.channel.conversation_id, content,
+                                                         components=components)
+                    else:
+                        found = self.client.send_message(message.channel.conversation_id, content)
                 except Exception:
                     # The POST may have succeeded before its response was lost.
                     found = self._find(message.channel.conversation_id, marker)

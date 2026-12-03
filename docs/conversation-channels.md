@@ -131,6 +131,16 @@ An unknown `!<name>` receives an immediate error when the name is absent from th
 
 Discord acknowledges free-text issue messages immediately, then sends a separate answer or error after processing. While a supervised recipe is running, Discord serves `!status`, `!progress`, `!progressbar`, `!queue`, and informational questions through a separate read-only turn. That turn reads the current worklog status and does not take the implementation lock, answer pending supervisor inputs, approve effects, or start another workflow. The original message also remains in the ordered queue; replay uses the recorded response and Discord delivery marker, so a reconnect cannot duplicate an action or visible reply. Work requests and confirmations wait for the operational turn. `! status` is accepted as `!status`.
 
+When a project supervisor returns an optional `decision_request` with one question and two to four
+explicit options, Discord shows one button per option and a **Discuss** button. Clicking an option
+answers only that saved question and resumes the supervisor with the chosen option; a button for
+an older question is rejected. **Discuss** asks for a read-only explanation and leaves the
+question open. The CLI displays the same options with `/choose <question-id> <option-id>` and
+`/discuss-choice <question-id>`. The supervisor keeps its full `reason` in the worklog; the guided
+reply shows the current question and each option's consequence. Supervisors without
+`decision_request` retain their existing text handoff. Plan validation and remote effects still
+pass their specific gates.
+
 ### Context selection
 
 The bridge shares one service across the repository's linked worktrees. Before its first AI turn for an issue, the core asks the catalog's context probe for eligible coordinator checkouts and existing issue evidence. Proven evidence selects the matching checkout; otherwise the issue Assignee uses `!context` to list choices and `!context <id>` to bind one. A conflict or unavailable checkout stops the turn. The binding is stored under the shared `.ai-evo-work/conversations/context/` directory, so the launch directory does not decide which project checkout receives work. The core runs catalog commands from the bound checkout and checks the binding again for each turn. The catalog can check it at recipe boundaries with `work conversations context verify`, passing the repository root, issue or draft ID, worklog session, and expected checkout identity; `verified` permits a managed conversation, `unmanaged` denotes a local workflow without a conversation, and `unbound` or `mismatch` blocks it.
