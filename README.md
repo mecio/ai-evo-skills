@@ -243,14 +243,14 @@ unambiguous recipe invocations and planned steps with their issue. See [Claude h
 To publish worklog activity to Discord, keep the publisher running from an application worktree:
 
 ```sh
-.ai-evo/bin/ai-evo-skills work discord run
+.ai-evo/bin/ai-evo-skills work discord start
 ```
 
 When multiple development worktrees point to the same `.ai-evo-work` directory, one publisher started from any
 of them handles activity from all of them, even though the worktree paths differ. Do not start one per worktree:
 the shared work root allows only one publisher at a time, and a second instance exits with an error. If each
-worktree has a separate `.ai-evo-work`, run a publisher for each separate work root. The foreground process stops
-when its terminal closes; use a service manager if it must remain active.
+worktree has a separate `.ai-evo-work`, start a publisher for each separate work root. Use
+`work discord status`, `stop`, or `restart` to manage it.
 
 ### Discord notifications and conversations quickstart
 
@@ -308,20 +308,22 @@ controlled publisher pass; this contacts Discord and processes only the selected
 .ai-evo/bin/ai-evo-skills work discord once --issue 42
 ```
 
-Keep the notification publisher in one terminal, and start the separate conversation bridge from a
-second terminal in the same application worktree:
+Start the notification publisher in the background, then check the separate conversation bridge
+in the same application worktree:
 
 ```sh
-# Terminal 1: publish activity for all active issues.
-.ai-evo/bin/ai-evo-skills work discord run --interval 5 --max-backoff 60
+# Publish activity for all active issues.
+.ai-evo/bin/ai-evo-skills work discord start --interval 5 --max-backoff 60
+.ai-evo/bin/ai-evo-skills work discord status
 
-# Terminal 2: verify the bridge started by conversation setup.
+# Verify the bridge started by conversation setup.
 .ai-evo/bin/ai-evo-skills work conversations status --adapter discord
 ```
 
 Send `!status` in the test issue thread for the first dialogue check. Stop the bridge with
 `work conversations stop --adapter discord`, or restart it with
-`work conversations restart --adapter discord`; stop the foreground publisher with Ctrl+C.
+`work conversations restart --adapter discord`; manage the publisher with `work discord stop` and
+`work discord restart`.
 `conversations start` does not publish activity notifications, and `discord run` does not receive dialogue.
 
 Use area-specific help to inspect all options and nested operations:

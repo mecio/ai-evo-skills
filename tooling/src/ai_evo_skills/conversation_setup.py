@@ -398,5 +398,5 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
             lifecycle.start((sys.executable, "-m", "ai_evo_skills.cli"), project)
             status = "running"
     return {"status": status, "created": created, "updated": updated,
-            "publisher_command": ".ai-evo/bin/ai-evo-skills work discord run --interval 5 --max-backoff 60",
+            "publisher_command": ".ai-evo/bin/ai-evo-skills work discord start --interval 5 --max-backoff 60",
             "conversation_command": ".ai-evo/bin/ai-evo-skills work conversations status --adapter discord"}

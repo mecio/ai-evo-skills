@@ -118,7 +118,7 @@ Dopo la scrittura locale, verifica eventualmente la consegna dell'evento specifi
 che il messaggio sia già visibile. Tieni attivo un solo publisher per ogni `.ai-evo-work` condiviso:
 
 ```sh
-.ai-evo/bin/ai-evo-skills work discord run
+.ai-evo/bin/ai-evo-skills work discord start
 ```
 
 ## 5. Quando fermarsi e quando consegnare

@@ -284,15 +284,19 @@ most five times so a malformed or persistently limited endpoint cannot loop fore
 pending marker remain unchanged while waiting; if Discord accepted an uncertain send, normal marker reconciliation
 still prevents an immediate duplicate on the next publisher pass.
 
-Run a foreground polling service:
+Start the publisher in the background:
 
 ```sh
-.ai-evo/bin/ai-evo-skills work discord run --interval 5 --max-backoff 60
+.ai-evo/bin/ai-evo-skills work discord start --interval 5 --max-backoff 60
+.ai-evo/bin/ai-evo-skills work discord status
+.ai-evo/bin/ai-evo-skills work discord restart
+.ai-evo/bin/ai-evo-skills work discord stop
 ```
 
-`run` handles `SIGINT` and `SIGTERM`, holds an exclusive lock on the private Discord configuration directory,
-and refuses a second publisher for the same work root. An external service manager may restart it. Successful idle
-polls produce no output; failures are reported on stderr without secrets and use exponential backoff. The event
+The detached publisher writes its output to `.ai-evo-work/integrations/connectors/discord/runtime/publisher.log`.
+`run` remains available for foreground use with an external service manager. It handles `SIGINT` and `SIGTERM`,
+holds an exclusive lock on the private Discord configuration directory, and refuses a second publisher for the
+same work root. Successful idle polls produce no output; failures are reported on stderr without secrets and use exponential backoff. The event
 reader caches unchanged files, and issues with no new event or lifecycle transition make no Discord call.
 
 ## Global activity mute

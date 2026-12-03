@@ -56,6 +56,7 @@ from .conversation_language import translate
 from .conversation_store import IssueConversationStore
 from .remote_effects import RemoteEffectGate
 from .service_supervisor import ConversationLifecycle
+from .publisher_supervisor import PublisherLifecycle
 from .discord_gateway import DiscordGatewayBridge
 from .worklog_paths import locate_issue_worklog
 from .discord_crypto import encrypt_discord_json, decrypt_discord_json
@@ -2063,7 +2064,7 @@ def cmd_discord_publisher_run(args: argparse.Namespace) -> None:
 
     previous = {number: signal.signal(number, stop) for number in (signal.SIGINT, signal.SIGTERM)}
     try:
-        with publisher_lock(root):
+        with PublisherLifecycle(root).running(), publisher_lock(root):
             publisher = _discord_publisher(root, Path.cwd())
             delay = args.interval
             while not stopped.is_set():
@@ -2081,6 +2082,30 @@ def cmd_discord_publisher_run(args: argparse.Namespace) -> None:
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
+
+
+def cmd_discord_publisher_lifecycle(args: argparse.Namespace) -> None:
+    project = repo_root()
+    root = resolve_worklog_root(project)
+    lifecycle = PublisherLifecycle(root)
+    action = args.discord_publisher_command
+    if action == "status":
+        value = lifecycle.status()
+    elif action == "stop":
+        value = lifecycle.stop()
+    elif action in {"start", "restart"}:
+        if action == "restart":
+            lifecycle.stop()
+        # Fail before detaching when the local configuration is incomplete.
+        load_secrets(root)
+        config = load_global_config(discord_directory(root) / "config.json")
+        if config is None:
+            raise EvoError("Discord publisher configuration is missing")
+        value = lifecycle.start((sys.executable, "-m", "ai_evo_skills.cli"), project,
+                                args.interval, args.max_backoff)
+    else:
+        raise EvoError("unknown Discord publisher lifecycle command")
+    print(json.dumps(value, ensure_ascii=False, sort_keys=True))
 
 
 def cmd_discord_publisher_check(args: argparse.Namespace) -> None:
@@ -2766,6 +2791,16 @@ def parser() -> argparse.ArgumentParser:
     discord_run.add_argument("--max-backoff", type=positive_timeout, default=60.0,
                              help="optional: maximum error backoff in seconds (default: 60)")
     discord_run.set_defaults(func=cmd_discord_publisher_run)
+    for action in ("start", "stop", "restart", "status"):
+        summary = ("show the detached Discord activity publisher status" if action == "status"
+                   else f"{action} the detached Discord activity publisher")
+        item = discord_sub.add_parser(action, help=summary)
+        if action in {"start", "restart"}:
+            item.add_argument("--interval", type=positive_timeout, default=5.0,
+                              help="optional: polling interval in seconds (default: 5)")
+            item.add_argument("--max-backoff", type=positive_timeout, default=60.0,
+                              help="optional: maximum error backoff in seconds (default: 60)")
+        item.set_defaults(func=cmd_discord_publisher_lifecycle)
     discord_check = discord_sub.add_parser(
         "check", help="validate local Discord configuration without network access",
         description="Check whether local Discord settings and publisher state are ready, without contacting Discord. No arguments required.",
