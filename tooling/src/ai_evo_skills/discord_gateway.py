@@ -427,7 +427,7 @@ class DiscordGatewayBridge:
                                             inquiry_only=True)
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The ordered worker retries delivery after the work turn.
-            elif (command_text in {"/status", "/oppose", "/help", "/context",
+            elif (command_text in {"/status", "/progress", "/oppose", "/help", "/context",
                                    "/language en", "/language it"}
                   or command_text.startswith("/context ")
                   or command_text.startswith("/autopilot")

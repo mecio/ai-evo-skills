@@ -30,6 +30,7 @@ from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
+from .conversation_progress import detailed_progress
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
@@ -292,7 +293,7 @@ class ConversationService:
 
     @staticmethod
     def _checkpoint_supervisor_profile(store: IssueConversationStore) -> str:
-        """Accept a released recovery segment only when its durable cursor matches that run."""
+        """Accept a released segment with a matching cursor or verified begin receipt."""
         issue_root = store.issue_root
         supervisor_root = issue_root / "supervisor"
 
@@ -348,8 +349,6 @@ class ConversationService:
             updated = datetime.fromisoformat(updated_at.replace("Z", "+00:00")) if isinstance(updated_at, str) else None
             if (cursor.get("kind") != "implementation-recovery" or cursor.get("issue") != store.issue
                     or cursor.get("attempt") != attempt or cursor.get("profile") != profile
-                    or cursor.get("previous_assignment_id") != assignment_id
-                    or cursor.get("previous_turn_id") != turn_id
                     or not isinstance(origin_assignment, str)
                     or re.fullmatch(r"run-[0-9]{3,}", origin_assignment) is None
                     or cursor.get("status") != "incomplete" or cursor.get("remote_effects") != "none-verified"
@@ -370,6 +369,36 @@ class ConversationService:
                            for key in ("completed_phase", "remaining_phase"))
                     or updated is None or updated.tzinfo is None or updated.utcoffset().total_seconds() != 0):
                 raise ValueError("invalid implementation recovery checkpoint")
+            if (cursor.get("previous_assignment_id") != assignment_id
+                    or cursor.get("previous_turn_id") != turn_id):
+                previous_id = assignment.get("previous_assignment")
+                if (cursor.get("previous_assignment_id") != previous_id
+                        or not isinstance(previous_id, str)
+                        or re.fullmatch(r"run-[0-9]{3,}", previous_id) is None):
+                    raise ValueError("checkpoint is not linked to the released run")
+                previous_root = supervisor_root / "runs" / previous_id
+                if previous_root.is_symlink():
+                    raise ValueError("unsafe previous supervisor run")
+                previous_assignment = read(previous_root / "assignment.json")
+                previous_run = read(previous_root / "run.json")
+                begin = read(run_root / "implementation-recovery-begin.json")
+                if (previous_assignment.get("issue") != store.issue
+                        or previous_assignment.get("assignment_id") != previous_id
+                        or previous_assignment.get("status") != "released"
+                        or previous_assignment.get("profile") != profile
+                        or previous_run.get("assignment_id") != previous_id
+                        or previous_run.get("status") != "released"
+                        or cursor.get("previous_turn_id") != previous_assignment.get("turn_id")
+                        or begin.get("kind") != "implementation-recovery-begin"
+                        or begin.get("issue") != store.issue or begin.get("attempt") != attempt
+                        or begin.get("assignment_id") != assignment_id or begin.get("turn_id") != turn_id
+                        or begin.get("profile") != profile
+                        or begin.get("previous_assignment_id") != previous_id
+                        or begin.get("origin_assignment_id") != origin_assignment
+                        or begin.get("previous_checkpoint_sha256") != hashlib.sha256(cursor_path.read_bytes()).hexdigest()
+                        or any(begin.get(key) != cursor.get(key) for key in (
+                            "branch", "base_oid", "head_oid", "status_digest", "remaining_phase"))):
+                    raise ValueError("begin receipt does not match the recovery checkpoint")
             session_path = attempt_root / session
             if session_path.is_symlink():
                 raise ValueError("unsafe implementation session")
@@ -620,9 +649,9 @@ class ConversationService:
             return [self._reply(message, previous["kind"], previous["content"])]
 
         try:
-            if inquiry_only and message.text != "/status" and parse_command(message.text) is not None:
+            if inquiry_only and message.text not in {"/status", "/progress"} and parse_command(message.text) is not None:
                 result = self._reply(message, "error", "Questo turno risponde solo a domande sul lavoro in corso.")
-            elif (message.text not in {"/status", "/stop", "/oppose", "/help"}
+            elif (message.text not in {"/status", "/progress", "/stop", "/oppose", "/help"}
                     and not message.text.endswith(" --help")
                     and not message.text.startswith("/autopilot")
                     and not message.text.startswith("/language")
@@ -705,14 +734,14 @@ class ConversationService:
                                      metadata["repository"], may_operate=False, diagnostics=evidence)
         if command and command.name == "help":
             if message.language == "it":
-                text = ("Comandi: /status, /context [id], "
+                text = ("Comandi: /status, /progress, /context [id], "
                         "/run [supervised-local|supervised-draft-prs|supervised-branch-only], /resume, "
                         "/rebase-branch, "
                         "/take, /oppose, /stop, /approve <riferimento>, "
                         "/revoke <riferimento>, /language en|it, "
                         "/autopilot enable|disable|status, /skill recipe [nome], /skill cmd [nome], /<nome-skill>, /help. Aggiungi --help a un comando per i dettagli.")
             else:
-                text = ("Commands: /status, /context [id], "
+                text = ("Commands: /status, /progress, /context [id], "
                         "/run [supervised-local|supervised-draft-prs|supervised-branch-only], /resume, "
                         "/rebase-branch, "
                         "/take, /oppose, /stop, /approve <reference>, "
@@ -766,6 +795,9 @@ class ConversationService:
                          else " Consent recorded. Select the goal and start with ")
                 text += f"{prefix}run supervised-draft-prs / {prefix}run supervised-branch-only."
             return self._reply(message, "command_result", text)
+        if command and command.name == "progress":
+            return self._reply(message, "command_result", detailed_progress(
+                store.issue_root, binding.issue, store.snapshot()["active_work"], message.language))
         if command and command.name == "status":
             state = store.snapshot()
             active = ("sì" if message.language == "it" else "yes") if state["active_work"] else "no"

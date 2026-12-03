@@ -26,7 +26,7 @@ def parse_command(text: str) -> LocalCommand | None:
         if re.fullmatch(r"[a-z][a-z0-9-]{2,127}", name):
             return LocalCommand("command-help", name)
         raise ConversationError("invalid help command")
-    if text in {"/status", "/stop", "/take", "/help", "/oppose", "/context", "/resume",
+    if text in {"/status", "/progress", "/stop", "/take", "/help", "/oppose", "/context", "/resume",
                 "/rebase-branch"}:
         return LocalCommand(text[1:])
     if text == "/autopilot" or text.startswith("/autopilot "):

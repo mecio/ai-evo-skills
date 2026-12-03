@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import os
 import sys
 import subprocess
 import tempfile
@@ -19,6 +21,7 @@ from ai_evo_skills.conversation_router import explicit_opposition, explicit_remo
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
 from ai_evo_skills.conversation_activity_status import workflow_status
+from ai_evo_skills.conversation_progress import detailed_progress
 from ai_evo_skills.conversation_language import translate
 from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identities
 from ai_evo_skills.discord_channel import DiscordConversationSink, render_parts, normalize_discord_message, discord_command_text
@@ -107,6 +110,44 @@ class ConversationCoreTest(unittest.TestCase):
         summary = workflow_status(self.root, 42, "en")
         self.assertIn("… — waiting at 2026-12-02T13:39:20Z", summary)
 
+    def test_detailed_progress_reports_run_recipe_checkpoint_and_process_evidence(self) -> None:
+        issue = self.root / "issue-42"
+        run = issue / "supervisor/runs/run-005"
+        run.mkdir(parents=True)
+        (issue / "supervisor/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "current_assignment": "run-005",
+            "status": "active", "profile": "supervised-draft-prs"}))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-005", "status": "active",
+            "profile": "supervised-draft-prs", "assigned_at": NOW.isoformat()}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-005", "status": "active", "events": 1}))
+        (run / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "recorded_at": NOW.isoformat(), "event": {
+                "type": "decision", "decision": {
+                    "recipe": "enabu-recipe-04-recover-interrupted-implementation"}}}))
+        attempt = issue / "attempt-01"
+        attempt.mkdir()
+        (attempt / "04-implementation-recovery.json").write_text(json.dumps({
+            "schema_version": 1, "kind": "implementation-recovery", "issue": 42,
+            "attempt": "attempt-01", "status": "incomplete",
+            "completed_phase": "pre-tests-completed", "remaining_phase": "implementation-applied",
+            "previous_assignment_id": "run-004"}))
+        detail = detailed_progress(issue, 42, None, "it")
+        self.assertIn("run-005 attivo", detail)
+        self.assertIn("enabu-recipe-04-recover-interrupted-implementation", detail)
+        self.assertIn("pre-tests-completed", detail)
+        self.assertIn("prossima implementation-applied", detail)
+        self.assertIn("nessun turno attivo registrato", detail)
+        self.assertIn("Worker e stato Git attuale: non verificati", detail)
+        english = detailed_progress(issue, 42, {"pid": 99999999, "start_ticks": 1}, "en")
+        self.assertIn("recorded turn process is no longer live", english)
+        self.assertIn("next implementation-applied", english)
+        live = detailed_progress(issue, 42, {"pid": os.getpid(),
+                                             "start_ticks": int(_birth(os.getpid())),
+                                             "started_at": NOW.isoformat()}, "en")
+        self.assertIn(f"Turn process: active (PID {os.getpid()})", live)
+
     def test_workflow_status_explains_interrupted_supervisor_and_timeout(self) -> None:
         issue_root = self.root / "issue-42"
         activity = issue_root / "activity/events.jsonl"
@@ -178,6 +219,9 @@ class ConversationCoreTest(unittest.TestCase):
         def send(message_id, content, user="user-1"):
             return service.handle(binding, InboundMessage(
                 channel, message_id, user, discord_command_text(content), NOW.isoformat()))[0]
+
+        self.assertEqual("progress", parse_command(discord_command_text("!progress")).name)
+        self.assertEqual("command_result", send("initial-progress", "!progress").kind)
 
         self.assertEqual("resume", parse_command("/resume").name)
         self.assertEqual("/resume", discord_command_text("!resume"))
@@ -313,12 +357,44 @@ class ConversationCoreTest(unittest.TestCase):
             "previous_assignment": "run-003", "release_reason": "Recovery segment incomplete"}))
         (third_run / "run.json").write_text(json.dumps({
             "schema_version": 1, "assignment_id": "run-004", "status": "released"}))
+        self.assertEqual("error", send("resume-no-begin", "!resume").kind)
+        self.assertEqual(2, len(agent.calls))
+        begin_path = third_run / "implementation-recovery-begin.json"
+        begin = {"schema_version": 1, "kind": "implementation-recovery-begin", "issue": 42,
+                 "attempt": "attempt-01", "assignment_id": "run-004", "turn_id": third_turn,
+                 "profile": "supervised-draft-prs", "origin_assignment_id": "run-002",
+                 "previous_assignment_id": "run-003",
+                 "previous_checkpoint_sha256": hashlib.sha256(cursor_path.read_bytes()).hexdigest(),
+                 "branch": cursor["branch"], "base_oid": cursor["base_oid"],
+                 "head_oid": cursor["head_oid"], "status_digest": cursor["status_digest"],
+                 "remaining_phase": cursor["remaining_phase"]}
+        begin_path.write_text(json.dumps(begin))
+        for field, invalid in (("previous_checkpoint_sha256", "0" * 64),
+                               ("status_digest", "0" * 64), ("turn_id", "b" * 32),
+                               ("remaining_phase", "consolidation-tests")):
+            with self.subTest(begin_field=field):
+                changed = {**begin, field: invalid}
+                begin_path.write_text(json.dumps(changed))
+                self.assertEqual("error", send(f"resume-bad-begin-{field}", "!resume").kind)
+                self.assertEqual(2, len(agent.calls))
+        begin_path.write_text(json.dumps(begin))
+        cursor["previous_turn_id"] = "b" * 32
+        cursor_path.write_text(json.dumps(cursor))
+        self.assertEqual("error", send("resume-bad-previous-turn", "!resume").kind)
+        cursor["previous_turn_id"] = next_turn
+        cursor_path.write_text(json.dumps(cursor))
+        begin["previous_checkpoint_sha256"] = hashlib.sha256(cursor_path.read_bytes()).hexdigest()
+        begin_path.write_text(json.dumps(begin))
+        self.assertIn("Use /resume to continue from the verified recovery checkpoint",
+                      send("status-begin-checkpoint", "!status").text)
+        self.assertEqual("workflow_result", send("resume-begin-checkpoint", "!resume").kind)
+        self.assertEqual(3, len(agent.calls))
+        self.assertNotEqual(third_turn, agent.calls[2][1]["turn_id"])
+        self.assertEqual("resume-interrupted-implementation", agent.calls[2][1]["requested_action"])
         cursor.update(previous_assignment_id="run-004", previous_turn_id=third_turn,
                       completed_phase="implementation", remaining_phase="consolidation-tests")
         cursor_path.write_text(json.dumps(cursor))
-        self.assertEqual("workflow_result", send("resume-third-segment", "!resume").kind)
-        self.assertEqual(3, len(agent.calls))
-        self.assertEqual("resume-interrupted-implementation", agent.calls[2][1]["requested_action"])
+        self.assertEqual("supervised-draft-prs", service._checkpoint_supervisor_profile(self.store))
 
         for field, invalid in (("previous_turn_id", "b" * 32), ("previous_assignment_id", "run-002"),
                                ("origin_assignment_id", "run-001"),
