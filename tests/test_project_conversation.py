@@ -96,7 +96,7 @@ class ProjectConversationTest(unittest.TestCase):
         control.write_text(json.dumps({"issue": 42, "active_work": {
             "pid": os.getpid(), "start_ticks": int(_birth(os.getpid()))}}))
         reply = self.send("/overview")
-        self.assertIn("#42 · active (run-001) · 12% · active (PID", reply.text)
+        self.assertIn("🟡 #42 · active (run-001) · 12% · active (PID", reply.text)
         self.agent.run.assert_not_called()
         control.write_text(json.dumps({"issue": 42, "active_work": {
             "pid": 99999999, "start_ticks": 1}}))
@@ -112,9 +112,38 @@ class ProjectConversationTest(unittest.TestCase):
         local.mkdir()
         (local / "issue-metadata.json").write_text(json.dumps({
             "schema_version": 1, "issue": 44, "repository": "acme/repo"}))
-        self.assertIn("#44 · no run · — · no PID recorded", self.send("/overview").text)
+        self.assertIn("⚪ #44 · no run · — · no PID recorded", self.send("/overview").text)
         self.send("/language it")
-        self.assertIn("#42 · attivo (run-001) · 12% · PID non attivo", self.send("/overview").text)
+        self.assertIn("🟡 #42 · attivo (run-001) · 12% · PID non attivo", self.send("/overview").text)
+
+    def test_overview_colors_other_saved_states_and_inconsistent_records(self):
+        for issue_number, status in ((1, "released"), (2, "completed"), (3, "interrupted")):
+            issue = self.root / f"issue-{issue_number}"
+            run = issue / "supervisor/runs/run-001"
+            run.mkdir(parents=True)
+            (issue / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": issue_number, "repository": "acme/repo"}))
+            (issue / "supervisor/state.json").write_text(json.dumps({
+                "schema_version": 1, "issue": issue_number, "current_assignment": "run-001",
+                "status": status}))
+            (run / "assignment.json").write_text(json.dumps({
+                "schema_version": 1, "issue": issue_number, "assignment_id": "run-001",
+                "status": status}))
+            (run / "run.json").write_text(json.dumps({
+                "schema_version": 1, "assignment_id": "run-001", "status": status}))
+        inconsistent = self.root / "issue-4"
+        (inconsistent / "supervisor").mkdir(parents=True)
+        (inconsistent / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 4, "repository": "acme/repo"}))
+        (inconsistent / "supervisor/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 4, "current_assignment": "run-001",
+            "status": "active"}))
+
+        overview = self.send("/overview").text
+        self.assertIn("🟣 #1 · paused (run-001)", overview)
+        self.assertIn("🟢 #2 · completed (run-001)", overview)
+        self.assertIn("🔴 #3 · interrupted (run-001)", overview)
+        self.assertIn("🔴 #4 · inconsistent records", overview)
 
     def test_assigned_issue_list_reports_remote_failure(self):
         with patch("ai_evo_skills.project_conversation.subprocess.run") as run:

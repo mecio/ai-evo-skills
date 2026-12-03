@@ -217,6 +217,9 @@ before filtering; the response reports when this limit is reached.
 repository with the saved supervisor status, completed-station percentage and a live
 PID check for each issue turn. It needs no checkout or GitHub request. The percentage
 counts workflow stations, not elapsed time; `—` means no calculable goal is recorded.
+Each issue row uses the saved supervisor status color: yellow for active, purple for
+paused, green for completed, red for interrupted or inconsistent records, and white
+when no run is recorded.
 An active supervisor assignment alone does not establish a live AI process.
 Command and catalog-skill `--help` also work without a
 checkout; workflow commands and direct skill execution require a numbered issue.
