@@ -243,8 +243,10 @@ messages still run in arrival order, including issue creation and import operati
 `!usage` (`/usage` in the CLI) reads the configured AI adapter's remaining allowance
 without starting an AI turn or selecting a checkout. For Codex it queries the local
 authenticated app-server and reports the primary window's remaining percentage and
-reset time when available. For Claude it directs the user to Claude Code's `/usage`,
-because the bridge does not have a reliable remaining percentage for that adapter.
+reset time when available. For Claude it runs `claude -p /usage --output-format json`
+and reports the remaining session and weekly percentages when the installed CLI
+exposes them. The bridge reports unavailable
+when the command or its structured usage result cannot be read.
 When a native Codex or Claude command fails with a recognized usage or credit limit,
 the bridge posts an alert in `issue-project` in that thread's selected language.
 It sends one alert per adapter until a later AI command succeeds. The alert does not

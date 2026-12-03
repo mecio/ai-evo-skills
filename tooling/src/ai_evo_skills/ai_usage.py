@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import selectors
 import shutil
 import subprocess
@@ -78,9 +79,7 @@ def codex_rate_limits(timeout: float = 6.0) -> dict[str, Any] | None:
 def usage_status(adapter: str, *, italian: bool) -> str:
     """Describe the remaining allowance only when the provider exposes a real value."""
     if adapter == "claude":
-        return ("Claude: percentuale residua non disponibile tramite il bridge; apri Claude Code e usa /usage."
-                if italian else
-                "Claude: remaining percentage is unavailable through the bridge; open Claude Code and use /usage.")
+        return claude_usage_status(italian=italian)
     if adapter != "codex":
         return ("Residuo d'uso non disponibile per questo adapter."
                 if italian else "Remaining usage is unavailable for this adapter.")
@@ -103,3 +102,52 @@ def usage_status(adapter: str, *, italian: bool) -> str:
         else:
             result += f" · {'si rinnova' if italian else 'resets'} {at}"
     return result
+
+
+_CLAUDE_LIMIT = re.compile(
+    r"^Current ([^:\n]+):\s*(\d{1,3}(?:\.\d+)?)% used"
+    r"(?:\s*·\s*resets (.+))?$", re.I)
+
+
+def claude_usage_status(*, italian: bool) -> str:
+    """Read Claude's local /usage command and retain only allowance lines."""
+    unavailable = ("Claude: residuo d'uso non disponibile dal CLI installato."
+                   if italian else "Claude: remaining usage is unavailable from the installed CLI.")
+    executable = shutil.which("claude")
+    if executable is None:
+        return unavailable
+    try:
+        process = subprocess.run(
+            [executable, "-p", "/usage", "--output-format", "json"],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if process.returncode:
+            return unavailable
+        data = json.loads(process.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return unavailable
+    if (not isinstance(data, dict) or data.get("local_command") != "usage"
+            or data.get("is_error") is not False or not isinstance(data.get("result"), str)):
+        return unavailable
+    lines = []
+    for raw in data["result"].splitlines():
+        match = _CLAUDE_LIMIT.fullmatch(raw.strip())
+        if match is None:
+            continue
+        label, used_text, reset = match.groups()
+        used = float(used_text)
+        if used > 100:
+            continue
+        remaining = 100 - used
+        if italian:
+            name = {"session": "sessione corrente", "week (all models)":
+                    "settimana corrente (tutti i modelli)"}.get(label.casefold(), label)
+            line = f"{name}: {remaining:g}% rimanente"
+        else:
+            line = f"{label}: {remaining:g}% remaining"
+        if reset:
+            line += f" · {'si rinnova' if italian else 'resets'} {reset}"
+        lines.append(line)
+        if len(lines) == 6:
+            break
+    return "Claude:\n" + "\n".join(lines) if lines else unavailable
