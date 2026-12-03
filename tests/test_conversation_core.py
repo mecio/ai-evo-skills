@@ -1684,6 +1684,10 @@ else:
         self.assertIsNotNone(resume_ack)
         self.assertIn("Resume request received", resume_ack.text)
         self.assertNotEqual(acknowledgment.idempotency_key, resume_ack.idempotency_key)
+        plan_ack = bridge.run_acknowledgement({**run_raw, "content": "!plan"})
+        self.assertIsNotNone(plan_ack)
+        self.assertIn("Skill request received", plan_ack.text)
+        self.assertNotEqual(acknowledgment.idempotency_key, plan_ack.idempotency_key)
         self.assertIsNone(bridge.run_acknowledgement({**run_raw, "author": {
             "id": "66666666666666666", "bot": True}}))
         recovered = bridge.recover()

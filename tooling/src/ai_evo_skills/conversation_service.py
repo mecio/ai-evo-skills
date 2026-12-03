@@ -987,6 +987,9 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name == "plan":
+            return self._invoke_project_skill(store, binding, message, developer.developer_id,
+                                              "enabu-recipe-report-github-issue-implementation-plan")
         if command and command.name == "project-skill":
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               command.argument or "")

@@ -112,6 +112,7 @@ class ConversationSkillCatalogTest(unittest.TestCase):
 
     def test_direct_skill_invocation_uses_bound_issue_and_relays_output(self) -> None:
         self.add_skill("catalog/recipes", "demo-recipe-resume-work", "recipe")
+        self.add_skill("catalog/recipes", "enabu-recipe-report-github-issue-implementation-plan", "recipe")
         self.add_skill("catalog/commands", "demo-cmd-check-work", "command")
         worklog = self.project / ".ai-evo-work"
         issue = worklog / "issue-42"
@@ -159,12 +160,18 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.assertEqual("workflow_result", recipe.kind)
         self.assertIn("Output for issue 42", recipe.text)
         self.assertEqual(("demo-recipe-resume-work", "recipe", 42, "codex", self.project), agent.calls[0])
+        self.assertEqual("plan", parse_command(discord_command_text("!plan")).name)
+        report = send("msg-plan", "!plan")
+        self.assertEqual("workflow_result", report.kind)
+        self.assertIn("Output for issue 42", report.text)
+        self.assertEqual(("enabu-recipe-report-github-issue-implementation-plan", "recipe", 42,
+                          "codex", self.project), agent.calls[1])
         command = send("msg-2", "!demo-cmd-check-work")
         self.assertEqual("workflow_result", command.kind)
-        self.assertEqual("cmd", agent.calls[1][1])
+        self.assertEqual("cmd", agent.calls[2][1])
         denied = send("msg-3", "!demo-cmd-check-work", user="user-2")
         self.assertEqual("error", denied.kind)
-        self.assertEqual(2, len(agent.calls))
+        self.assertEqual(3, len(agent.calls))
         unknown = send("msg-4", "!demo-recipe-unknown-work")
         self.assertEqual("error", unknown.kind)
         self.assertIn("Project skill not found", unknown.text)
