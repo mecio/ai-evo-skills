@@ -850,6 +850,32 @@ class ConversationCoreTest(unittest.TestCase):
         interaction.data = {"custom_id": "ai-evo:command:!approve invalid"}
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="900"))
 
+    def test_decision_interaction_acknowledges_before_queuing(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        bridge = object.__new__(DiscordGatewayBridge)
+        bridge.parent_id = "200"
+        bridge.bot_user_id = "900"
+        order = []
+        response = AsyncMock()
+        response.send_message.side_effect = lambda *args, **kwargs: order.append("ack")
+        bridge._enqueue = AsyncMock(side_effect=lambda raw: order.append("enqueue"))
+        interaction = SimpleNamespace(
+            data={"custom_id": "ai-evo:command:!choose 0123456789abcdef proceed"},
+            message=SimpleNamespace(author=SimpleNamespace(id=900)),
+            channel=SimpleNamespace(id=300, parent_id=200), guild=SimpleNamespace(id=100),
+            id=400, user=SimpleNamespace(id=500, bot=False), created_at=NOW,
+            response=response)
+
+        asyncio.run(bridge.handle_decision_interaction(interaction))
+
+        self.assertEqual(["ack", "enqueue"], order)
+        self.assertFalse(response.send_message.call_args.kwargs["ephemeral"])
+        self.assertIn("!queue", response.send_message.call_args.args[0])
+        self.assertEqual("!choose 0123456789abcdef proceed",
+                         bridge._enqueue.call_args.args[0]["content"])
+
     def test_italian_status_translates_saved_supervisor_question_once(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock

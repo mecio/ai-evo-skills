@@ -426,6 +426,18 @@ class DiscordGatewayBridge:
             queue = self.queue
         await queue.put(raw)
 
+    async def handle_decision_interaction(self, interaction: Any) -> None:
+        raw = _decision_interaction_raw(interaction, parent_id=self.parent_id,
+                                        bot_user_id=self.bot_user_id)
+        if raw is None:
+            return
+        await interaction.response.send_message(
+            "Scelta ricevuta. La elaboro in ordine di arrivo; l'esito comparirà in questo thread. "
+            "Puoi usare !queue per controllare l'attesa.",
+            ephemeral=False,
+        )
+        await self._enqueue(raw)
+
     def tick_handoffs(self) -> None:
         if self.bot_user_id is None:
             return
@@ -640,12 +652,7 @@ class DiscordGatewayBridge:
 
         @client.event
         async def on_interaction(interaction: Any) -> None:
-            raw = _decision_interaction_raw(interaction, parent_id=self.parent_id,
-                                            bot_user_id=self.bot_user_id)
-            if raw is None:
-                return
-            await interaction.response.defer()
-            await self._enqueue(raw)
+            await self.handle_decision_interaction(interaction)
 
         async def main() -> None:
             self._issue_workers_enabled = True
