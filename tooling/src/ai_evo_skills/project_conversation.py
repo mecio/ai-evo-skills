@@ -11,7 +11,8 @@ import uuid
 from .conversation_models import ConversationError
 from .conversation_identity import IdentityDirectory
 from .conversation_router import parse_command
-from .conversation_store import IssueConversationStore, _private_directory, _read_json, _write_json
+from .conversation_store import (IssueConversationStore, _private_directory, _read_json, _write_json,
+                                 project_ai_selection, set_project_ai_selection)
 from .conversation_activity_status import _small_object
 from .conversation_progress import _turn_process, station_progress
 from .ai_usage import usage_status
@@ -234,16 +235,16 @@ def handle_project(service, binding, message):
             response = _project_activities(service.worklog_root, config.project_repository,
                                            message.language == "it")
         elif text == "/usage":
-            response = usage_status(store.ai_adapter(message.channel, config.ai_adapter),
+            response = usage_status(project_ai_selection(service.worklog_root, config.ai_adapter)[0],
                                     italian=message.language == "it")
         elif (command := parse_command(text)) is not None and command.name == "switch-ai":
-            current = store.ai_adapter(message.channel, config.ai_adapter)
+            current, _ = project_ai_selection(service.worklog_root, config.ai_adapter)
             selected = command.argument or ("claude" if current == "codex" else "codex")
             ModelRouting.load(service.worklog_root, selected)
-            store.set_ai_adapter(message.channel, selected)
-            response = (f"IA della conversazione: {selected}. Il transcript resta disponibile ai prossimi turni."
+            set_project_ai_selection(service.worklog_root, selected)
+            response = (f"IA del progetto e di tutte le issue: {selected}. I transcript restano disponibili."
                         if message.language == "it" else
-                        f"Conversation AI: {selected}. The transcript remains available to future turns.")
+                        f"Project and all issue AIs: {selected}. Transcripts remain available.")
             if binding.adapter == "discord":
                 actions = tuple({"label": f"{name.title()}{' ✓' if name == selected else ''}",
                                  "command": f"!switch-ai {name}"} for name in ("codex", "claude"))
@@ -252,11 +253,11 @@ def handle_project(service, binding, message):
             response = "Language updated."
         elif text == "/status":
             response = (f"issue-project: project {config.project_repository}; AI: "
-                        f"{store.ai_adapter(message.channel, config.ai_adapter)}. "
+                        f"{project_ai_selection(service.worklog_root, config.ai_adapter)[0]}. "
                         "Read-only discussion. Use /help for commands.")
         elif text == "/toolbar" and binding.adapter == "discord":
             italian = message.language == "it"
-            selected_ai = store.ai_adapter(message.channel, config.ai_adapter)
+            selected_ai, _ = project_ai_selection(service.worklog_root, config.ai_adapter)
             buttons = (
                 ("Issue assegnate" if italian else "Assigned issues", "!issues"),
                 ("Panoramica" if italian else "Overview", "!overview"),
@@ -352,7 +353,7 @@ def handle_project(service, binding, message):
                         "content": e.get("content", "")} for e in history]
             turn = uuid.uuid4().hex
             options = {"read_only": True, "project_root": Path(selected["coordinator_root"])}
-            ai_adapter = store.ai_adapter(message.channel, config.ai_adapter)
+            ai_adapter, _ = project_ai_selection(service.worklog_root, config.ai_adapter)
             routing = (service.model_routing if ai_adapter == config.ai_adapter else
                        ModelRouting.load(service.worklog_root, ai_adapter))
             model = routing.model("project_discussion")

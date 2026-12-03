@@ -51,12 +51,29 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertFalse((self.root / "issue-0").exists())
 
     def test_switch_ai_preserves_project_history_and_updates_toolbar(self):
+        from ai_evo_skills.conversation_store import IssueConversationStore, project_ai_selection
+        for issue in (42, 43):
+            (self.root / f"issue-{issue}").mkdir()
+        first = IssueConversationStore(self.root, 42)
+        second = IssueConversationStore(self.root, 43)
+        first_channel = ChannelRef("cli", "issue-42")
+        second_channel = ChannelRef("discord", "thread-43")
+        first.set_ai_adapter(first_channel, "codex")  # An older issue choice is superseded globally.
         self.send("/context dev")
         self.send("First question")
         selected = self.send("/switch-ai claude")
         self.assertIn("claude", selected.text)
-        self.assertEqual("claude", ProjectConversationStore(self.root).ai_adapter(
-            ChannelRef("cli", "issue-project"), "codex"))
+        global_adapter, revision = project_ai_selection(self.root, "codex")
+        self.assertEqual("claude", global_adapter)
+        self.assertEqual("claude", first.ai_adapter(first_channel, global_adapter, revision=revision))
+        self.assertEqual("claude", second.ai_adapter(second_channel, global_adapter, revision=revision))
+        issue_message = InboundMessage(first_channel, "issue-check", "alice@example.org", "/status",
+                                       "2026-12-02T12:00:00+00:00")
+        self.assertEqual("claude", self.service._ai_selection(first, issue_message)[0])
+        first.set_ai_adapter(first_channel, "codex", revision=revision)
+        self.assertEqual("codex", first.ai_adapter(first_channel, global_adapter, revision=revision))
+        self.assertEqual("codex", self.service._ai_selection(first, issue_message)[0])
+        self.assertEqual("claude", second.ai_adapter(second_channel, global_adapter, revision=revision))
         self.send("Second question")
         args = self.agent.run.call_args.args
         self.assertEqual("claude", args[2])
@@ -64,6 +81,13 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertTrue(any("First question" in item["content"] for item in history))
         self.assertIn("AI: claude", self.send("/status").text)
         self.assertIn("codex", self.send("/switch-ai").text)
+        global_adapter, revision = project_ai_selection(self.root, "codex")
+        self.assertEqual("codex", first.ai_adapter(first_channel, global_adapter, revision=revision))
+        self.assertEqual("codex", second.ai_adapter(second_channel, global_adapter, revision=revision))
+        self.send("/switch-ai claude")
+        global_adapter, revision = project_ai_selection(self.root, "codex")
+        self.assertEqual("claude", first.ai_adapter(first_channel, global_adapter, revision=revision))
+        self.assertEqual("claude", second.ai_adapter(second_channel, global_adapter, revision=revision))
 
     def test_assigned_issue_list_needs_no_checkout_and_uses_mapped_login(self):
         self.assertIn("/issues", self.send("/issues --help").text)
@@ -341,6 +365,7 @@ class ProjectConversationTest(unittest.TestCase):
             channel, "switch-1", "user-1", "/switch-ai claude",
             "2026-12-02T12:00:01+00:00"))[0]
         self.assertIn({"label": "Claude ✓", "command": "!switch-ai claude"}, switched.actions)
+        self.assertIn("AI: claude", self.send("/status").text)
         updated = self.service.handle(binding, InboundMessage(
             channel, "toolbar-2", "user-1", "/toolbar",
             "2026-12-02T12:00:02+00:00"))[0]

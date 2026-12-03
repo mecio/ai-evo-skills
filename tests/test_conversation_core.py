@@ -1562,8 +1562,8 @@ class ConversationCoreTest(unittest.TestCase):
         fake = FakeAgent()
         service = IssueCreationService(self.root, identities, config, fake)
         channel = ChannelRef("discord", "12345678901234567", "guild", "12345678901234567")
-        from ai_evo_skills.project_conversation import ProjectConversationStore
-        ProjectConversationStore(self.root).set_ai_adapter(channel, "claude")
+        from ai_evo_skills.conversation_store import set_project_ai_selection
+        set_project_ai_selection(self.root, "claude")
         def message(number, content):
             return InboundMessage(channel, str(number), "user-1", content, "2026-11-30T12:00:00Z")
         with patch.object(service.agent, "run", side_effect=AssertionError("Help must not invoke AI")):

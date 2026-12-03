@@ -221,9 +221,8 @@ class IssueCreationService:
             ai_adapter = self.config.ai_adapter
             if (message.channel.adapter == "discord"
                     and message.channel.conversation_id == self.config.project_thread_id):
-                from .project_conversation import ProjectConversationStore
-                ai_adapter = ProjectConversationStore(self.worklog_root).ai_adapter(
-                    message.channel, self.config.ai_adapter)
+                from .conversation_store import project_ai_selection
+                ai_adapter, _ = project_ai_selection(self.worklog_root, self.config.ai_adapter)
             result = self.agent.run(turn_id, self.config.creation_step_command, ai_adapter,
                                     inputs, artifacts, read_only=True,
                                     **({"project_root": execution_root,

@@ -33,6 +33,34 @@ def redact_text(value: str) -> str:
     return value
 
 
+def project_ai_selection(root: Path, default: str) -> tuple[str, str | None]:
+    """Return the project-wide AI and its switch revision, if any."""
+    if default not in {"codex", "claude"}:
+        raise ConversationError("invalid default AI adapter")
+    value = _read_json(root / "conversations" / "ai-adapter.json")
+    if value is None:
+        return default, None
+    if (not isinstance(value, dict) or set(value) != {"schema_version", "adapter", "revision"}
+            or type(value["schema_version"]) is not int or value["schema_version"] != 1
+            or value["adapter"] not in {"codex", "claude"}
+            or not isinstance(value["revision"], str)
+            or not re.fullmatch(r"[0-9a-f]{32}", value["revision"])):
+        raise ConversationError("invalid project AI selection")
+    return value["adapter"], value["revision"]
+
+
+def set_project_ai_selection(root: Path, adapter: str) -> str:
+    if adapter not in {"codex", "claude"}:
+        raise ConversationError("invalid project AI adapter")
+    project_ai_selection(root, adapter)
+    directory = root / "conversations"
+    _private_directory(directory)
+    revision = uuid.uuid4().hex
+    _write_json(directory / "ai-adapter.json", {
+        "schema_version": 1, "adapter": adapter, "revision": revision})
+    return revision
+
+
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     value: dict[str, Any] = {}
     for key, item in pairs:
@@ -248,7 +276,8 @@ class IssueConversationStore:
             value = _read_json(path)
             if value is None:
                 return "en"
-            if (set(value) != {"schema_version", "channels"} or type(value["schema_version"]) is not int
+            if (not isinstance(value, dict) or set(value) != {"schema_version", "channels"}
+                    or type(value["schema_version"]) is not int
                     or value["schema_version"] != 1
                     or not isinstance(value["channels"], dict)
                     or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}:[0-9a-f]{64}", key)
@@ -265,7 +294,8 @@ class IssueConversationStore:
             _private_directory(self.state_dir)
             path = self.state_dir / "languages.json"
             value = _read_json(path) or {"schema_version": 1, "channels": {}}
-            if (set(value) != {"schema_version", "channels"} or type(value["schema_version"]) is not int
+            if (not isinstance(value, dict) or set(value) != {"schema_version", "channels"}
+                    or type(value["schema_version"]) is not int
                     or value["schema_version"] != 1
                     or not isinstance(value["channels"], dict)
                     or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}:[0-9a-f]{64}", item)
@@ -275,7 +305,8 @@ class IssueConversationStore:
             value["channels"][key] = language
             _write_json(path, value)
 
-    def ai_adapter(self, channel: ChannelRef, default: str) -> str:
+    def ai_adapter(self, channel: ChannelRef, default: str,
+                   *, revision: str | None = None) -> str:
         if default not in {"codex", "claude"}:
             raise ConversationError("invalid default AI adapter")
         key = self._language_key(channel)
@@ -283,16 +314,31 @@ class IssueConversationStore:
             value = _read_json(self.state_dir / "ai-adapters.json")
             if value is None:
                 return default
-            if (set(value) != {"schema_version", "channels"} or type(value["schema_version"]) is not int
+            if (not isinstance(value, dict) or set(value) != {"schema_version", "channels"}
+                    or type(value["schema_version"]) is not int
                     or value["schema_version"] != 1
                     or not isinstance(value["channels"], dict)
                     or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}:[0-9a-f]{64}", item)
-                           or selected not in {"codex", "claude"}
+                           or not self._valid_ai_choice(selected)
                            for item, selected in value["channels"].items())):
                 raise ConversationError("invalid conversation AI adapters")
-            return value["channels"].get(key, default)
+            selected = value["channels"].get(key)
+            if isinstance(selected, str):
+                return selected if revision is None else default
+            if isinstance(selected, dict) and selected["revision"] == revision:
+                return selected["adapter"]
+            return default
 
-    def set_ai_adapter(self, channel: ChannelRef, adapter: str, *, require_idle: bool = False) -> None:
+    @staticmethod
+    def _valid_ai_choice(value: Any) -> bool:
+        return value in {"codex", "claude"} if isinstance(value, str) else (
+            isinstance(value, dict) and set(value) == {"adapter", "revision"}
+            and value["adapter"] in {"codex", "claude"}
+            and isinstance(value["revision"], str)
+            and re.fullmatch(r"[0-9a-f]{32}", value["revision"]) is not None)
+
+    def set_ai_adapter(self, channel: ChannelRef, adapter: str, *, require_idle: bool = False,
+                       revision: str | None = None) -> None:
         if adapter not in {"codex", "claude"}:
             raise ConversationError("invalid conversation AI adapter")
         key = self._language_key(channel)
@@ -302,14 +348,18 @@ class IssueConversationStore:
             _private_directory(self.state_dir)
             path = self.state_dir / "ai-adapters.json"
             value = _read_json(path) or {"schema_version": 1, "channels": {}}
-            if (set(value) != {"schema_version", "channels"} or type(value["schema_version"]) is not int
+            if (not isinstance(value, dict) or set(value) != {"schema_version", "channels"}
+                    or type(value["schema_version"]) is not int
                     or value["schema_version"] != 1
                     or not isinstance(value["channels"], dict)
                     or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}:[0-9a-f]{64}", item)
-                           or selected not in {"codex", "claude"}
+                           or not self._valid_ai_choice(selected)
                            for item, selected in value["channels"].items())):
                 raise ConversationError("invalid conversation AI adapters")
-            value["channels"][key] = adapter
+            if revision is not None and not re.fullmatch(r"[0-9a-f]{32}", revision):
+                raise ConversationError("invalid project AI revision")
+            value["channels"][key] = adapter if revision is None else {
+                "adapter": adapter, "revision": revision}
             _write_json(path, value)
 
     def initialize_owner(self, channel: str) -> dict[str, Any]:
