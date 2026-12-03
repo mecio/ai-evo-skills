@@ -111,6 +111,35 @@ class OutputContractTest(unittest.TestCase):
                     self.assertIn(b"invalid-output", output.stderr)
                     self.assertNotIn(b"Traceback", output.stderr)
 
+    def test_declared_pause_is_non_success_for_both_adapters(self):
+        temporary, root = self.repository()
+        with temporary:
+            skill, _ = self.prepare(root)
+            schema = {'type':'object', 'x-ai-evo-stop-statuses':['clarification-required'],
+                      'oneOf':[SCHEMA, {'type':'object','additionalProperties':False,
+                        'required':['status','reason','response'], 'properties':{
+                          'status':{'const':'clarification-required'},
+                          'reason':{'type':'string','minLength':1},
+                          'response':{'type':'string','minLength':1}}}]}
+            (skill.parent/'references/output.json').write_text(json.dumps(schema))
+            pause = {'status':'clarification-required','reason':'missing dependency',
+                     'response':'Select a verified base'}
+            for adapter in ('codex','claude'):
+                with self.subTest(adapter=adapter):
+                    result = self.run_cli(root,'runtime','command','plan','abc-inspect','--adapter',adapter)
+                    self.assertEqual(0,result.returncode,result.stderr)
+                    plan = json.loads(result.stdout)
+                    plan['application']['mode'] = 'delegated'
+                    directory = root/f'pause-{adapter}'
+                    output = self.execute(root,plan,json.dumps(pause).encode(),directory)
+                    self.assertEqual(3,output.returncode,output.stderr)
+                    self.assertEqual(pause,json.loads((directory/'pause.json').read_text()))
+                    diagnostic = json.loads((directory/'diagnostic.json').read_text())
+                    self.assertEqual('command-paused',diagnostic['code'])
+                    self.assertEqual(0,diagnostic['native_exit_code'])
+                    success = self.execute(root,plan,json.dumps(VALUE).encode(),root/f'success-{adapter}')
+                    self.assertEqual(0,success.returncode,success.stderr)
+
     def test_delivery_errors_and_flush_precede_success_diagnostic(self):
         from ai_evo_skills.output_contract import execute_structured
         temporary, root = self.repository()

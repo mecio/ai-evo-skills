@@ -613,18 +613,27 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                         errors.append(f"{capability_path}: capability {name} must use the project namespace")
                         continue
                     capabilities[name] = definition
-                    if "claude" not in adapters:
-                        continue
-                    mappings = adapters["claude"].setdefault("capability-translation", {})
-                    if name in mappings:
-                        errors.append(f"{capability_path}: cannot override adapter capability {name}")
-                        continue
                     native = f".ai-evo-prj/scripts/{definition['script']} {definition['operation']}"
-                    rule = f"Bash({native}{' *' if definition['arguments'] else ''})"
-                    mappings[name] = {"enforcement": "native", "workspaces": definition["workspaces"],
-                                      "requires-network": False, "allow-tools": [rule],
-                                      "project-script": definition["script"],
-                                      "instructions": [f"Use only {native} for capability {name}; no generic shell grant."]}
+                    if "claude" in adapters:
+                        mappings = adapters["claude"].setdefault("capability-translation", {})
+                        if name in mappings:
+                            errors.append(f"{capability_path}: cannot override adapter capability {name}")
+                            continue
+                        rule = f"Bash({native}{' *' if definition['arguments'] else ''})"
+                        mappings[name] = {"enforcement": "native", "workspaces": definition["workspaces"],
+                                          "requires-network": False, "allow-tools": [rule],
+                                          "project-script": definition["script"],
+                                          "instructions": [f"Use only {native} for capability {name}; no generic shell grant."]}
+                    if "codex" in adapters:
+                        mappings = adapters["codex"].setdefault("capability-translation", {})
+                        if name in mappings:
+                            errors.append(f"{capability_path}: cannot override adapter capability {name}")
+                            continue
+                        mappings[name] = {"enforcement": "broker", "workspaces": definition["workspaces"],
+                                          "requires-network": False, "allow-tools": [],
+                                          "project-script": definition["script"],
+                                          "instructions": [f"Use .ai-evo/bin/ai-evo-capability {name} followed by "
+                                                           f"the arguments for {native}."]}
         except EvoError as exc:
             errors.append(str(exc))
     if not (project / "entrypoint.md").is_file():
@@ -926,8 +935,41 @@ def command_application(
     policy = skill.execution_policy or {}
     required_grants = {}
     denied_grants = []
+    brokered: list[str] = []
+    codex_remote_denied = False
+    codex_local_denied = False
     for name in dict.fromkeys(policy.get("capabilities", []) + policy.get("deny-capabilities", [])):
         mapping = adapter.get("capability-translation", {}).get(name)
+        if adapter_id == "codex" and name in policy.get("deny-capabilities", []) and name in {
+                "git.remote-write", "github.remote-write"}:
+            codex_remote_denied = True
+            continue
+        codex_broker = (adapter_id == "codex" and mapping and
+                        (mapping.get("enforcement") == "broker" or
+                         (name == "github.remote-write" and
+                          skill.name == "enabu-cmd-submit-github-stack-prs")))
+        if (codex_broker
+                and policy.get("workspace") in mapping["workspaces"]):
+            if name in policy.get("capabilities", []):
+                if name in policy.get("deny-capabilities", []):
+                    raise EvoError(f"capability {name} required by {skill.name} is explicitly denied")
+                if "project-script" in mapping:
+                    script = context.project / "scripts" / mapping["project-script"]
+                    if not script.is_file() or not os.access(script, os.X_OK):
+                        raise EvoError(f"capability {name} requires an executable project script: {script}")
+                brokered.append(name)
+                if name == "github.remote-write" and mapping.get("enforcement") != "broker":
+                    policy_instructions.append(
+                        "Use .ai-evo/bin/ai-evo-capability github.remote-write "
+                        "pr-create|pr-update|pr-draft JSON for each guarded PR effect.")
+                else:
+                    policy_instructions.extend(mapping.get("instructions", []))
+            else:
+                if (name != "enabu.git-prepare-branch" or
+                        skill.name != "enabu-cmd-recover-interrupted-implementation"):
+                    raise EvoError(f"adapter codex cannot enforce denied local capability {name}")
+                codex_local_denied = True
+            continue
         # Codex's approval boundary is native for outbound GitHub writes only:
         # it cannot scope an arbitrary local script or a generic shell command.
         codex_approval = (adapter_id == "codex" and name == "github.remote-write" and mapping
@@ -952,6 +994,17 @@ def command_application(
                     raise EvoError(f"capability {name} requires an executable project script: {script}")
             required_grants[name] = mapping["allow-tools"]
             policy_instructions.extend(mapping.get("instructions", []))
+    if adapter_id == "codex" and skill.name == "enabu-cmd-submit-github-stack-prs":
+        # This command needs two read-only lookups before its gated PR effect.
+        # Keep the Claude policy and command translation unchanged.
+        brokered.extend(("github.repo-view", "github.pr-list"))
+        policy_instructions.append(
+            "Use .ai-evo/bin/ai-evo-capability github.repo-view and "
+            ".ai-evo/bin/ai-evo-capability github.pr-list BRANCH for PR discovery.")
+    if adapter_id == "codex" and codex_local_denied and not brokered:
+        raise EvoError(f"adapter codex cannot enforce denied local capability for {skill.name}")
+    if adapter_id == "codex" and brokered:
+        arguments.extend(["-c", 'approval_policy="never"'])
     if adapter_id == "codex" and required_grants:
         arguments.extend(["--ask-for-approval", "on-request"])
     grant_baseline = False
@@ -961,9 +1014,11 @@ def command_application(
             translation = adapter["execution-policy-translation"].get("workspace-read-write")
             if not translation:
                 continue
-        elif (dimension, value) not in {("workspace", "read-only"), ("network", "disabled")}:
+        elif (dimension, value) not in {("workspace", "read-only"), ("network", "disabled")} and not (
+                adapter_id == "codex" and dimension == "network" and (brokered or codex_remote_denied)):
             continue
-        key = f"{dimension}-{value}"
+        key = ("network-disabled" if adapter_id == "codex" and dimension == "network"
+               and (brokered or codex_remote_denied) else f"{dimension}-{value}")
         translation = adapter["execution-policy-translation"].get(key)
         if not translation or translation.get("enforcement") != "native":
             raise EvoError(f"adapter {adapter_id} cannot enforce {key} for {skill.name}")
@@ -1020,6 +1075,8 @@ def command_application(
         "working_directory": str(context.repo),
         "cli_arguments": arguments,
         "execution_policy": policy,
+        **({"broker_capabilities": brokered} if brokered else {}),
+        **({"broker_recipe_execute": True} if adapter_id == "codex" and skill.recipe_coordinator else {}),
         "session": {
             "reuse": reuse,
             "resume_permitted": reuse != "never",
@@ -1608,6 +1665,11 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         "Skip planning and delegation instructions in skill_content; perform its task and return its result.",
         "Do not remove AI_EVO_EXECUTION_HANDOFF or attempt to bypass the no-replanning guard.",
     ])
+    if coordinator and application["executor"] == "codex":
+        instructions[0] = ("Coordinate the supervisor report, assignment and decision. "
+                           "After recording an execute-recipe decision, call the host capability "
+                           "ai-evo.recipe-execute and use its verified result.")
+        instructions[1] = "Do not invoke recipe plan, advance or command execute in the Codex sandbox."
     envelope = {
         "type": "ai-evo-execution-handoff",
         "version": PROTOCOL_VERSION,
@@ -1615,6 +1677,20 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         "correction": args.correction,
         "plan": step,
     }
+    if application.get("broker_capabilities"):
+        envelope["instructions"].append(
+            "Use .ai-evo/bin/ai-evo-capability CAPABILITY followed by its arguments for each declared "
+            "project, Git or GitHub operation. Direct Git metadata writes and direct network commands "
+            "are unavailable in this worker."
+        )
+        envelope["instructions"].extend(application["policy_instructions"])
+    if application.get("broker_recipe_execute"):
+        envelope["instructions"].append(
+            "After the selected supervisor decision is recorded, invoke "
+            ".ai-evo/bin/ai-evo-capability ai-evo.recipe-execute with no arguments. "
+            "The host validates the recorded decision and executes the recipe outside this sandbox. "
+            "Do not invoke runtime recipe plan, advance or command execute in this process."
+        )
     if coordinator:
         envelope["execution_scope"] = "recipe-coordinator"
     response_language = step["with"].get("response_language")
@@ -1659,10 +1735,122 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
     environment["AI_EVO_EXECUTION_HANDOFF"] = "resolved"
     if coordinator:
         environment["AI_EVO_EXECUTION_SCOPE"] = "recipe-coordinator"
-    status = runner(
-        argv, cwd=directory, env=environment,
-        prompt=prompt if delivery == "stdin" else None, timeout=args.timeout, **extra,
-    )
+    brokered = application.get("broker_capabilities", [])
+    if brokered:
+        from .codex_capability_broker import CodexCapabilityBroker, READS
+        if application["executor"] != "codex" or not isinstance(brokered, list):
+            raise EvoError("capability broker requires Codex")
+        context = validated_context()
+        skill_name = step.get("uses") or step.get("command")
+        skill = context.registry.get(skill_name)
+        if skill is None or skill.path.resolve() != Path(step["skill_path"]).resolve():
+            raise EvoError("capability broker skill differs from the catalog")
+        profile_name = application["profile"]["profile"]
+        expected = command_application(context, skill, profile_name, "codex",
+                                       executor="codex" if step.get("uses") else "current",
+                                       conversation_origin=bool(step.get("command")))
+        planned_arguments = application["cli_arguments"]
+        expected_arguments = expected["cli_arguments"]
+        suffix = planned_arguments[len(expected_arguments):]
+        if (skill.execution_policy != application["execution_policy"]
+                or expected.get("broker_capabilities") != brokered
+                or expected.get("broker_recipe_execute") != application.get("broker_recipe_execute")
+                or application["command"] != expected["command"]
+                or application["working_directory"] != expected["working_directory"]
+                or planned_arguments[:len(expected_arguments)] != expected_arguments
+                or (suffix and (len(suffix) != 2 or suffix[0] != "--model"
+                                or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", suffix[1])))):
+            raise EvoError("capability broker plan differs from the declared catalog policy")
+        github_read = context.engine / "bin" / "ai-evo-github-read"
+        allowed = {}
+        for name in brokered:
+            if name in READS:
+                allowed[name] = (github_read, READS[name], name in {"github.issue-view", "github.pr-list"})
+            elif name == "git.remote-write" and skill_name in {
+                    "enabu-cmd-push-git-stacked-branch", "enabu-cmd-push-git-stacked-stack",
+                    "enabu-cmd-submit-github-stack-prs"}:
+                operation = ("push-branch" if skill_name == "enabu-cmd-push-git-stacked-branch"
+                             else "push-stack-branch")
+                allowed[name] = (context.project / "scripts" / "enabu-gated-github-effect", operation, True)
+            elif name == "github.remote-write" and skill_name == "enabu-cmd-submit-github-stack-prs":
+                allowed[name] = (context.project / "scripts" / "enabu-gated-github-effect", "pr-effect", True)
+            elif name in context.capabilities:
+                definition = context.capabilities[name]
+                allowed[name] = (context.project / "scripts" / definition["script"],
+                                 definition["operation"], definition["arguments"])
+            else:
+                raise EvoError(f"Codex broker cannot execute {name}")
+        roots = [Path(directory).resolve(strict=True)]
+        extra_worktree = None
+        if skill_name in {"enabu-cmd-implement-github-issue", "enabu-cmd-push-git-stacked-branch"}:
+            try:
+                assignment = json.loads(step["with"]["workspace_assignment"])
+                issue = int(step["with"]["issue"])
+                extra_worktree = Path(assignment["working_directory"]).resolve(strict=True)
+                expected_parent = roots[0] / ".sub-worktrees" / "issues" / f"issue-{issue}"
+                if (extra_worktree != expected_parent / f"attempt-{int(assignment['workflow_attempt']):02d}"
+                        or assignment["issue"] != issue or assignment["workspace_mode"] != "isolated"):
+                    raise ValueError("workspace assignment does not match the issue")
+            except (KeyError, ValueError, TypeError) as exc:
+                raise EvoError("invalid Codex workspace assignment") from exc
+        elif skill_name in {"enabu-cmd-push-git-stacked-stack", "enabu-cmd-submit-github-stack-prs"}:
+            match = re.fullmatch(r"issue-([1-9][0-9]*)/attempt-([0-9]+)/[0-9]+-[a-z-]+-attempt-[0-9]+",
+                                 step["with"].get("worklog_session_name", ""))
+            if not match or match.group(1) != step["with"].get("issue"):
+                raise EvoError("invalid Codex publication worktree coordinates")
+            expected_parent = roots[0] / ".sub-worktrees" / "issues" / f"issue-{match.group(1)}"
+            extra_worktree = (expected_parent / f"attempt-{int(match.group(2)):02d}").resolve(strict=True)
+            if Path(step["with"].get("working_directory", "")).resolve() != extra_worktree:
+                raise EvoError("Codex publication worktree differs from the assigned issue")
+        elif skill_name == "enabu-cmd-recover-interrupted-implementation":
+            match = re.fullmatch(r"issue-([1-9][0-9]*)/attempt-([0-9]+)/04-implement-attempt-[0-9]+",
+                                 step["with"].get("worklog_session_name", ""))
+            if not match or match.group(1) != step["with"].get("issue"):
+                raise EvoError("invalid Codex recovery worktree coordinates")
+            extra_worktree = (roots[0] / ".sub-worktrees" / "issues" / f"issue-{match.group(1)}"
+                              / f"attempt-{int(match.group(2)):02d}").resolve(strict=True)
+        if extra_worktree is not None:
+            commons = [subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute",
+                                       "--git-common-dir"], capture_output=True, text=True, check=False)
+                       for root in (roots[0], extra_worktree)]
+            if (any(result.returncode for result in commons)
+                    or Path(commons[0].stdout.strip()).resolve() != Path(commons[1].stdout.strip()).resolve()):
+                raise EvoError("Codex worktree does not belong to the coordinator repository")
+            roots.append(extra_worktree)
+            argv.extend(["--add-dir", str(extra_worktree)])
+        capability_roots = {}
+        if extra_worktree is not None:
+            for name in ("enabu.git-prepare-branch", "enabu.git-commit", "git.remote-write",
+                         "github.remote-write"):
+                if name in allowed:
+                    capability_roots[name] = {extra_worktree}
+        recipe_counter = 0
+        if application.get("broker_recipe_execute") and not args.artifacts_dir:
+            raise EvoError("Codex recipe coordinator requires private execution artifacts")
+        def execute_recipe(name: str, inputs: dict[str, str]) -> str:
+            nonlocal recipe_counter
+            from .conversation_skill_runner import execute_resolved_recipe
+            recipe_counter += 1
+            path = Path(args.artifacts_dir) / f"host-recipe-{recipe_counter:03d}"
+            path.mkdir(mode=0o700, parents=True, exist_ok=False)
+            step_timeout = min(args.timeout, max(900, args.timeout / 8))
+            return execute_resolved_recipe(name, "codex", inputs, path, step_timeout)
+        recipe_executor = execute_recipe if application.get("broker_recipe_execute") else None
+        with CodexCapabilityBroker(allowed=allowed, roots=roots,
+                                   capability_roots=capability_roots,
+                                   recipe_executor=recipe_executor,
+                                   bound_issue=step["with"].get("issue"),
+                                   bound_profile=step["with"].get("profile"),
+                                   bound_owner=step["with"].get("owner")) as broker:
+            environment["AI_EVO_CAPABILITY_DIRECTORY"] = str(broker.directory)
+            environment["AI_EVO_CAPABILITY_TIMEOUT_SECONDS"] = str(args.timeout + 30)
+            status = runner(argv, cwd=directory, env=environment,
+                            prompt=prompt if delivery == "stdin" else None,
+                            timeout=args.timeout, **extra)
+    else:
+        status = runner(argv, cwd=directory, env=environment,
+                        prompt=prompt if delivery == "stdin" else None,
+                        timeout=args.timeout, **extra)
     raise SystemExit(status)
 
 

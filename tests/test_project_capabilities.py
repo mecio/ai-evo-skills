@@ -36,8 +36,12 @@ class ProjectCapabilitiesTest(unittest.TestCase):
             self.assertIn('Bash(.ai-evo-prj/scripts/local-helper commit *)', args['--allowedTools'])
             self.assertIn('Bash(git push *)', args['--disallowedTools'])
             self.assertNotIn('Bash', args['--allowedTools'].split(','))
+            codex = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
+            self.assertEqual(0, codex.returncode, codex.stderr)
+            codex_application = json.loads(codex.stdout)['application']
+            self.assertEqual(['abc.local'], codex_application['broker_capabilities'])
+            self.assertIn('sandbox_workspace_write.network_access=false', codex_application['cli_arguments'])
             for adapter, content, expected in [
-                ('codex', body, 'cannot enforce capability'),
                 ('claude', body.replace('workspace: read-write', 'workspace: read-only'), 'cannot enforce capability'),
                 ('claude', body.replace('[git.remote-write, github.remote-write]', '[abc.local]'), 'explicitly denied'),
             ]:

@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from ai_evo_skills.codex_capability_broker import CodexCapabilityBroker
+
+
+CLIENT = Path(__file__).resolve().parents[1] / "bin/ai-evo-capability"
+
+
+class CodexCapabilityBrokerTest(unittest.TestCase):
+    def test_remote_effects_use_guarded_operations_and_bound_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            effect = root / "effect"
+            effect.write_text("#!/usr/bin/env python3\nimport sys\nprint(sys.argv[1])\n")
+            effect.chmod(0o755)
+            with CodexCapabilityBroker(
+                allowed={"git.remote-write": (effect, "push-stack-branch", True),
+                         "github.remote-write": (effect, "pr-effect", True)},
+                roots=[root], bound_issue="42",
+            ) as broker:
+                env = {**os.environ, "AI_EVO_CAPABILITY_DIRECTORY": str(broker.directory)}
+
+                def request(*arguments: str) -> subprocess.CompletedProcess[str]:
+                    return subprocess.run([str(CLIENT), *arguments], cwd=root, env=env,
+                                          text=True, capture_output=True, timeout=5)
+
+                self.assertEqual("push-stack-branch", request(
+                    "git.remote-write", '{"issue":42}').stdout.strip())
+                self.assertEqual("pr-create", request(
+                    "github.remote-write", "pr-create", '{"issue":42}').stdout.strip())
+                self.assertEqual(2, request("github.remote-write", "pr-create", '{"issue":43}').returncode)
+                self.assertEqual(2, request("github.remote-write", "pr-delete", '{"issue":42}').returncode)
+
+    def test_recorded_decision_is_the_only_recipe_executable_from_discord_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            decision = {"action": "execute-recipe", "issue": 42, "profile": "supervised-local",
+                        "recipe": "abc-recipe", "inputs": {"issue": "42"}}
+            decide = root / "decide"
+            decide.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps(" + repr(decision) + "))\n")
+            decide.chmod(0o755)
+            record = root / "record"
+            record.write_text("#!/bin/sh\nexit 0\n")
+            record.chmod(0o755)
+            event = root / "event.json"
+            event.write_text(json.dumps(decision))
+            calls = []
+            with CodexCapabilityBroker(
+                allowed={"enabu.workflow-supervisor-decide": (decide, "decide", True),
+                         "enabu.workflow-supervisor-record": (record, "record", True)},
+                roots=[root], bound_issue="42", bound_profile="supervised-local",
+                recipe_executor=lambda name, inputs: (calls.append((name, inputs)) or "done"),
+            ) as broker:
+                env = {**os.environ, "AI_EVO_CAPABILITY_DIRECTORY": str(broker.directory)}
+
+                def request(*arguments: str) -> subprocess.CompletedProcess[str]:
+                    return subprocess.run([str(CLIENT), *arguments], cwd=root, env=env,
+                                          text=True, capture_output=True, timeout=5)
+
+                self.assertEqual(2, request("ai-evo.recipe-execute").returncode)
+                self.assertEqual(2, request("enabu.git-prepare-branch", "{}").returncode)
+                self.assertEqual(2, request("enabu.workflow-supervisor-decide", "--issue", "43").returncode)
+                self.assertEqual(0, request("enabu.workflow-supervisor-decide", "--issue", "42",
+                                            "--profile", "supervised-local").returncode)
+                self.assertEqual(0, request("enabu.workflow-supervisor-record", "--issue", "42",
+                                            "--event", str(event)).returncode)
+                result = request("ai-evo.recipe-execute")
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual("done", result.stdout)
+                self.assertEqual([("abc-recipe", {"issue": "42"})], calls)
+                self.assertEqual(2, request("ai-evo.recipe-execute").returncode)

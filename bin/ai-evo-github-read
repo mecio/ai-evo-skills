@@ -15,7 +15,12 @@ def command(arguments):
     if len(arguments) == 2 and arguments[0] == "issue-view" and re.fullmatch(r"[1-9][0-9]*", arguments[1]):
         return ["gh", "issue", "view", arguments[1], "--json",
                 "number,url,state,title,body,comments,labels,milestone,assignees"]
-    raise ValueError("expected auth-status, repo-view or issue-view <positive-number>; no other arguments allowed")
+    if (len(arguments) == 2 and arguments[0] == "pr-list"
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", arguments[1])
+            and ".." not in arguments[1] and "//" not in arguments[1]):
+        return ["gh", "pr", "list", "--head", arguments[1], "--state", "open", "--json",
+                "number,url,headRefName,headRefOid,baseRefName,isDraft,title,body"]
+    raise ValueError("expected auth-status, repo-view, issue-view <positive-number> or pr-list <branch>; no other arguments allowed")
 
 
 def main():

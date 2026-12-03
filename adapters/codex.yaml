@@ -49,6 +49,30 @@ execution-policy-translation:
       - browser_use_external
 
 capability-translation:
+  git.remote-write:
+    enforcement: broker
+    workspaces: [read-write]
+    requires-network: false
+    allow-tools: []
+    instructions: ["Use .ai-evo/bin/ai-evo-capability git.remote-write with the gated push-branch JSON."]
+  github.auth-status:
+    enforcement: broker
+    workspaces: [read-only, read-write]
+    requires-network: false
+    allow-tools: []
+    instructions: ["Use .ai-evo/bin/ai-evo-capability github.auth-status for this read."]
+  github.repo-view:
+    enforcement: broker
+    workspaces: [read-only, read-write]
+    requires-network: false
+    allow-tools: []
+    instructions: ["Use .ai-evo/bin/ai-evo-capability github.repo-view for this read."]
+  github.issue-view:
+    enforcement: broker
+    workspaces: [read-only, read-write]
+    requires-network: false
+    allow-tools: []
+    instructions: ["Use .ai-evo/bin/ai-evo-capability github.issue-view NUMBER for this read."]
   github.remote-write:
     enforcement: native
     workspaces: [read-write]

@@ -36,6 +36,10 @@ def check_schema(schema):
         raise ExecutionError(f"invalid output schema: {exc.message}") from exc
     if not isinstance(schema, dict) or schema.get("type") not in ("object", "array"):
         raise ExecutionError("output schema must describe an object or array")
+    stops = schema.get('x-ai-evo-stop-statuses', [])
+    if (not isinstance(stops, list) or any(not isinstance(status, str) or not status for status in stops)
+            or len(set(stops)) != len(stops)):
+        raise ExecutionError('x-ai-evo-stop-statuses must be a list of unique status strings')
 
     def visit(node):
         if isinstance(node, dict):
@@ -127,6 +131,11 @@ def execute_structured(argv, *, contract, artifacts_dir=None, **kwargs):
                 value = decode_result((artifacts / "native.stdout").read_bytes(), contract["schema"])
                 # Finish serialization before emitting any bytes or success.
                 payload = (json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+                stops = contract['schema'].get('x-ai-evo-stop-statuses', [])
+                if isinstance(value, dict) and value.get('status') in stops:
+                    status = 3
+                    diagnostic = {'code': 'command-paused', 'message': value.get('reason', 'decision required')}
+                    (artifacts / 'pause.json').write_bytes(payload)
         except ExecutionTimeout as exc:
             status = 124
             diagnostic = {"code": "execution-timeout", "message": str(exc)}

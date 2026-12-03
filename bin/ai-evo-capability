@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Request a declared operation from the conversation host."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import uuid
+
+
+def main() -> int:
+    raw = os.environ.get("AI_EVO_CAPABILITY_DIRECTORY")
+    if not raw or len(sys.argv) < 2:
+        print("error: capability host unavailable", file=sys.stderr)
+        return 2
+    root = Path(raw)
+    identifier = uuid.uuid4().hex
+    request = {"capability": sys.argv[1], "arguments": sys.argv[2:], "cwd": str(Path.cwd().resolve())}
+    pending = root / "requests" / f".{identifier}.tmp"
+    target = root / "requests" / f"{identifier}.json"
+    response = root / "responses" / f"{identifier}.json"
+    try:
+        pending.write_text(json.dumps(request), encoding="utf-8")
+        os.replace(pending, target)
+        try:
+            wait_seconds = min(21630, max(60, float(os.environ.get(
+                "AI_EVO_CAPABILITY_TIMEOUT_SECONDS", "840"))))
+        except ValueError:
+            wait_seconds = 840
+        deadline = time.monotonic() + wait_seconds
+        while time.monotonic() < deadline:
+            if response.is_file():
+                result = json.loads(response.read_text(encoding="utf-8"))
+                sys.stdout.write(result.get("stdout", ""))
+                sys.stderr.write(result.get("stderr", ""))
+                return int(result.get("returncode", 2))
+            time.sleep(0.05)
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"error: capability request failed: {exc}", file=sys.stderr)
+        return 2
+    print("error: capability request timed out", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

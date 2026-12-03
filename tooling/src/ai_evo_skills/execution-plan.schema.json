@@ -169,6 +169,11 @@
             }
           }
         },
+        "broker_capabilities": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"}
+        },
+        "broker_recipe_execute": {"type": "boolean"},
         "output_contract": {
           "type": "object", "additionalProperties": false,
           "required": ["format", "schema"],

@@ -92,6 +92,16 @@ class ConversationCoreTest(unittest.TestCase):
         self.store.start_work(channel.channel_key, "alice", "a" * 32)
         self.assertEqual("error", switch(channel, "active", "codex").kind)
         self.assertEqual("claude", self.store.ai_adapter(channel, "codex"))
+        self.store.finish_work("a" * 32)
+        checkpoint = binding.issue_path / "attempt-01/04-implementation.json"
+        checkpoint.parent.mkdir()
+        checkpoint.write_text('{"status":"completed"}')
+        self.assertEqual("command_result", switch(channel, "completed-checkpoint", "codex").kind)
+        self.assertEqual('{"status":"completed"}', checkpoint.read_text())
+        service._run(IssueConversationStore(self.root, 42), InboundMessage(
+            channel, "after-checkpoint", "alice", "Question", NOW.isoformat()),
+            "alice", "chat", {}, read_only=True, lock_work=False)
+        self.assertEqual("codex", agent.run.call_args.args[2])
 
     def test_unreadable_issue_metadata_returns_error_reply(self) -> None:
         service = ConversationService(self.root, self.root / "identities.json",
@@ -344,7 +354,7 @@ class ConversationCoreTest(unittest.TestCase):
                 return 2
 
             def run(self, turn_id, command, adapter, inputs, artifacts, **options):
-                self.calls.append((command, inputs))
+                self.calls.append((command, inputs, adapter))
                 return {"status": "incomplete", "issue": 42, "profile": inputs["profile"],
                         "reason": "Recovery checkpoint saved.", "missing_inputs": []}
 
@@ -428,6 +438,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("supervised-draft-prs", agent.calls[0][1]["profile"])
         self.assertEqual("resume-interrupted-implementation", agent.calls[0][1]["requested_action"])
         self.assertEqual("42", agent.calls[0][1]["issue"])
+        self.assertEqual("codex", agent.calls[0][2])
         self.assertIsNone(self.store.snapshot()["active_work"])
         self.store.set_pending({"schema_version": 1, "issue": 42, "kind": "supervisor_input",
                                 "profile": "supervised-draft-prs", "missing_inputs": ["branch"],

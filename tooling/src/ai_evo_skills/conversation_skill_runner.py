@@ -37,6 +37,48 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
     return output
 
 
+def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
+                            directory: Path, timeout: float) -> str:
+    """Advance a selected recipe in the host process, outside an AI tool sandbox."""
+    arguments = ("runtime", "recipe", "plan", name, "--adapter", adapter,
+                 "--conversation-origin")
+    arguments += tuple(item for key, value in inputs.items() for item in ("--input", f"{key}={value}"))
+    plan = json.loads(_call(arguments))
+    _write_json(directory / "plan.json", plan)
+    results: list[dict[str, Any]] = []
+    for index in range(1, 1001):
+        transition = json.loads(_call(("runtime", "recipe", "advance"),
+                                      supplied={"plan": plan, "results": results}))
+        if transition["status"] == "complete":
+            value = transition["output"]
+            return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if transition["status"] == "skipped":
+            results.append(transition["result"])
+        elif transition["status"] == "ready":
+            step = transition["step"]
+            try:
+                result = _execute_step(step, directory, index, timeout)
+            except RuntimeError:
+                step_directory = directory / f'step-{index:03d}'
+                diagnostic = step_directory / 'diagnostic.json'
+                pause = step_directory / 'pause.json'
+                if (not pause.is_file() or not diagnostic.is_file()
+                        or json.loads(diagnostic.read_text()).get('code') != 'command-paused'):
+                    raise
+                output = json.loads(pause.read_text())
+                results.append({'step': step['id'], 'status': 'failed',
+                                'exit_code': 3})
+                _write_json(directory / 'results.json', {'results': results})
+                # This is a suspended recipe, never a successful implementation checkpoint.
+                return json.dumps({'status': 'paused', 'step': step['id'], 'output': output,
+                                   'artifacts': str(step_directory)}, ensure_ascii=False)
+            results.append({"step": step["id"], "status": "succeeded", "output": result})
+        else:
+            raise RuntimeError(f"recipe stopped with status {transition['status']}")
+        _write_json(directory / "results.json", {"results": results})
+    raise RuntimeError("recipe exceeded the conversation transition limit")
+
+
 def invoke(request: dict[str, Any]) -> dict[str, str]:
     name, kind, issue, adapter = (request[key] for key in ("name", "kind", "issue", "adapter"))
     directory = Path(request["artifacts"])
@@ -55,35 +97,12 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
         _write_json(directory / "plan.json", plan)
         output = _execute_step(plan, directory, 1, timeout)
     elif kind == "recipe":
-        arguments = ("runtime", "recipe", "plan", name, "--adapter", adapter,
-                     "--conversation-origin")
         try:
-            planned = _call((*arguments, "--input", f"issue={issue}"))
+            output = execute_resolved_recipe(name, adapter, {"issue": str(issue)}, directory, timeout)
         except RuntimeError as exc:
             if "unknown input issue" not in str(exc):
                 raise
-            planned = _call(arguments)
-        plan = json.loads(planned)
-        _write_json(directory / "plan.json", plan)
-        results: list[dict[str, Any]] = []
-        for index in range(1, 1001):
-            transition = json.loads(_call(("runtime", "recipe", "advance"),
-                                          supplied={"plan": plan, "results": results}))
-            if transition["status"] == "complete":
-                value = transition["output"]
-                output = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-                break
-            if transition["status"] == "skipped":
-                results.append(transition["result"])
-            elif transition["status"] == "ready":
-                step = transition["step"]
-                result = _execute_step(step, directory, index, timeout)
-                results.append({"step": step["id"], "status": "succeeded", "output": result})
-            else:
-                raise RuntimeError(f"recipe stopped with status {transition['status']}")
-            _write_json(directory / "results.json", {"results": results})
-        else:
-            raise RuntimeError("recipe exceeded the conversation transition limit")
+            output = execute_resolved_recipe(name, adapter, {}, directory, timeout)
     else:
         raise RuntimeError("unknown project skill kind")
     _write_json(directory / "result.json", {"name": name, "kind": kind, "output": output})

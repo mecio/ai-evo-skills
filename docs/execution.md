@@ -77,6 +77,14 @@ is created and reported on stderr. On failure stdout preserves the original nati
 coordinator's failure logger; on success the original response remains in the artifact directory.
 Commands without `output-schema` keep their existing streaming behavior. Old plans must be regenerated.
 
+A schema can opt into explicit stops with `x-ai-evo-stop-statuses`, a list of status strings.
+The stop object must still validate against that schema. A matching result is preserved in `pause.json`
+and exits with code 3 and diagnostic `command-paused`, even when the native CLI exited successfully.
+It must never be recorded as a successful recipe step. The external conversation recipe runner saves
+the failed step in its journal and returns `status: paused` with the original output to the supervisor;
+it does not execute subsequent checkpoint, publication or review steps. Undeclared or malformed results
+remain contract errors. Schemas without this annotation retain their existing behavior for both adapters.
+
 `execution-policy.workspace` accepts `read-only` or `read-write`. `execution-policy.network` accepts `disabled`,
 `enabled` or `auto`. When read-only workspace access or disabled network access is selected, the adapter must enforce
 that restriction through native CLI controls or planning stops. Codex explicitly maps workspace `read-write`

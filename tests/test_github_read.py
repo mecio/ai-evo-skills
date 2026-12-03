@@ -27,10 +27,14 @@ class GitHubReadTest(unittest.TestCase):
         self.assertEqual(["gh", "issue", "view", "12540", "--json",
                           "number,url,state,title,body,comments,labels,milestone,assignees"],
                          command(["issue-view", "12540"]))
+        self.assertEqual(["gh", "pr", "list", "--head", "feature/example", "--state", "open", "--json",
+                          "number,url,headRefName,headRefOid,baseRefName,isDraft,title,body"],
+                         command(["pr-list", "feature/example"]))
         for args in ([], ["api"], ["auth-status", "--show-token"], ["issue-view", "0"],
                      ["issue-view", "-1"], ["issue-view", "1;touch marker"],
                      ["issue-view", "1", "--web"], ["repo-view", "--repo", "other/repo"],
-                     ["issue-view", "https://github.com/other/repo/issues/1"]):
+                     ["issue-view", "https://github.com/other/repo/issues/1"],
+                     ["pr-list", "--all"], ["pr-list", "feature/../secret"]):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 command(args)
 
@@ -96,7 +100,6 @@ class GitHubReadPolicyTest(unittest.TestCase):
             for adapter, body, diagnostic in (
                 ("claude", declared.replace("network: enabled", "network: disabled"), "network=disabled"),
                 ("claude", declared.replace("github.issue-view", "github.unknown"), "cannot enforce capability github.unknown"),
-                ("codex", declared, "cannot enforce capability github.issue-view"),
                 ("claude", declared.replace("inputs: {}", "  deny-capabilities: [github.issue-view]\ninputs: {}"), "explicitly denied"),
                 ("claude", declared.replace("[github.issue-view]", "github.issue-view"), "list of unique capability names"),
                 ("claude", declared.replace("[github.issue-view]", "[github.issue-view, github.issue-view]"), "list of unique capability names"),
@@ -108,6 +111,12 @@ class GitHubReadPolicyTest(unittest.TestCase):
                     self.assertIn(diagnostic, result.stderr)
                     self.assertEqual("", result.stdout)
             skill.write_text(declared)
+            codex = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "codex")
+            self.assertEqual(0, codex.returncode, codex.stderr)
+            codex_application = json.loads(codex.stdout)["application"]
+            self.assertEqual(["github.issue-view"], codex_application["broker_capabilities"])
+            self.assertIn("sandbox_workspace_write.network_access=false",
+                          codex_application["cli_arguments"])
             data = yaml.safe_load(profile.read_text())
             data["resources"]["network"] = "disabled"
             profile.write_text(yaml.safe_dump(data))

@@ -154,8 +154,11 @@ class CatalogAgentRunner:
                     or policy.get("network") != "disabled" or policy.get("capabilities")):
                 raise ConversationError("chat command must enforce read-only workspace and disabled network")
         artifacts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        execution_timeout = (max(self.timeout * 8, 3600)
+                             if adapter == "codex" and application.get("broker_recipe_execute")
+                             else self.timeout)
         execute = [*self.executable, "runtime", "command", "execute", "--conversation-origin",
-                   "--timeout", str(self.timeout), "--artifacts-dir", str(artifacts)]
+                   "--timeout", str(execution_timeout), "--artifacts-dir", str(artifacts)]
         with self._lock:
             if turn_id in self._running:
                 raise ConversationError("turn is already running")
@@ -182,7 +185,7 @@ class CatalogAgentRunner:
         try:
             try:
                 stdout, stderr = process.communicate(json.dumps(plan, ensure_ascii=False),
-                                                     timeout=self.timeout + 30)
+                                                     timeout=execution_timeout + 30)
             except subprocess.TimeoutExpired as exc:
                 os.killpg(process.pid, signal.SIGTERM)
                 try:
