@@ -13,7 +13,8 @@ from .conversation_service import ConversationService
 from .conversation_skill_catalog import project_skill_names
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory, _read_json, _write_json
-from .discord_channel import DiscordConversationSink, discord_command_text, normalize_discord_message
+from .discord_channel import (DiscordConversationSink, PROJECT_TOOLBAR_COMMANDS,
+                              discord_command_text, normalize_discord_message)
 from .discord_client import DiscordClientError, DiscordRestClient
 from .discord_publisher import PublisherError, StateError, load_state
 from .worklog_paths import discover_issue_worklogs
@@ -35,7 +36,8 @@ def _is_direct_skill_request(text: str) -> bool:
 
 
 def _decision_interaction_raw(interaction: Any, *, parent_id: str,
-                              bot_user_id: str | None) -> dict[str, Any] | None:
+                              bot_user_id: str | None,
+                              project_thread_id: str | None = None) -> dict[str, Any] | None:
     data = getattr(interaction, "data", None)
     custom_id = data.get("custom_id") if isinstance(data, dict) else None
     if not isinstance(custom_id, str) or not custom_id.startswith("ai-evo:command:!"):
@@ -47,9 +49,9 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
             or str(getattr(channel, "parent_id", "")) != parent_id):
         return None
     command = custom_id[len("ai-evo:command:"):]
-    if not re.fullmatch(
+    if not (re.fullmatch(
             r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
-            command):
+            command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id):
         return None
     return {"_interaction": True,
             "guild_id": str(getattr(interaction.guild, "id", "")),
@@ -428,14 +430,18 @@ class DiscordGatewayBridge:
 
     async def handle_decision_interaction(self, interaction: Any) -> None:
         raw = _decision_interaction_raw(interaction, parent_id=self.parent_id,
-                                        bot_user_id=self.bot_user_id)
+                                        bot_user_id=self.bot_user_id,
+                                        project_thread_id=getattr(
+                                            getattr(getattr(self, "service", None), "config", None),
+                                            "project_thread_id", None))
         if raw is None:
             return
-        await interaction.response.send_message(
-            "Scelta ricevuta. La elaboro in ordine di arrivo; l'esito comparirà in questo thread. "
-            "Puoi usare !queue per controllare l'attesa.",
-            ephemeral=False,
-        )
+        toolbar = raw["content"] in PROJECT_TOOLBAR_COMMANDS
+        receipt = ("Comando ricevuto. Lo elaboro in ordine di arrivo; l'esito comparirà in questo thread."
+                   if toolbar else
+                   "Scelta ricevuta. La elaboro in ordine di arrivo; l'esito comparirà in questo thread. "
+                   "Puoi usare !queue per controllare l'attesa.")
+        await interaction.response.send_message(receipt, ephemeral=False)
         await self._enqueue(raw)
 
     def tick_handoffs(self) -> None:

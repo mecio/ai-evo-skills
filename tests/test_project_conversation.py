@@ -289,6 +289,49 @@ class ProjectConversationTest(unittest.TestCase):
         self.contexts.candidates.assert_not_called()
         self.agent.run.assert_not_called()
 
+    def test_project_toolbar_buttons_route_only_in_project_thread_and_replay(self):
+        from dataclasses import replace
+        from unittest.mock import AsyncMock
+        from ai_evo_skills.discord_channel import DiscordConversationSink, discord_command_text
+        from ai_evo_skills.discord_gateway import DiscordGatewayBridge, _decision_interaction_raw
+
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        channel = ChannelRef("discord", "123")
+        message = InboundMessage(channel, "toolbar-1", "user-1", discord_command_text("!toolbar"),
+                                 "2026-12-02T12:00:00+00:00")
+        binding = ProjectBinding("discord", "123")
+        reply = self.service.handle(binding, message)[0]
+        self.assertEqual("command_result", reply.kind)
+        self.assertEqual(9, len(reply.actions))
+        self.assertEqual("!issues", reply.actions[0]["command"])
+        self.assertIn("!issue <number>", reply.text)
+        self.assertEqual(reply.actions, self.service.handle(binding, message)[0].actions)
+
+        client = Mock()
+        client.find_message.return_value = None
+        client.send_message.return_value = "500"
+        DiscordConversationSink(client).send(reply)
+        rows = client.send_message.call_args.kwargs["components"]
+        self.assertEqual([5, 4], [len(row["components"]) for row in rows])
+        self.assertEqual("ai-evo:command:!issues", rows[0]["components"][0]["custom_id"])
+
+        interaction = SimpleNamespace(
+            data={"custom_id": "ai-evo:command:!issues"},
+            message=SimpleNamespace(author=SimpleNamespace(id=999)),
+            channel=SimpleNamespace(id=123, parent_id=456), guild=SimpleNamespace(id=789),
+            id=600, user=SimpleNamespace(id=111, bot=False),
+            created_at=SimpleNamespace(isoformat=lambda: "2026-12-02T12:00:00+00:00"),
+            response=SimpleNamespace(send_message=AsyncMock()))
+        self.assertIsNone(_decision_interaction_raw(
+            interaction, parent_id="456", bot_user_id="999", project_thread_id="124"))
+        bridge = DiscordGatewayBridge(self.root, "456", "789", Mock(), self.service)
+        bridge.bot_user_id = "999"
+        bridge._enqueue = AsyncMock()
+        asyncio.run(bridge.handle_decision_interaction(interaction))
+        self.assertIn("Comando ricevuto", interaction.response.send_message.call_args.args[0])
+        self.assertEqual("!issues", bridge._enqueue.call_args.args[0]["content"])
+        self.agent.run.assert_not_called()
+
     def test_skill_catalog_is_available_without_context_but_execution_is_blocked(self):
         from dataclasses import replace
         from ai_evo_skills.discord_channel import discord_command_text

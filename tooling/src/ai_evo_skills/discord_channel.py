@@ -14,6 +14,10 @@ from .conversation_help import COMMAND_HELP
 _COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "discuss-choice"))
 _COMMAND = re.compile(rf"^!\s*({_COMMAND_NAMES})(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
+PROJECT_TOOLBAR_COMMANDS = frozenset({
+    "!issues", "!overview", "!context", "!skill recipe", "!skill cmd",
+    "!status", "!new-issue", "!help", "!language it", "!language en",
+})
 _KIND_SYMBOL = {
     "activity": "🔵", "assistant_response": "🔵", "command_result": "🔵",
     "workflow_result": "🟦", "handoff_result": "🟦",
@@ -110,19 +114,21 @@ class DiscordConversationSink:
         parts = render_parts(message)
         components = None
         if message.actions:
-            if len(message.actions) > 5:
-                raise ConversationError("Discord supports at most five decision buttons")
+            if len(message.actions) > 25:
+                raise ConversationError("Discord supports at most 25 buttons")
             buttons = []
             for action in message.actions:
                 label, command = action.get("label"), action.get("command")
                 if (not isinstance(label, str) or not 1 <= len(label) <= 80
-                        or not isinstance(command, str) or not re.fullmatch(
-                            r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
-                            command)):
+                        or not isinstance(command, str) or not (
+                            re.fullmatch(
+                                r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
+                                command) or command in PROJECT_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")
                 buttons.append({"type": 2, "style": 2 if command.startswith("!discuss-choice") else 1,
                                 "label": label, "custom_id": "ai-evo:command:" + command})
-            components = [{"type": 1, "components": buttons}]
+            components = [{"type": 1, "components": buttons[index:index + 5]}
+                          for index in range(0, len(buttons), 5)]
         for index, (content, marker) in enumerate(parts):
             found = self._find(message.channel.conversation_id, marker)
             if found is None:

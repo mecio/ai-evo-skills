@@ -205,11 +205,13 @@ def handle_project(service, binding, message):
     response_id = message.event_id + ":response"
     if not store.append_inbound(message, developer.developer_id):
         prior = store.find_event(binding.adapter, binding.conversation_id, response_id)
-        return [service._reply(message, prior["kind"], prior["content"])] if prior else [
+        return [service._reply(message, prior["kind"], prior["content"],
+                               actions=tuple(prior.get("actions", ())))] if prior else [
             service._reply(message, "error", "Previous project turn is incomplete; send a new message.")]
     try:
         text = message.text.strip()
         kind = "command_result"
+        actions = ()
         if text == "/issues --help":
             prefix = "!" if binding.adapter == "discord" else "/"
             response = (f"{prefix}issues [tag ...] — " +
@@ -235,6 +237,27 @@ def handle_project(service, binding, message):
         elif text == "/status":
             response = (f"issue-project: project {config.project_repository}; AI: {config.ai_adapter}. "
                         "Read-only discussion. Use /help for commands.")
+        elif text == "/toolbar" and binding.adapter == "discord":
+            italian = message.language == "it"
+            buttons = (
+                ("Issue assegnate" if italian else "Assigned issues", "!issues"),
+                ("Panoramica" if italian else "Overview", "!overview"),
+                ("Contesti" if italian else "Contexts", "!context"),
+                ("Recipe", "!skill recipe"),
+                ("Comandi" if italian else "Commands", "!skill cmd"),
+                ("Stato" if italian else "Status", "!status"),
+                ("Guida" if italian else "Help", "!help"),
+                ("Italiano", "!language it"),
+                ("English", "!language en"),
+            )
+            if config.creation_step_command and config.creation_repository == config.project_repository:
+                buttons += (("Nuova issue" if italian else "New issue", "!new-issue"),)
+            actions = tuple({"label": label, "command": command} for label, command in buttons)
+            response = ("Scegli un comando. Per cercare o importare una issue specifica, scrivi "
+                        "`!issue <numero>` o `!import-issue <numero>` nel thread."
+                        if italian else
+                        "Choose a command. To view or import a specific issue, type "
+                        "`!issue <number>` or `!import-issue <number>` in the thread.")
         elif text == "/help":
             prefix = "!" if binding.adapter == "discord" else "/"
             if message.language == "it":
@@ -248,7 +271,8 @@ def handle_project(service, binding, message):
                             f"- {prefix}overview — Mostra stato, avanzamento e PID IA delle issue.\n"
                             f"- {prefix}help — Mostra questo elenco.")
                 if binding.adapter == "discord":
-                    response += ("\n- !new-issue — Avvia la creazione guidata; richiede approvazione "
+                    response += ("\n- !toolbar — Mostra i comandi come pulsanti."
+                                 "\n- !new-issue — Avvia la creazione guidata; richiede approvazione "
                                  "della bozza e autorizzazione alla pubblicazione."
                                  "\n- !issue <numero> — Mostra i dettagli di una issue GitHub senza importarla."
                                  "\n- !import-issue <numero> — Importa una issue esistente e crea o "
@@ -264,7 +288,8 @@ def handle_project(service, binding, message):
                             f"- {prefix}overview — Show issue status, progress and AI PID.\n"
                             f"- {prefix}help — Show this list.")
                 if binding.adapter == "discord":
-                    response += ("\n- !new-issue — Start guided issue creation; draft approval "
+                    response += ("\n- !toolbar — Show commands as buttons."
+                                 "\n- !new-issue — Start guided issue creation; draft approval "
                                  "and publication authorization are required."
                                  "\n- !issue <number> — Show GitHub issue details without importing it."
                                  "\n- !import-issue <number> — Import an existing issue and create or "
@@ -319,7 +344,7 @@ def handle_project(service, binding, message):
             kind = "assistant_response"
     except (ConversationError, OSError) as exc:
         kind, response = "error", str(exc)
-    reply = service._reply(message, kind, response)
+    reply = service._reply(message, kind, response, actions=actions)
     store.append_outbound(binding.adapter, binding.conversation_id, event_id=response_id,
-                          kind=reply.kind, content=reply.text)
+                          kind=reply.kind, content=reply.text, actions=reply.actions)
     return [reply]
