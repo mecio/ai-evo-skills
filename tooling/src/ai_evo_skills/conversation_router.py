@@ -27,7 +27,7 @@ def parse_command(text: str) -> LocalCommand | None:
             return LocalCommand("command-help", name)
         raise ConversationError("invalid help command")
     if text in {"/status", "/progress", "/progressbar", "/queue", "/stop", "/take", "/help", "/oppose", "/context", "/resume",
-                "/rebase-branch", "/plan"}:
+                "/rebase-branch", "/plan-info"}:
         return LocalCommand(text[1:])
     if text == "/autopilot" or text.startswith("/autopilot "):
         argument = text.partition(" ")[2] or "status"

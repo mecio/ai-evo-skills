@@ -160,8 +160,8 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.assertEqual("workflow_result", recipe.kind)
         self.assertIn("Output for issue 42", recipe.text)
         self.assertEqual(("demo-recipe-resume-work", "recipe", 42, "codex", self.project), agent.calls[0])
-        self.assertEqual("plan", parse_command(discord_command_text("!plan")).name)
-        report = send("msg-plan", "!plan")
+        self.assertEqual("plan-info", parse_command(discord_command_text("!plan-info")).name)
+        report = send("msg-plan", "!plan-info")
         self.assertEqual("workflow_result", report.kind)
         self.assertIn("Output for issue 42", report.text)
         self.assertEqual(("enabu-recipe-report-github-issue-implementation-plan", "recipe", 42,

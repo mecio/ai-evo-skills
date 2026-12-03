@@ -1684,7 +1684,7 @@ else:
         self.assertIsNotNone(resume_ack)
         self.assertIn("Resume request received", resume_ack.text)
         self.assertNotEqual(acknowledgment.idempotency_key, resume_ack.idempotency_key)
-        plan_ack = bridge.run_acknowledgement({**run_raw, "content": "!plan"})
+        plan_ack = bridge.run_acknowledgement({**run_raw, "content": "!plan-info"})
         self.assertIsNotNone(plan_ack)
         self.assertIn("Skill request received", plan_ack.text)
         self.assertNotEqual(acknowledgment.idempotency_key, plan_ack.idempotency_key)
