@@ -2,6 +2,9 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 import json
+import os
+import re
+import subprocess
 import uuid
 
 from .conversation_models import ConversationError
@@ -28,6 +31,47 @@ class ProjectConversationStore(IssueConversationStore):
         self.lock_path = self.lock_dir / "issue-project.lock"
 
 
+def _assigned_issues_request(text: str) -> bool:
+    if text == "/issues":
+        return True
+    return bool(re.fullmatch(
+        r"(?:elenca|mostra|lista)(?:mi)? le issue(?: github)? aperte (?:a me assegnate|assegnate a me)[.!?]?",
+        text.casefold()))
+
+
+def _assigned_issues(repository: str, login: str, italian: bool) -> str:
+    env = {key: value for key, value in os.environ.items() if key not in {"GH_REPO", "GH_DEBUG", "DEBUG"}}
+    env.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_PAGER="cat", PAGER="cat",
+               GH_NO_UPDATE_NOTIFIER="1", GIT_TERMINAL_PROMPT="0")
+    try:
+        result = subprocess.run(
+            ["gh", "issue", "list", "--repo", repository, "--assignee", login,
+             "--state", "open", "--limit", "1000", "--json", "number,title,url"],
+            capture_output=True, text=True, timeout=60, check=False, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ConversationError("GitHub issue listing is unavailable; check gh authentication and connectivity.") from exc
+    if result.returncode:
+        raise ConversationError("GitHub issue listing failed; check gh authentication and repository access.")
+    try:
+        issues = json.loads(result.stdout)
+        if not isinstance(issues, list) or any(
+                not isinstance(item, dict) or not isinstance(item.get("number"), int)
+                or not isinstance(item.get("title"), str) or not isinstance(item.get("url"), str)
+                for item in issues):
+            raise ValueError("invalid issue list")
+    except ValueError as exc:
+        raise ConversationError("GitHub returned an invalid issue list.") from exc
+    if not issues:
+        return (f"Nessuna issue aperta assegnata a @{login} in {repository}." if italian else
+                f"No open issues assigned to @{login} in {repository}.")
+    heading = (f"Issue aperte assegnate a @{login} in {repository}:" if italian else
+               f"Open issues assigned to @{login} in {repository}:")
+    lines = [heading, *(f"- #{item['number']} {item['title']} — {item['url']}" for item in issues)]
+    if len(issues) == 1000:
+        lines.append("Limite di 1000 risultati raggiunto." if italian else "1000-result limit reached.")
+    return "\n".join(lines)
+
+
 def handle_project(service, binding, message):
     if (binding.adapter != message.channel.adapter
             or binding.conversation_id != message.channel.conversation_id):
@@ -49,12 +93,20 @@ def handle_project(service, binding, message):
     try:
         text = message.text.strip()
         kind = "command_result"
-        if text.startswith("/language "):
+        if text == "/issues --help":
+            response = (("/issues — elenca le issue aperte assegnate al tuo account GitHub nel repository del progetto. "
+                         "Non richiede /context.") if message.language == "it" else
+                        "/issues — list open issues assigned to your mapped GitHub account in the project repository. "
+                        "No /context is required.")
+        elif _assigned_issues_request(text):
+            response = _assigned_issues(config.project_repository, developer.github_login,
+                                        message.language == "it" or text.casefold().startswith(("elenca", "mostra", "lista")))
+        elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
             response = "Language updated."
         elif text in {"/help", "/status"}:
             response = (f"issue-project: project {config.project_repository}; AI: {config.ai_adapter}. "
-                        "Read-only discussion. Commands: /context [id], /language en|it, "
+                        "Read-only discussion. Commands: /issues, /context [id], /language en|it, "
                         "/skill recipe [name], /skill cmd [name], /help, /status. "
                         "Use a numbered issue conversation for workflow actions.")
         elif text == "/skill" or text.startswith("/skill "):

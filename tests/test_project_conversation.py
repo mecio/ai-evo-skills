@@ -27,7 +27,7 @@ class ProjectConversationTest(unittest.TestCase):
         identities = patch("ai_evo_skills.project_conversation.IdentityDirectory.load").start()
         self.addCleanup(patch.stopall)
         self.identity = identities.return_value
-        self.identity.resolve.return_value = SimpleNamespace(developer_id="alice")
+        self.identity.resolve.return_value = SimpleNamespace(developer_id="alice", github_login="alice-gh")
         self.sequence = 0
 
     def send(self, text):
@@ -46,6 +46,46 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertTrue(kwargs["read_only"])
         self.assertEqual(self.root, kwargs["project_root"])
         self.assertFalse((self.root / "issue-0").exists())
+
+    def test_assigned_issue_list_needs_no_checkout_and_uses_mapped_login(self):
+        self.assertIn("/issues", self.send("/issues --help").text)
+        with patch("ai_evo_skills.project_conversation.subprocess.run") as run:
+            run.return_value = SimpleNamespace(returncode=0, stdout=(
+                '[{"number":12,"title":"Fix login","url":"https://github.com/acme/repo/issues/12"}]'))
+            reply = self.send("elenca le issue github aperte a me assegnate")
+            self.assertEqual("command_result", reply.kind)
+            self.assertIn("#12 Fix login", reply.text)
+            self.assertIn("Issue aperte assegnate", reply.text)
+            command = run.call_args.args[0]
+            self.assertEqual("acme/repo", command[command.index("--repo") + 1])
+            self.assertEqual("alice-gh", command[command.index("--assignee") + 1])
+            self.assertEqual("open", command[command.index("--state") + 1])
+            self.assertNotIn("GH_REPO", run.call_args.kwargs["env"])
+            run.return_value = SimpleNamespace(returncode=0, stdout="[]")
+            self.assertIn("No open issues", self.send("/issues").text)
+        self.contexts.candidates.assert_not_called()
+        self.agent.run.assert_not_called()
+
+    def test_assigned_issue_list_reports_remote_failure(self):
+        with patch("ai_evo_skills.project_conversation.subprocess.run") as run:
+            run.return_value = SimpleNamespace(returncode=1, stdout="", stderr="private diagnostic")
+            reply = self.send("/issues")
+        self.assertEqual("error", reply.kind)
+        self.assertNotIn("private diagnostic", reply.text)
+
+    def test_discord_issues_command_needs_no_context(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_channel import discord_command_text
+
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        message = InboundMessage(ChannelRef("discord", "123"), "discord-issues", "user-1",
+                                 discord_command_text("!issues"), "2026-12-02T12:00:00+00:00")
+        with patch("ai_evo_skills.project_conversation.subprocess.run") as run:
+            run.return_value = SimpleNamespace(returncode=0, stdout="[]")
+            reply = self.service.handle(ProjectBinding("discord", "123"), message)[0]
+        self.assertEqual("command_result", reply.kind)
+        self.assertIn("No open issues", reply.text)
+        self.contexts.candidates.assert_not_called()
 
     def test_workflow_commands_blocked_and_changed_checkout_rejected(self):
         self.send("/context dev")
