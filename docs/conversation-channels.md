@@ -130,6 +130,8 @@ ai-evo-skills work conversations restart --adapter discord
 
 `run` stays in the foreground; `start` launches a separate process. `restart` stops that process and starts it with the existing configuration. If issue turns require recovery after stopping, it reports them without starting the bridge. The bridge receives issue dialogue only in managed publisher threads. In the parent channel or `issue-project` thread, `!new-issue` starts issue design for a mapped developer with `can_create_issue`. The developer selects a checkout with `!context <id>` before the first design turn; the choice belongs to that draft and is promoted to the issue after verified creation. The core stores a draft per actor and channel, verifies text approval, and requests remote creation authorization in a later turn. If the remote call has an uncertain outcome, creation stops for manual reconciliation. On connection, the bridge rereads REST messages from its local cursor. On first startup it sets the parent channel cursor without replaying older history. Bot messages, webhooks, DMs, archived threads, and attachments do not start AI turns. Long replies are split into parts with delivery markers; the Discord client disables mentions.
 
+`status` and `restart` restore private permissions on existing conversation files before reading the bridge PID or issue state. They reject symlinks and other unsafe paths rather than changing them.
+
 Conversation replies use colored symbols for quick scanning: 🔵 information, 🟦 workflow or handoff result,
 🟡 requested input, 🟣 approval or ownership request, 🟢 a created PR, and 🔴 errors. These symbols do not
 change the underlying conversation status or the activity publisher's separate feed.

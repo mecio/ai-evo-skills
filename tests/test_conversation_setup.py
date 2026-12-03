@@ -205,6 +205,32 @@ class ConversationSetupTest(unittest.TestCase):
             ConversationLifecycle(self.root).status(repair_permissions=True)
         self.assertEqual(0o664, target.stat().st_mode & 0o777)
 
+    @patch("ai_evo_skills.cli.repo_root")
+    @patch("ai_evo_skills.cli.resolve_worklog_root")
+    @patch("ai_evo_skills.cli.guided_conversation_setup")
+    def test_status_and_restart_repair_pid_before_reading_it(self, guided, resolve_root, repo_root) -> None:
+        repo_root.return_value = self.project
+        resolve_root.return_value = self.root
+        runtime = self.root / "conversations/runtime"
+        runtime.mkdir(parents=True)
+        pid = runtime / "discord.pid"
+        pid.write_text(json.dumps({"schema_version": 1, "pid": 999999999,
+                                   "start_ticks": 1}), encoding="utf-8")
+        issue_state = self.root / "issue-42/conversations/control.json"
+        issue_state.parent.mkdir(parents=True)
+        issue_state.write_text(json.dumps(_default_control(42)), encoding="utf-8")
+        for action in ("status", "restart"):
+            with self.subTest(action=action):
+                pid.chmod(0o664)
+                issue_state.chmod(0o664)
+                output = StringIO()
+                with redirect_stdout(output):
+                    cmd_conversation_lifecycle(Namespace(conversation_command=action))
+                self.assertEqual("stopped", json.loads(output.getvalue())["status"])
+                self.assertEqual(0o600, pid.stat().st_mode & 0o777)
+                self.assertEqual(0o600, issue_state.stat().st_mode & 0o777)
+        guided.assert_called_once()
+
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_setup_repairs_existing_issue_conversation_files(self, _preflight) -> None:
         directory = self.root / "issue-42/conversations"

@@ -51,7 +51,8 @@ from .conversation_crypto import encrypt_identities, decrypt_identities
 from .conversation_models import ChannelRef, ConversationError, InboundMessage
 from .conversation_service import ConversationConfig, ConversationService
 from .conversation_context import ConversationContexts
-from .conversation_setup import ConversationSetupError, guided_setup as guided_conversation_setup
+from .conversation_setup import (ConversationSetupError, guided_setup as guided_conversation_setup,
+                                 _repair_conversation_permissions)
 from .conversation_language import translate
 from .conversation_store import IssueConversationStore
 from .remote_effects import RemoteEffectGate
@@ -1819,6 +1820,11 @@ def cmd_conversation_discord_run(_: argparse.Namespace) -> None:
 def cmd_conversation_lifecycle(args: argparse.Namespace) -> None:
     project = repo_root()
     root = resolve_worklog_root(project)
+    if args.conversation_command in {"status", "restart"}:
+        try:
+            _repair_conversation_permissions(root)
+        except ConversationSetupError as exc:
+            raise EvoError(str(exc)) from exc
     lifecycle = ConversationLifecycle(root)
     if args.conversation_command in {"start", "restart"}:
         stopped = lifecycle.stop() if args.conversation_command == "restart" else None
