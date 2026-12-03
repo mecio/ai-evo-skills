@@ -1,5 +1,6 @@
 import json
 import asyncio
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,6 +68,53 @@ class ProjectConversationTest(unittest.TestCase):
             self.assertIn("No open issues", self.send("/issues").text)
         self.contexts.candidates.assert_not_called()
         self.agent.run.assert_not_called()
+
+    def test_overview_shows_saved_state_progress_and_live_pid_without_context(self):
+        from ai_evo_skills.process_tree import _birth
+        from ai_evo_skills.discord_channel import discord_command_text
+
+        issue = self.root / "issue-42"
+        run = issue / "supervisor/runs/run-001"
+        run.mkdir(parents=True)
+        (issue / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "acme/repo"}))
+        (issue / "supervisor/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "current_assignment": "run-001",
+            "status": "active", "profile": "supervised-draft-prs"}))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-001",
+            "status": "active", "profile": "supervised-draft-prs"}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-001", "status": "active"}))
+        attempt = issue / "attempt-01/02-analyze-attempt-01"
+        attempt.mkdir(parents=True)
+        (attempt / "session.json").write_text(json.dumps({
+            "schema_version": 1, "session_name": "issue-42/attempt-01/02-analyze-attempt-01",
+            "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
+        control = issue / "conversations/control.json"
+        control.parent.mkdir()
+        control.write_text(json.dumps({"issue": 42, "active_work": {
+            "pid": os.getpid(), "start_ticks": int(_birth(os.getpid()))}}))
+        reply = self.send("/overview")
+        self.assertIn("#42 · active (run-001) · 12% · active (PID", reply.text)
+        self.agent.run.assert_not_called()
+        control.write_text(json.dumps({"issue": 42, "active_work": {
+            "pid": 99999999, "start_ticks": 1}}))
+        self.assertIn("PID not active", self.send("/overview").text)
+        self.assertEqual("/overview", discord_command_text("!overview"))
+        self.assertIn("/overview", self.send("/overview --help").text)
+        other = self.root / "issue-43"
+        other.mkdir()
+        (other / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 43, "repository": "other/repo"}))
+        self.assertNotIn("#43", self.send("/overview").text)
+        local = self.root / "issue-44"
+        local.mkdir()
+        (local / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 44, "repository": "acme/repo"}))
+        self.assertIn("#44 · no run · — · no PID recorded", self.send("/overview").text)
+        self.send("/language it")
+        self.assertIn("#42 · attivo (run-001) · 12% · PID non attivo", self.send("/overview").text)
 
     def test_assigned_issue_list_reports_remote_failure(self):
         with patch("ai_evo_skills.project_conversation.subprocess.run") as run:

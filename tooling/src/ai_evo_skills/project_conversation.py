@@ -12,6 +12,8 @@ from .conversation_models import ConversationError
 from .conversation_identity import IdentityDirectory
 from .conversation_router import parse_command
 from .conversation_store import IssueConversationStore, _private_directory, _read_json, _write_json
+from .conversation_activity_status import _small_object
+from .conversation_progress import _turn_process, station_progress
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,79 @@ def _assigned_issues(repository: str, login: str, italian: bool,
     return "\n".join(lines)
 
 
+def _project_activities(root: Path, repository: str, italian: bool) -> str:
+    """Summarize file state and live turn processes for every local project issue."""
+    rows = []
+    for issue_root in root.glob("issue-[0-9]*"):
+        if issue_root.is_symlink() or not issue_root.is_dir():
+            continue
+        match = re.fullmatch(r"issue-([0-9]+)", issue_root.name)
+        if match is None:
+            continue
+        issue = int(match.group(1))
+        metadata = _small_object(issue_root / "issue-metadata.json")
+        if (not metadata or metadata.get("schema_version") != 1 or metadata.get("issue") != issue
+                or metadata.get("repository") != repository):
+            continue
+        conversations = issue_root / "conversations"
+        supervisor = issue_root / "supervisor"
+        if conversations.is_symlink() or supervisor.is_symlink():
+            continue
+        control = _small_object(conversations / "control.json")
+        active = control.get("active_work") if control and control.get("issue") == issue else None
+        process = _turn_process(active)
+        state = _small_object(supervisor / "state.json")
+        run_id = (state.get("current_assignment") if state and state.get("schema_version") == 1
+                  and state.get("issue") == issue else None)
+        status = None
+        if (isinstance(run_id, str) and re.fullmatch(r"run-[0-9]{3,}", run_id)
+                and not (supervisor / "runs").is_symlink()
+                and not (supervisor / "runs" / run_id).is_symlink()):
+            run_root = supervisor / "runs" / run_id
+            assignment = _small_object(run_root / "assignment.json")
+            run = _small_object(run_root / "run.json")
+            candidate = state.get("status")
+            if (candidate in {"active", "interrupted", "released", "completed"}
+                    and assignment and run and assignment.get("schema_version") == 1
+                    and run.get("schema_version") == 1 and assignment.get("issue") == issue
+                    and assignment.get("assignment_id") == run_id
+                    and assignment.get("status") == candidate
+                    and run.get("assignment_id") == run_id and run.get("status") == candidate):
+                status = candidate
+        labels = ({"active": "attivo", "interrupted": "interrotto", "released": "in pausa",
+                   "completed": "completato"} if italian else
+                  {"active": "active", "interrupted": "interrupted", "released": "paused",
+                   "completed": "completed"})
+        file_status = labels.get(status, ("record incoerenti" if italian else "inconsistent records")
+                                 if state else ("nessun run" if italian else "no run"))
+        if status and run_id:
+            file_status += f" ({run_id})"
+        if process.startswith("active:"):
+            pid_status = ("attivo" if italian else "active") + f" (PID {process.partition(':')[2]})"
+        else:
+            pid_status = ({"none": "nessun PID registrato", "unverified": "PID non verificabile",
+                           "not-live": "PID non attivo"} if italian else
+                          {"none": "no PID recorded", "unverified": "PID unverified",
+                           "not-live": "PID not active"})[process]
+        progress = station_progress(issue_root, issue, "it" if italian else "en")
+        percent = re.search(r"\((\d+)%\)", progress)
+        progress_label = percent.group(1) + "%" if percent else "—"
+        rows.append((issue, f"#{issue} · {file_status} · {progress_label} · {pid_status}"))
+    if not rows:
+        return (f"Nessuna issue locale per {repository}." if italian else
+                f"No local issues for {repository}.")
+    heading = (f"Issue locali di {repository} · stato file · avanzamento · PID IA ora:"
+               if italian else f"Local issues for {repository} · file status · progress · AI PID now:")
+    rows.sort(key=lambda row: row[0])
+    lines = [heading, *(f"- {row}" for _, row in rows[:50])]
+    if len(rows) > 50:
+        lines.append(f"... {len(rows) - 50} altre issue." if italian else
+                     f"... {len(rows) - 50} more issues.")
+    lines.append("La percentuale conta le stazioni completate; — indica che manca un obiettivo calcolabile."
+                 if italian else "Progress counts completed stations; — means no calculable goal is recorded.")
+    return "\n".join(lines)
+
+
 def handle_project(service, binding, message):
     if (binding.adapter != message.channel.adapter
             or binding.conversation_id != message.channel.conversation_id):
@@ -148,6 +223,9 @@ def handle_project(service, binding, message):
             response = _assigned_issues(config.project_repository, developer.github_login,
                                         message.language == "it" or text.casefold().startswith(("elenca", "mostra", "lista")),
                                         _issue_tags(text))
+        elif text == "/overview":
+            response = _project_activities(service.worklog_root, config.project_repository,
+                                           message.language == "it")
         elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
             response = "Language updated."
@@ -164,6 +242,7 @@ def handle_project(service, binding, message):
                             f"- {prefix}skill cmd [nome] — Cerca comandi nel catalogo.\n"
                             f"- {prefix}language en|it — Imposta la lingua.\n"
                             f"- {prefix}status — Mostra lo stato del progetto.\n"
+                            f"- {prefix}overview — Mostra stato, avanzamento e PID IA delle issue.\n"
                             f"- {prefix}help — Mostra questo elenco.")
                 if binding.adapter == "discord":
                     response += ("\n- !new-issue — Avvia la creazione guidata; richiede approvazione "
@@ -179,6 +258,7 @@ def handle_project(service, binding, message):
                             f"- {prefix}skill cmd [name] — Search catalog commands.\n"
                             f"- {prefix}language en|it — Set the language.\n"
                             f"- {prefix}status — Show project status.\n"
+                            f"- {prefix}overview — Show issue status, progress and AI PID.\n"
                             f"- {prefix}help — Show this list.")
                 if binding.adapter == "discord":
                     response += ("\n- !new-issue — Start guided issue creation; draft approval "

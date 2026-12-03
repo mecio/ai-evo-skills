@@ -213,6 +213,11 @@ the assigned issues to those whose title or milestone contains both terms, ignor
 case. Commas also separate terms, and quotes keep a phrase together, for example
 `!issues parser "December Release"`. Results are limited to 1000 issues read from GitHub
 before filtering; the response reports when this limit is reached.
+`/overview` (`!overview` in Discord) lists local issue worklogs for the configured
+repository with the saved supervisor status, completed-station percentage and a live
+PID check for each issue turn. It needs no checkout or GitHub request. The percentage
+counts workflow stations, not elapsed time; `—` means no calculable goal is recorded.
+An active supervisor assignment alone does not establish a live AI process.
 Command and catalog-skill `--help` also work without a
 checkout; workflow commands and direct skill execution require a numbered issue.
 AI project discussion is read-only and offline; action proposals never start a supervisor.
