@@ -1,4 +1,5 @@
 import json
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -271,6 +272,90 @@ class ProjectConversationTest(unittest.TestCase):
         rest.get_thread.return_value["locked"] = True
         bridge.process_raw(raw)
         sink.send.assert_not_called()
+
+    def test_project_commands_run_while_numbered_issue_worker_is_busy(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_gateway import DiscordGatewayBridge
+
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        bridge = DiscordGatewayBridge(self.root, "456", "789", Mock(), self.service)
+        processed = []
+        bridge.process_raw = processed.append
+        issue_started = asyncio.Event()
+        release_issue = asyncio.Event()
+
+        async def run():
+            issue_worker = asyncio.create_task(bridge._worker())
+            project_worker = asyncio.create_task(bridge._worker(bridge.project_queue))
+            try:
+                await bridge._enqueue({"channel_id": "numbered-issue"})
+                await asyncio.wait_for(issue_started.wait(), 1)
+                commands = ("!issues parser", "!context dev", "!skill recipe", "!skill cmd",
+                            "!language it", "!status", "!help", "!new-issue",
+                            "!issue 12908", "!import-issue 12908")
+                for command in commands:
+                    await bridge._enqueue({"channel_id": "123", "content": command})
+                await asyncio.wait_for(bridge.project_queue.join(), 1)
+                self.assertEqual(list(commands), [item["content"] for item in processed])
+                self.assertFalse(release_issue.is_set())
+            finally:
+                release_issue.set()
+                await asyncio.wait_for(bridge.queue.join(), 1)
+                issue_worker.cancel()
+                project_worker.cancel()
+                await asyncio.gather(issue_worker, project_worker, return_exceptions=True)
+
+        async def direct_thread_call(function, *args):
+            if args[0]["channel_id"] == "numbered-issue":
+                issue_started.set()
+                await release_issue.wait()
+            return function(*args)
+
+        with patch("ai_evo_skills.discord_gateway.asyncio.to_thread", new=direct_thread_call):
+            asyncio.run(run())
+
+    def test_issue_threads_run_independently_but_each_keeps_message_order(self):
+        from ai_evo_skills.discord_gateway import DiscordGatewayBridge
+
+        bridge = DiscordGatewayBridge(self.root, "456", "789", Mock(), self.service)
+        processed = []
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+
+        def process(raw):
+            processed.append((raw["channel_id"], raw["content"]))
+
+        bridge.process_raw = process
+
+        async def direct_thread_call(function, raw):
+            if raw["channel_id"] == "issue-a" and raw["content"] == "first":
+                first_started.set()
+                await release_first.wait()
+            return function(raw)
+
+        async def run():
+            bridge._issue_workers_enabled = True
+            try:
+                await bridge._enqueue({"channel_id": "issue-a", "content": "first"})
+                await asyncio.wait_for(first_started.wait(), 1)
+                await bridge._enqueue({"channel_id": "issue-a", "content": "second"})
+                await bridge._enqueue({"channel_id": "issue-b", "content": "plan-info"})
+                self.assertEqual(2, bridge.queue_snapshot("issue-a")["total"])
+                self.assertEqual(1, bridge.queue_snapshot("issue-a")["issue"])
+                await asyncio.wait_for(bridge.issue_queues["issue-b"].join(), 1)
+                self.assertEqual([("issue-b", "plan-info")], processed)
+            finally:
+                release_first.set()
+                await asyncio.wait_for(bridge.issue_queues["issue-a"].join(), 1)
+                bridge._issue_workers_enabled = False
+                for worker in bridge.issue_workers.values():
+                    worker.cancel()
+                await asyncio.gather(*bridge.issue_workers.values(), return_exceptions=True)
+            self.assertEqual([("issue-b", "plan-info"), ("issue-a", "first"),
+                              ("issue-a", "second")], processed)
+
+        with patch("ai_evo_skills.discord_gateway.asyncio.to_thread", new=direct_thread_call):
+            asyncio.run(run())
 
     def test_discord_project_thread_routes_issue_creation_dialogue(self):
         from dataclasses import replace

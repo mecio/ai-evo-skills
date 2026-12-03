@@ -63,7 +63,7 @@ class DiscordGatewayBridge:
     def __init__(self, worklog_root: Path, parent_id: str, guild_id: str,
                  rest: DiscordRestClient, service: ConversationService, *, workers: int = 1):
         if workers != 1:
-            raise ConversationError("the current Gateway bridge uses one ordered worker")
+            raise ConversationError("the Gateway bridge uses one ordered worker per thread")
         self.worklog_root = worklog_root
         self.parent_id = parent_id
         self.guild_id = guild_id
@@ -71,6 +71,13 @@ class DiscordGatewayBridge:
         self.service = service
         self.sink = DiscordConversationSink(rest)
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=1000)
+        # Project commands must not wait for a long-running numbered-issue turn.
+        # Keep their own ordered lane so creation dialogue and context changes stay sequential.
+        self.project_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=1000)
+        # A long turn in one issue must not hold messages for another issue.
+        self.issue_queues: dict[str, asyncio.Queue[dict[str, Any]]] = {}
+        self.issue_workers: dict[str, asyncio.Task[None]] = {}
+        self._issue_workers_enabled = False
         self.bot_user_id: str | None = None
         self._announced: set[str] = set()
         self.creation = (IssueCreationService(worklog_root, service.identities_path,
@@ -112,7 +119,8 @@ class DiscordGatewayBridge:
 
     def queue_snapshot(self, channel_id: str) -> dict[str, Any]:
         """Capture pending messages on the event loop, without exposing message text."""
-        pending = tuple(self.queue._queue)
+        pending = tuple(self.queue._queue) + tuple(
+            item for queue in self.issue_queues.values() for item in queue._queue)
         same_thread = [item for item in pending if item.get("channel_id") == channel_id]
         labels = []
         for item in same_thread[:5]:
@@ -122,7 +130,8 @@ class DiscordGatewayBridge:
             except ConversationError:
                 command = None
             labels.append(command.name if command is not None else "message")
-        return {"total": len(pending), "issue": len(same_thread), "next": labels}
+        return {"total": len(pending) + self.project_queue.qsize(),
+                "issue": len(same_thread), "next": labels}
 
     def _parent_cursor(self) -> str | None:
         value = _read_json(self.parent_cursor_path)
@@ -386,9 +395,10 @@ class DiscordGatewayBridge:
                                   "channel_id": thread["id"]})
         return sorted(found, key=lambda item: int(item["id"]))
 
-    async def _worker(self) -> None:
+    async def _worker(self, queue: asyncio.Queue[dict[str, Any]] | None = None) -> None:
+        queue = self.queue if queue is None else queue
         while True:
-            raw = await self.queue.get()
+            raw = await queue.get()
             try:
                 if raw.get("_interaction"):
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
@@ -398,7 +408,23 @@ class DiscordGatewayBridge:
                 # The cursor is not advanced on failure; REST recovery can retry.
                 print(f"Discord conversation delivery failed: {str(exc)[:300]}")
             finally:
-                self.queue.task_done()
+                queue.task_done()
+
+    async def _enqueue(self, raw: dict[str, Any]) -> None:
+        project_thread = getattr(getattr(self.service, "config", None), "project_thread_id", None)
+        channel_id = raw.get("channel_id")
+        if channel_id == project_thread:
+            queue = self.project_queue
+        elif self._issue_workers_enabled and isinstance(channel_id, str) and channel_id != self.parent_id:
+            queue = self.issue_queues.setdefault(channel_id, asyncio.Queue(maxsize=1000))
+            await queue.put(raw)
+            worker = self.issue_workers.get(channel_id)
+            if worker is None or worker.done():
+                self.issue_workers[channel_id] = asyncio.create_task(self._worker(queue))
+            return
+        else:
+            queue = self.queue
+        await queue.put(raw)
 
     def tick_handoffs(self) -> None:
         if self.bot_user_id is None:
@@ -463,7 +489,7 @@ class DiscordGatewayBridge:
                 cycles += 1
                 if cycles % 30 == 0 and self.bot_user_id is not None:
                     for raw in await asyncio.to_thread(self.recover):
-                        await self.queue.put(raw)
+                        await self._enqueue(raw)
             except (ConversationError, DiscordClientError, StateError, OSError) as exc:
                 print(f"Discord handoff notification failed: {str(exc)[:300]}")
             await asyncio.sleep(1)
@@ -486,12 +512,12 @@ class DiscordGatewayBridge:
             self.bot_user_id = str(client.user.id)
             self.sink.bot_user_id = self.bot_user_id
             for raw in await asyncio.to_thread(self.recover):
-                await self.queue.put(raw)
+                await self._enqueue(raw)
 
         @client.event
         async def on_resumed() -> None:
             for raw in await asyncio.to_thread(self.recover):
-                await self.queue.put(raw)
+                await self._enqueue(raw)
 
         @client.event
         async def on_message(message: Any) -> None:
@@ -510,6 +536,16 @@ class DiscordGatewayBridge:
                 "webhook_id": str(message.webhook_id) if message.webhook_id else None,
             }
             command_text = discord_command_text(message.content)
+            if raw["channel_id"] == getattr(getattr(self.service, "config", None), "project_thread_id", None):
+                if _assigned_issues_request(command_text.strip()):
+                    try:
+                        acknowledgment = await asyncio.to_thread(self.project_issues_acknowledgement, raw)
+                        if acknowledgment is not None:
+                            await asyncio.to_thread(self.sink.send, acknowledgment)
+                    except (ConversationError, DiscordClientError, OSError):
+                        pass  # The project worker returns the final result or error.
+                await self._enqueue(raw)
+                return
             if command_text.endswith(" --help"):
                 try:
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
@@ -600,7 +636,7 @@ class DiscordGatewayBridge:
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The ordered worker retries without skipping older messages.
-            await self.queue.put(raw)
+            await self._enqueue(raw)
 
         @client.event
         async def on_interaction(interaction: Any) -> None:
@@ -609,17 +645,25 @@ class DiscordGatewayBridge:
             if raw is None:
                 return
             await interaction.response.defer()
-            await self.queue.put(raw)
+            await self._enqueue(raw)
 
         async def main() -> None:
+            self._issue_workers_enabled = True
             worker = asyncio.create_task(self._worker())
+            project_worker = asyncio.create_task(self._worker(self.project_queue))
             ticker = asyncio.create_task(self._ticker())
             try:
                 await client.start(token)
             finally:
+                self._issue_workers_enabled = False
                 worker.cancel()
+                project_worker.cancel()
+                for issue_worker in self.issue_workers.values():
+                    issue_worker.cancel()
                 ticker.cancel()
-                await asyncio.gather(worker, ticker, return_exceptions=True)
+                await asyncio.gather(worker, project_worker, ticker, *self.issue_workers.values(),
+                                     return_exceptions=True)
+                self.issue_workers.clear()
                 await client.close()
 
         asyncio.run(main())

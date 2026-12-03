@@ -131,6 +131,11 @@ An unknown `!<name>` receives an immediate error when the name is absent from th
 
 Discord acknowledges free-text issue messages immediately, then sends a separate answer or error after processing. While a supervised recipe is running, Discord serves `!status`, `!progress`, `!progressbar`, `!queue`, and informational questions through a separate read-only turn. That turn reads the current worklog status and does not take the implementation lock, answer pending supervisor inputs, approve effects, or start another workflow. The original message also remains in the ordered queue; replay uses the recorded response and Discord delivery marker, so a reconnect cannot duplicate an action or visible reply. Work requests and confirmations wait for the operational turn. `! status` is accepted as `!status`.
 
+The bridge processes messages in arrival order within each issue thread. Different issue threads
+have independent workers, so a long recipe in one issue does not delay `!plan-info`, `!approve-plan`,
+or other work in another issue. The parent channel and `issue-project` retain their own ordered
+workers. Issue work still uses its issue-scoped state and ownership checks.
+
 When a project supervisor returns an optional `decision_request` with one question and two to four
 explicit options, Discord shows one button per option and a **Discuss** button. Clicking an option
 answers only that saved question and resumes the supervisor with the chosen option; a button for
@@ -224,6 +229,9 @@ in the active worklog: it creates `issue-<number>/issue-metadata.json` when the 
 absent, or keeps an existing worklog and its metadata. The enabled Discord publisher
 then creates or recovers the managed thread under the configured parent. An archived
 worklog must be restored first. Importing does not create or edit a GitHub issue.
+The Discord bridge processes `issue-project` messages on a dedicated ordered worker,
+so an active numbered-issue workflow does not delay these project commands. Project
+messages still run in arrival order, including issue creation and import operations.
 `!help` lists these commands; append `--help` to one for its syntax and details.
 
 Catalogs may add the optional `commands.project_discussion` role to
