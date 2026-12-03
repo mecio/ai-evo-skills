@@ -41,7 +41,7 @@ def _git(root: Path, *args: str) -> str:
     result = subprocess.run(("git", *args), cwd=root, capture_output=True, text=True, check=False)
     if result.returncode:
         detail = (result.stderr or result.stdout).strip().splitlines()
-        raise WorkGitError(f"git {args[0]} failed: {detail[-1] if detail else 'unknown error'}")
+        raise WorkGitError(f"git {args[0]} failed: {'; '.join(detail[:4]) if detail else 'unknown error'}")
     return result.stdout.strip()
 
 
@@ -57,17 +57,29 @@ def validate_repository(root: Path) -> str:
     return branch
 
 
-_EXCLUDES = (
-    ":(exclude)integrations/connectors/github/config.json",
-    ":(exclude)integrations/connectors/discord/accounts.json",
-    ":(exclude)integrations/connectors/discord/config.json",
-    ":(exclude)integrations/connectors/discord/secrets.json",
-    ":(exclude)integrations/sessions/claude",
-    ":(exclude,glob)**/runtime/**",
-    ":(exclude,glob)**/*.lock",
-    ":(exclude,glob)**/*.pid",
-    ":(exclude,glob)**/*.log",
+_PRIVATE_FILES = (
+    "integrations/connectors/github/config.json",
+    "integrations/connectors/discord/accounts.json",
+    "integrations/connectors/discord/config.json",
+    "integrations/connectors/discord/secrets.json",
 )
+
+
+def _unsafe_path(path: str) -> bool:
+    return (path in _PRIVATE_FILES or path.startswith("integrations/sessions/claude/")
+            or "/runtime/" in f"/{path}"
+            or any(fnmatch(path, f"*.{ext}") for ext in ("lock", "pid", "log")))
+
+
+def _stage_allowed(root: Path) -> None:
+    result = subprocess.run(("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"),
+                            cwd=root, capture_output=True, check=False)
+    if result.returncode:
+        raise WorkGitError(f"git ls-files failed: {os.fsdecode(result.stderr).strip()}")
+    paths = sorted({os.fsdecode(path) for path in result.stdout.split(b"\0") if path})
+    allowed = [path for path in paths if not _unsafe_path(path)]
+    for offset in range(0, len(allowed), 100):
+        _git(root, "--literal-pathspecs", "add", "-A", "--", *allowed[offset:offset + 100])
 
 
 @contextmanager
@@ -92,18 +104,12 @@ def synchronize(root: Path) -> dict[str, str | bool]:
     branch = validate_repository(root)
     with sync_lock(root):
         # Refuse to publish sensitive files already tracked before this service was installed.
-        tracked = _git(root, "ls-files", "--cached", "--",
-                       "integrations/connectors/github/config.json",
-                       "integrations/connectors/discord/accounts.json",
-                       "integrations/connectors/discord/config.json",
-                       "integrations/connectors/discord/secrets.json")
+        tracked = _git(root, "ls-files", "--cached", "--", *_PRIVATE_FILES)
         if tracked:
             raise WorkGitError(f"sensitive file is tracked; remove it from the index first: {tracked.splitlines()[0]}")
-        _git(root, "add", "-A", "--", ".", *_EXCLUDES)
+        _stage_allowed(root)
         staged = _git(root, "diff", "--cached", "--name-only").splitlines()
-        unsafe = next((path for path in staged if path.startswith("integrations/sessions/claude/")
-                       or "/runtime/" in f"/{path}"
-                       or any(fnmatch(path, f"*.{ext}") for ext in ("lock", "pid", "log"))), None)
+        unsafe = next((path for path in staged if _unsafe_path(path)), None)
         if unsafe:
             raise WorkGitError(f"private runtime file is staged; unstage it first: {unsafe}")
         committed = bool(staged)

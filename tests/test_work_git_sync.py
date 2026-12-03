@@ -39,14 +39,21 @@ class WorkGitSyncTests(unittest.TestCase):
             git(other, "commit", "-qm", "remote")
             git(other, "push", "-q")
             (work / "state.txt").write_text("state", encoding="utf-8")
+            (work / ".gitignore").write_text(
+                "/integrations/connectors/discord/secrets.json\n"
+                "/integrations/sessions/claude/\n", encoding="utf-8")
             private = work / "integrations" / "connectors" / "discord"
             private.mkdir(parents=True)
             (private / "secrets.json").write_text("secret", encoding="utf-8")
+            sessions = work / "integrations" / "sessions" / "claude"
+            sessions.mkdir(parents=True)
+            (sessions / "session.json").write_text("private", encoding="utf-8")
             result = synchronize(work)
             self.assertTrue(result["committed"])
             self.assertIn("state.txt", git(work, "ls-files"))
             self.assertTrue((work / "remote.txt").exists())
             self.assertNotIn("secrets.json", git(work, "ls-files"))
+            self.assertNotIn("session.json", git(work, "ls-files"))
             self.assertFalse(synchronize(work)["committed"])
             self.assertEqual(git(work, "rev-parse", "HEAD"), git(remote, "rev-parse", "HEAD"))
 
