@@ -1710,6 +1710,13 @@ else:
         self.assertIsNotNone(plan_ack)
         self.assertIn("Skill request received", plan_ack.text)
         self.assertNotEqual(acknowledgment.idempotency_key, plan_ack.idempotency_key)
+        question = {**run_raw, "content": "spiegami testualmente l'implementazione"}
+        message_ack = bridge.message_acknowledgement(question)
+        self.assertIsNotNone(message_ack)
+        self.assertIn("Message received", message_ack.text)
+        self.assertEqual(message_ack.idempotency_key,
+                         bridge.message_acknowledgement(question).idempotency_key)
+        self.assertIsNone(bridge.message_acknowledgement({**run_raw, "content": "!plan-info"}))
         self.assertIsNone(bridge.run_acknowledgement({**run_raw, "author": {
             "id": "66666666666666666", "bot": True}}))
         recovered = bridge.recover()

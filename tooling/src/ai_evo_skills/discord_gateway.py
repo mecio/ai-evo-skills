@@ -145,6 +145,24 @@ class DiscordGatewayBridge:
             translate(body, language),
             f"{label}-received:{message.event_id}", f"{label}-received:{message.event_id}")
 
+    def message_acknowledgement(self, raw: dict[str, Any]) -> OutboundMessage | None:
+        """Acknowledge free text before an informational or ordered turn starts."""
+        if self.bot_user_id is None or raw.get("channel_id") == self.parent_id:
+            return None
+        try:
+            message = normalize_discord_message(raw, parent_id=self.parent_id,
+                                                guild_id=self.guild_id, bot_user_id=self.bot_user_id)
+            if message is None or parse_command(message.text) is not None:
+                return None
+            binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
+            language = IssueConversationStore(self.worklog_root, binding.issue).language(message.channel)
+        except (ConversationError, OSError):
+            return None
+        body = "Messaggio ricevuto. Verifico il contesto e ti risponderò; se c'è un turno in corso, la risposta seguirà la coda."
+        return OutboundMessage(message.channel, "command_result", translate(body, language),
+                               f"message-received:{message.event_id}",
+                               f"message-received:{message.event_id}")
+
     def project_issues_acknowledgement(self, raw: dict[str, Any]) -> OutboundMessage | None:
         """Acknowledge a project issue lookup before the ordered worker calls GitHub."""
         from .project_conversation import ProjectConversationStore
@@ -525,12 +543,19 @@ class DiscordGatewayBridge:
                         await asyncio.to_thread(self.sink.send, acknowledgment)
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The ordered worker still returns the final result or error.
-            elif self.inquiry_during_work(raw):
+            elif not command_text.startswith("/"):
                 try:
-                    await asyncio.to_thread(self.process_raw, raw, advance_cursor=False,
-                                            inquiry_only=True)
+                    acknowledgment = await asyncio.to_thread(self.message_acknowledgement, raw)
+                    if acknowledgment is not None:
+                        await asyncio.to_thread(self.sink.send, acknowledgment)
                 except (ConversationError, DiscordClientError, OSError):
-                    pass  # The ordered worker retries delivery after the work turn.
+                    pass  # The ordered worker still handles the message.
+                if self.inquiry_during_work(raw):
+                    try:
+                        await asyncio.to_thread(self.process_raw, raw, advance_cursor=False,
+                                                inquiry_only=True)
+                    except (ConversationError, DiscordClientError, OSError):
+                        pass  # The ordered worker retries delivery after the work turn.
             elif command_text == "/queue":
                 try:
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False,
