@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import os
 import re
+import shlex
 import subprocess
 import uuid
 
@@ -32,21 +33,40 @@ class ProjectConversationStore(IssueConversationStore):
 
 
 def _assigned_issues_request(text: str) -> bool:
-    if text == "/issues":
+    if text == "/issues" or text.startswith("/issues "):
         return True
     return bool(re.fullmatch(
         r"(?:elenca|mostra|lista)(?:mi)? le issue(?: github)? aperte (?:a me assegnate|assegnate a me)[.!?]?",
         text.casefold()))
 
 
-def _assigned_issues(repository: str, login: str, italian: bool) -> str:
+def _issue_tags(text: str) -> tuple[str, ...]:
+    if not text.startswith("/issues "):
+        return ()
+    lexer = shlex.shlex(text[len("/issues "):], posix=True)
+    lexer.whitespace += ","
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tags = tuple(lexer)
+    except ValueError as exc:
+        raise ConversationError("Invalid issue tags; check the quotation marks.") from exc
+    if (not tags or len(tags) > 10 or any(
+            not tag.strip() or len(tag) > 64 or any(ord(char) < 32 for char in tag)
+            for tag in tags)):
+        raise ConversationError("Use /issues with one to ten nonempty tags (64 characters each).")
+    return tags
+
+
+def _assigned_issues(repository: str, login: str, italian: bool,
+                     tags: tuple[str, ...] = ()) -> str:
     env = {key: value for key, value in os.environ.items() if key not in {"GH_REPO", "GH_DEBUG", "DEBUG"}}
     env.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_PAGER="cat", PAGER="cat",
                GH_NO_UPDATE_NOTIFIER="1", GIT_TERMINAL_PROMPT="0")
     try:
         result = subprocess.run(
             ["gh", "issue", "list", "--repo", repository, "--assignee", login,
-             "--state", "open", "--limit", "1000", "--json", "number,title,url"],
+             "--state", "open", "--limit", "1000", "--json", "number,title,url,milestone"],
             capture_output=True, text=True, timeout=60, check=False, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ConversationError("GitHub issue listing is unavailable; check gh authentication and connectivity.") from exc
@@ -57,17 +77,36 @@ def _assigned_issues(repository: str, login: str, italian: bool) -> str:
         if not isinstance(issues, list) or any(
                 not isinstance(item, dict) or not isinstance(item.get("number"), int)
                 or not isinstance(item.get("title"), str) or not isinstance(item.get("url"), str)
+                or item.get("milestone") is not None and (
+                    not isinstance(item["milestone"], dict)
+                    or not isinstance(item["milestone"].get("title"), str))
                 for item in issues):
             raise ValueError("invalid issue list")
     except ValueError as exc:
         raise ConversationError("GitHub returned an invalid issue list.") from exc
+    count = len(issues)
+    if tags:
+        folded = tuple(tag.casefold() for tag in tags)
+        issues = [item for item in issues if all(
+            tag in item["title"].casefold()
+            or tag in (item.get("milestone") or {}).get("title", "").casefold()
+            for tag in folded)]
     if not issues:
-        return (f"Nessuna issue aperta assegnata a @{login} in {repository}." if italian else
-                f"No open issues assigned to @{login} in {repository}.")
-    heading = (f"Issue aperte assegnate a @{login} in {repository}:" if italian else
-               f"Open issues assigned to @{login} in {repository}:")
-    lines = [heading, *(f"- #{item['number']} {item['title']} — {item['url']}" for item in issues)]
-    if len(issues) == 1000:
+        line = (f"Nessuna issue aperta assegnata a @{login} in {repository}" if italian else
+                f"No open issues assigned to @{login} in {repository}")
+        line += (f" per i tag: {', '.join(tags)}." if italian else
+                 f" matching tags: {', '.join(tags)}.") if tags else "."
+        if count == 1000:
+            line += " Limite di 1000 risultati raggiunto." if italian else " 1000-result limit reached."
+        return line
+    heading = (f"Issue aperte assegnate a @{login} in {repository}" if italian else
+               f"Open issues assigned to @{login} in {repository}")
+    heading += (f" per i tag: {', '.join(tags)}:" if italian else
+                f" matching tags: {', '.join(tags)}:") if tags else ":"
+    lines = [heading, *(f"- #{item['number']} {item['title']}"
+                        + (f" [milestone: {item['milestone']['title']}]" if item.get("milestone") else "")
+                        + f" — {item['url']}" for item in issues)]
+    if count == 1000:
         lines.append("Limite di 1000 risultati raggiunto." if italian else "1000-result limit reached.")
     return "\n".join(lines)
 
@@ -94,17 +133,21 @@ def handle_project(service, binding, message):
         text = message.text.strip()
         kind = "command_result"
         if text == "/issues --help":
-            response = (("/issues — elenca le issue aperte assegnate al tuo account GitHub nel repository del progetto. "
-                         "Non richiede /context.") if message.language == "it" else
-                        "/issues — list open issues assigned to your mapped GitHub account in the project repository. "
-                        "No /context is required.")
+            prefix = "!" if binding.adapter == "discord" else "/"
+            response = (f"{prefix}issues [tag ...] — " +
+                        ("elenca le issue aperte assegnate a te. Ogni tag deve comparire nel titolo o nella "
+                         "milestone; usa le virgolette per una frase. Non richiede /context."
+                         if message.language == "it" else
+                         "list open issues assigned to you. Every tag must appear in the title or milestone; "
+                         "quote a phrase to keep it together. No /context is required."))
         elif text.endswith(" --help"):
             command = parse_command(text)
             reply = service._command_help(message, command.argument)
             kind, response = reply.kind, reply.text
         elif _assigned_issues_request(text):
             response = _assigned_issues(config.project_repository, developer.github_login,
-                                        message.language == "it" or text.casefold().startswith(("elenca", "mostra", "lista")))
+                                        message.language == "it" or text.casefold().startswith(("elenca", "mostra", "lista")),
+                                        _issue_tags(text))
         elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
             response = "Language updated."
@@ -115,7 +158,7 @@ def handle_project(service, binding, message):
             prefix = "!" if binding.adapter == "discord" else "/"
             if message.language == "it":
                 response = (f"issue-project · {config.project_repository}\n"
-                            f"- {prefix}issues — Elenca le issue aperte assegnate a te.\n"
+                            f"- {prefix}issues [tag ...] — Filtra le issue assegnate per titolo e milestone.\n"
                             f"- {prefix}context [id] — Elenca o seleziona un checkout.\n"
                             f"- {prefix}skill recipe [nome] — Cerca recipe nel catalogo.\n"
                             f"- {prefix}skill cmd [nome] — Cerca comandi nel catalogo.\n"
@@ -130,7 +173,7 @@ def handle_project(service, binding, message):
                                  "recupera il suo thread Discord.")
             else:
                 response = (f"issue-project · {config.project_repository}\n"
-                            f"- {prefix}issues — List open issues assigned to you.\n"
+                            f"- {prefix}issues [tag ...] — Filter assigned issues by title and milestone.\n"
                             f"- {prefix}context [id] — List or select a checkout.\n"
                             f"- {prefix}skill recipe [name] — Search catalog recipes.\n"
                             f"- {prefix}skill cmd [name] — Search catalog commands.\n"

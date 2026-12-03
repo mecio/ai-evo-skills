@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +74,33 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual("error", reply.kind)
         self.assertNotIn("private diagnostic", reply.text)
 
+    def test_assigned_issues_filter_title_and_milestone_with_all_tags(self):
+        issues = [
+            {"number": 12, "title": "Parser login", "url": "https://github.com/acme/repo/issues/12",
+             "milestone": {"title": "December Release"}},
+            {"number": 13, "title": "Parser cache", "url": "https://github.com/acme/repo/issues/13",
+             "milestone": None},
+            {"number": 14, "title": "Login", "url": "https://github.com/acme/repo/issues/14",
+             "milestone": {"title": "December Release"}},
+        ]
+        with patch("ai_evo_skills.project_conversation.subprocess.run") as run:
+            run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(issues))
+            reply = self.send('/issues PARSER "december release"').text
+            self.assertIn("#12 Parser login", reply)
+            self.assertIn("milestone: December Release", reply)
+            self.assertNotIn("#13", reply)
+            self.assertNotIn("#14", reply)
+            self.assertIn("milestone", run.call_args.args[0][-1])
+            comma_reply = self.send("/issues parser,cache").text
+            self.assertIn("#13 Parser cache", comma_reply)
+            self.assertNotIn("#12", comma_reply)
+            milestone_reply = self.send("/issues release").text
+            self.assertIn("#12", milestone_reply)
+            self.assertIn("#14", milestone_reply)
+            self.assertNotIn("#13", milestone_reply)
+            self.assertIn("No open issues", self.send("/issues missing").text)
+            self.assertEqual("error", self.send('/issues "unterminated').kind)
+
     def test_discord_issues_command_needs_no_context(self):
         from dataclasses import replace
         from ai_evo_skills.discord_channel import discord_command_text
@@ -85,6 +113,23 @@ class ProjectConversationTest(unittest.TestCase):
             reply = self.service.handle(ProjectBinding("discord", "123"), message)[0]
         self.assertEqual("command_result", reply.kind)
         self.assertIn("No open issues", reply.text)
+        self.contexts.candidates.assert_not_called()
+
+    def test_discord_issues_with_tags_is_normalized_and_needs_no_context(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_channel import discord_command_text
+
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        message = InboundMessage(ChannelRef("discord", "123"), "discord-filter", "user-1",
+                                 discord_command_text('!issues parser "December Release"'),
+                                 "2026-12-02T12:00:00+00:00")
+        self.assertEqual('/issues parser "December Release"', message.text)
+        with patch("ai_evo_skills.project_conversation.subprocess.run") as run:
+            run.return_value = SimpleNamespace(returncode=0, stdout=(
+                '[{"number":12,"title":"Parser login","url":"https://github.com/acme/repo/issues/12",'
+                '"milestone":{"title":"December Release"}}]'))
+            self.assertIn("#12 Parser login", self.service.handle(
+                ProjectBinding("discord", "123"), message)[0].text)
         self.contexts.candidates.assert_not_called()
 
     def test_discord_issues_acknowledged_before_lookup(self):
@@ -102,6 +147,8 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("Request received", acknowledgement.text)
         self.assertEqual(acknowledgement.idempotency_key,
                          bridge.project_issues_acknowledgement(raw).idempotency_key)
+        self.assertIsNotNone(bridge.project_issues_acknowledgement(
+            {**raw, "content": "!issues parser release"}))
         self.assertIsNone(bridge.project_issues_acknowledgement({**raw, "channel_id": "456"}))
         self.identity.resolve.side_effect = ConversationError("denied")
         self.assertIsNone(bridge.project_issues_acknowledgement(raw))
@@ -148,6 +195,7 @@ class ProjectConversationTest(unittest.TestCase):
             return self.service.handle(ProjectBinding("discord", "123"), message)[0].text
 
         help_text = send(1, "!help")
+        self.assertIn("!issues [tag ...] — Filter assigned issues", help_text)
         self.assertIn("!new-issue — Start guided issue creation", help_text)
         self.assertIn("draft approval and publication authorization", help_text)
         self.assertIn("!issue <number> — Show GitHub issue details", help_text)
@@ -158,6 +206,7 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("!new-issue — Avvia la creazione guidata", italian)
         self.assertIn("!issue <numero> — Mostra i dettagli", italian)
         self.assertIn("!import-issue <numero> — Importa una issue", italian)
+        self.assertIn("!issues [tag ...] — Filtra le issue", italian)
         self.assertIn("!import-issue <numero>", send(5, "!import-issue --help"))
         self.contexts.candidates.assert_not_called()
         self.agent.run.assert_not_called()

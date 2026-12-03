@@ -168,7 +168,11 @@ before selecting a checkout. `/issues` lists open issues assigned to the mapped 
 account in the configured repository; the Italian request `elenca le issue github aperte a me assegnate`
 does the same. This authenticated GitHub read needs no checkout and reports an error if
 the bridge host cannot reach GitHub. Discord acknowledges the lookup before the ordered
-worker calls GitHub, then sends the list or an error. Results are limited to 1000.
+worker calls GitHub, then sends the list or an error. `!issues parser release` filters
+the assigned issues to those whose title or milestone contains both terms, ignoring
+case. Commas also separate terms, and quotes keep a phrase together, for example
+`!issues parser "December Release"`. Results are limited to 1000 issues read from GitHub
+before filtering; the response reports when this limit is reached.
 Command and catalog-skill `--help` also work without a
 checkout; workflow commands and direct skill execution require a numbered issue.
 AI project discussion is read-only and offline; action proposals never start a supervisor.
