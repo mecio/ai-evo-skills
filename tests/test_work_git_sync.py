@@ -29,7 +29,12 @@ class WorkGitSyncTests(unittest.TestCase):
             git(work, "config", "user.email", "test@example.org")
             git(work, "remote", "add", "origin", str(remote))
             (work / "initial.txt").write_text("initial", encoding="utf-8")
-            git(work, "add", "initial.txt")
+            runtime = work / "conversations" / "runtime"
+            runtime.mkdir(parents=True)
+            (runtime / "discord.log").write_text("initial log", encoding="utf-8")
+            (runtime / "discord.pid").write_text("old pid", encoding="utf-8")
+            git(work, "add", "initial.txt", "conversations/runtime/discord.log",
+                "conversations/runtime/discord.pid")
             git(work, "commit", "-qm", "initial")
             git(work, "push", "-u", "origin", "HEAD")
             other = base / "other"
@@ -41,6 +46,8 @@ class WorkGitSyncTests(unittest.TestCase):
             git(other, "commit", "-qm", "remote")
             git(other, "push", "-q")
             (work / "state.txt").write_text("state", encoding="utf-8")
+            (runtime / "discord.log").write_text("live log", encoding="utf-8")
+            (runtime / "discord.pid").write_text("live pid", encoding="utf-8")
             (work / ".gitignore").write_text(
                 "/integrations/connectors/discord/secrets.json\n"
                 "/integrations/sessions/claude/\n", encoding="utf-8")
@@ -62,6 +69,8 @@ class WorkGitSyncTests(unittest.TestCase):
             self.assertTrue(result["committed"])
             operations = [args[0] if args[0] != "--literal-pathspecs" else args[1] for args in calls]
             self.assertLess(operations.index("pull"), operations.index("add"))
+            pull = next(args for args in calls if args[0] == "pull")
+            self.assertEqual(("origin", "refs/heads/master"), pull[-2:])
             self.assertLess(operations.index("add"), operations.index("commit"))
             self.assertLess(operations.index("commit"), operations.index("push"))
             self.assertIn("state.txt", git(work, "ls-files"))
@@ -69,6 +78,8 @@ class WorkGitSyncTests(unittest.TestCase):
             self.assertNotIn("secrets.json", git(work, "ls-files"))
             self.assertNotIn("session.json", git(work, "ls-files"))
             self.assertFalse(synchronize(work)["committed"])
+            self.assertEqual("live log", (runtime / "discord.log").read_text(encoding="utf-8"))
+            self.assertEqual("live pid", (runtime / "discord.pid").read_text(encoding="utf-8"))
             self.assertEqual(git(work, "rev-parse", "HEAD"), git(remote, "rev-parse", "HEAD"))
 
     def test_refuses_repository_without_upstream(self) -> None:

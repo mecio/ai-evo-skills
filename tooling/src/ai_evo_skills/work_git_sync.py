@@ -103,7 +103,11 @@ def sync_lock(root: Path) -> Iterator[None]:
 def synchronize(root: Path) -> dict[str, str | bool]:
     branch = validate_repository(root)
     with sync_lock(root):
-        _git(root, "pull", "--rebase", "--autostash")
+        remote = _git(root, "config", "--get", f"branch.{branch}.remote")
+        merge_ref = _git(root, "config", "--get", f"branch.{branch}.merge")
+        if not remote or not merge_ref.startswith("refs/heads/"):
+            raise WorkGitError(f"branch {branch} needs one configured upstream branch")
+        _git(root, "pull", "--rebase", "--autostash", remote, merge_ref)
         # Refuse to publish sensitive files already tracked before this service was installed.
         tracked = _git(root, "ls-files", "--cached", "--", *_PRIVATE_FILES)
         if tracked:
