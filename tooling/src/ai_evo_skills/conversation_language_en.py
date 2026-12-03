@@ -5,6 +5,8 @@ import re
 
 
 EXACT = {
+    "Errore: impossibile leggere i metadati della issue. Verifica che issue-metadata.json sia presente e valido nel percorso atteso.":
+        "Error: cannot read the issue metadata. Check that issue-metadata.json is present and valid at the expected path.",
     "Account non presente nel mapping identità; non puoi pilotare la issue da questo canale.":
         "This account is not in the identity mapping; it cannot control this issue from this channel.",
     "Account non autorizzato per questo progetto.": "This account is not authorized for this project.",

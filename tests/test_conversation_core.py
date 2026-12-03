@@ -53,6 +53,28 @@ class ConversationCoreTest(unittest.TestCase):
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
 
+    def test_unreadable_issue_metadata_returns_error_reply(self) -> None:
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), object())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
+        metadata_path = binding.issue_path / "issue-metadata.json"
+        for language, contents, expected in (
+            ("it", None, "impossibile leggere i metadati"),
+            ("en", "{invalid", "cannot read the issue metadata"),
+        ):
+            with self.subTest(language=language):
+                if contents is not None:
+                    metadata_path.write_text(contents)
+                message = InboundMessage(ChannelRef("discord", "thread-1"),
+                                         f"metadata-{language}", "user-1", "!resume",
+                                         NOW.isoformat(), language=language)
+                with patch.object(IssueConversationStore, "language", return_value=language):
+                    replies = service.handle(binding, message)
+                self.assertEqual(1, len(replies))
+                self.assertEqual("error", replies[0].kind)
+                self.assertIn(expected, replies[0].text)
+                self.assertIn("issue-metadata.json", replies[0].text)
+
     def test_english_replies_translate_legacy_italian_messages(self) -> None:
         cases = {
             "Il catalogo delle skill non è configurato.": "The skill catalog is not configured.",

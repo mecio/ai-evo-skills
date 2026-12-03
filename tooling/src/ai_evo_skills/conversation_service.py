@@ -641,8 +641,11 @@ class ConversationService:
         try:
             metadata = read_issue_assignees(binding.issue_path, binding.issue)
             repository = metadata["repository"]
-        except (OSError, ValueError, KeyError) as exc:
-            raise ConversationError("issue metadata is unavailable or invalid") from exc
+        except (ConversationError, OSError, ValueError, KeyError):
+            return [self._reply(
+                message, "error",
+                "Errore: impossibile leggere i metadati della issue. "
+                "Verifica che issue-metadata.json sia presente e valido nel percorso atteso.")]
         identities = IdentityDirectory.load(self.identities_path)
         try:
             developer = identities.resolve(message.channel.adapter, message.external_user_id, repository)
