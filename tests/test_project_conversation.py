@@ -327,6 +327,8 @@ class ProjectConversationTest(unittest.TestCase):
 
         help_text = send(1, "!help")
         self.assertIn("!issues [tag ...] — Filter assigned issues", help_text)
+        self.assertIn("!switch-ai [codex|claude] — Switch AI for all issues", help_text)
+        self.assertIn("switch the AI for all issues", send(6, "!switch-ai --help"))
         self.assertIn("!new-issue — Start guided issue creation", help_text)
         self.assertIn("draft approval and publication authorization", help_text)
         self.assertIn("!issue <number> — Show GitHub issue details", help_text)
@@ -338,6 +340,8 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("!issue <numero> — Mostra i dettagli", italian)
         self.assertIn("!import-issue <numero> — Importa una issue", italian)
         self.assertIn("!issues [tag ...] — Filtra le issue", italian)
+        self.assertIn("!switch-ai [codex|claude] — Cambia IA per tutte le issue", italian)
+        self.assertIn("cambia l'IA per tutte le issue", send(7, "!switch-ai --help"))
         self.assertIn("!import-issue <numero>", send(5, "!import-issue --help"))
         self.contexts.candidates.assert_not_called()
         self.agent.run.assert_not_called()

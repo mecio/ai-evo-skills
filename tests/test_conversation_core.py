@@ -1271,6 +1271,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("`!progressbar` — Estimate completed stations", help_text)
         self.assertIn("`!queue` — Show waiting Discord messages", help_text)
         self.assertIn("`!switch-ai [codex|claude]`", help_text)
+        self.assertIn("switch the AI for all issues; in an issue thread, switch only that issue", help_text)
         self.assertNotIn("!new-issue", help_text)
         from ai_evo_skills.conversation_help import ISSUE_COMMAND_ORDER
         self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "usage", "toolbar", "new-issue", "issue", "import-issue"},
