@@ -17,7 +17,7 @@ from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identi
 from ai_evo_skills.conversation_models import ChannelRef, ConversationError
 from ai_evo_skills.conversation_model_routing import ModelRouting, default_value
 from ai_evo_skills.conversation_service import ConversationConfig
-from ai_evo_skills.conversation_setup import ConversationSetupError, _preflight, guided_setup
+from ai_evo_skills.conversation_setup import ConversationSetupError, _catalog_commands, _preflight, guided_setup
 from ai_evo_skills.conversation_store import IssueConversationStore, _default_control
 from ai_evo_skills.cli import cmd_conversation_lifecycle, parser
 from ai_evo_skills.service_supervisor import ConversationLifecycle
@@ -57,6 +57,31 @@ class ConversationSetupTest(unittest.TestCase):
 
     def probe(self, command: tuple[str, ...], _project: Path) -> str | None:
         return self.defaults.get(command)
+
+    def test_catalog_handoff_mapping_requires_existing_skill(self) -> None:
+        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        with index.open("a") as stream:
+            stream.write("handoffs:\n  implementation_plan: {kind: recipe, name: demo-recipe-plan}\n")
+        with self.assertRaisesRegex(ConversationSetupError, "handoff.*missing"):
+            _catalog_commands(self.project)
+        skill = self.project / ".ai-evo-prj/skills/catalog/recipes/demo-recipe-plan/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("# Demo\n")
+        self.assertEqual(("demo-cmd-discuss-github-issue", "demo-cmd-supervise-github-issue-workflow",
+                          "scripts/demo-supervisor-github-issue-workflow"), _catalog_commands(self.project))
+
+    def test_plan_validation_handoff_requires_local_executable(self) -> None:
+        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        with index.open("a") as stream:
+            stream.write("handoffs:\n  plan_validation: {kind: local-script, "
+                         "path: scripts/demo-plan-validation, protocol: 1}\n")
+        with self.assertRaisesRegex(ConversationSetupError, "plan_validation"):
+            _catalog_commands(self.project)
+        script = self.project / ".ai-evo-prj/scripts/demo-plan-validation"
+        script.write_text("#!/bin/sh\n")
+        script.chmod(0o755)
+        self.assertEqual("scripts/demo-supervisor-github-issue-workflow",
+                         _catalog_commands(self.project)[2])
 
     @staticmethod
     def prompt(question: str) -> str:

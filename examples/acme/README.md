@@ -33,7 +33,7 @@ values that differ locally. `acme-worktree-context` merges this ignored file ove
 
 ## Workflow
 
-The catalog contains 44 direct commands and 14 recipes. Recipe steps call specific operations and record immutable
+The catalog contains 47 direct commands and 14 recipes. Recipe steps call specific operations and record immutable
 worklog checkpoints; there is no generic workflow-phase command.
 
 | Phase | Recipe | Outcome |
@@ -84,11 +84,42 @@ without reconstructing it from conversation history.
 
 ## Project conversation
 
-To enable `issue-project`, add `project_discussion: acme-cmd-discuss-project` under
-`commands` in your existing `skills/config/conversations.yaml`, preserving the
-issue discussion, supervision and context probe roles provided by your catalog.
-Run conversation setup with `--override --no-start` while the bridge is stopped,
-setup creates the `issue-project` folder and Discord thread and saves its ID automatically.
-Use `work conversations cli --project` for terminal access.
-The new command accepts project questions without an `issue` input and only reads
-local files. See the [core conversation contract](../../docs/conversation-channels.md#project-conversation-issue-project).
+The catalog install above creates the `.ai-evo-prj` layout, including the read-only
+issue discussion command, supervisor and a conservative context probe. Start from the
+[conversation index example](conversations.example.yaml):
+
+```bash
+cp .ai-evo/examples/acme/conversations.example.yaml .ai-evo-prj/skills/config/conversations.yaml
+```
+
+The probe makes only the primary Git checkout eligible, and only while `HEAD` is the
+`current_trunk` branch in `skills/config/acme-worktrees.yaml` (or its local override).
+Run setup and the bridge from that primary checkout.
+It returns no automatic issue evidence, so the Assignee selects `primary` with
+`!context primary` once per issue. A linked worktree, detached HEAD or a different
+branch is ineligible. Adapt the probe if the project needs more than one eligible
+coordinator checkout or verified migration from existing issue worklogs. See the
+[context protocol](../../docs/conversation-channels.md#context-selection).
+
+`acme-cmd-discuss-github-issue`, `acme-cmd-supervise-github-issue-workflow`, and
+`scripts/acme-supervisor-github-issue-workflow` already exist in this example. The
+optional `acme-cmd-discuss-project` also exists: uncomment `commands.project_discussion`
+in the index to enable `issue-project`. Setup will ask for the project repository and
+create or recover its Discord thread. Use `work conversations cli --project` for terminal
+access.
+
+The index maps `!plan-info` to
+`acme-cmd-report-github-issue-implementation-plan`. This read-only command reports
+the latest attempt's completed phase 03 breakdown, or labels a completed phase 02
+analysis as `analysis-only`; it does not run the workflow resolver. Projects can replace
+`handoffs.implementation_plan` with the exact name of another command or recipe and
+the corresponding `kind: cmd` or `kind: recipe`. `!<catalog-skill-name>` needs no
+mapping: it resolves the exact name from `catalog/commands`, `catalog/recipes`, or `custom/recipes`. Other bridge
+requests use `commands.issue_discussion`, `commands.issue_supervision`, and the optional
+`commands.project_discussion` roles. See [catalog skill routing](../../docs/conversation-channels.md#catalog-skill-routing).
+
+After setting the project trunk and configuring the Discord publisher, validate the
+catalog and run `work conversations setup --no-start`. For later changes to a `commands` role, stop
+the bridge and use `work conversations setup --override --no-start` before restarting it.
+Changing only `handoffs.implementation_plan` does not require regenerating private
+configuration; the bridge reads it from the project index when invoked.

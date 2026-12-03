@@ -1,0 +1,112 @@
+"""Deterministic, project-owned plan validation protocol for conversations."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+from typing import Any
+import yaml
+
+from .conversation_models import ConversationError
+from .yaml_loading import load_strict_yaml
+
+
+SHA = re.compile(r"[0-9a-f]{64}\Z")
+SCRIPT = re.compile(r"scripts/[A-Za-z0-9_.-]+\Z")
+
+
+def plan_validation_script(project: Path, coordinator: Path) -> Path:
+    """Resolve only the configured local script in the bound coordinator checkout."""
+    index = project / ".ai-evo-prj/skills/config/conversations.yaml"
+    try:
+        if index.is_symlink() or not index.is_file() or index.stat().st_size > 64 * 1024:
+            raise ConversationError("project conversation index is missing or unsafe")
+        value = load_strict_yaml(index.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
+        raise ConversationError("cannot read project conversation index") from exc
+    handoffs = value.get("handoffs") if isinstance(value, dict) else None
+    entry = handoffs.get("plan_validation") if isinstance(handoffs, dict) else None
+    if not isinstance(entry, dict):
+        raise ConversationError("project handoff is not configured: plan_validation")
+    if (set(entry) != {"kind", "path", "protocol"} or entry.get("kind") != "local-script"
+            or type(entry.get("protocol")) is not int or entry["protocol"] != 1
+            or not isinstance(entry.get("path"), str) or not SCRIPT.fullmatch(entry["path"])):
+        raise ConversationError("invalid project handoff: plan_validation")
+    root = coordinator.resolve(strict=True)
+    scripts = root / ".ai-evo-prj/scripts"
+    candidate = scripts / Path(entry["path"]).name
+    try:
+        if (scripts.is_symlink() or candidate.is_symlink() or not candidate.is_file()
+                or not stat.S_ISREG(candidate.stat().st_mode) or not os.access(candidate, os.X_OK)
+                or candidate.resolve(strict=True).parent != scripts.resolve(strict=True)):
+            raise ConversationError("unsafe plan validation script")
+    except OSError as exc:
+        raise ConversationError("plan validation script is unavailable") from exc
+    return candidate
+
+
+def _call(script: Path, coordinator: Path, arguments: list[str]) -> dict[str, Any]:
+    try:
+        result = subprocess.run([str(script), *arguments], cwd=coordinator, capture_output=True,
+                                text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ConversationError("plan validation helper could not run") from exc
+    if result.returncode:
+        raise ConversationError("plan validation helper failed: " + (result.stderr.strip()[:500] or "unknown error"))
+    if len(result.stdout) > 64 * 1024:
+        raise ConversationError("plan validation helper returned too much data")
+    try:
+        value = json.loads(result.stdout)
+    except ValueError as exc:
+        raise ConversationError("plan validation helper returned invalid JSON") from exc
+    if not isinstance(value, dict):
+        raise ConversationError("plan validation helper returned invalid data")
+    return value
+
+
+def _inspection(value: dict[str, Any], issue: int) -> dict[str, Any]:
+    validation = value.get("validation")
+    if (set(value) != {"schema_version", "issue", "attempt", "plan_sha256", "analysis_sha256",
+                       "breakdown_sha256", "validation"}
+            or type(value.get("schema_version")) is not int or value["schema_version"] != 1
+            or type(value.get("issue")) is not int or value["issue"] != issue
+            or type(value.get("attempt")) is not int or value["attempt"] < 1
+            or any(not isinstance(value.get(key), str) or not SHA.fullmatch(value[key])
+                   for key in ("plan_sha256", "analysis_sha256", "breakdown_sha256"))
+            or not isinstance(validation, dict) or set(validation) != {"status", "message"}
+            or validation.get("status") not in {"required", "approved", "stale", "invalid"}
+            or not isinstance(validation.get("message"), str)):
+        raise ConversationError("plan validation inspection has an invalid schema")
+    return value
+
+
+def validate_plan(project: Path, coordinator: Path, issue: int, digest: str, actor: str) -> dict[str, Any]:
+    if not SHA.fullmatch(digest) or not actor or len(actor) > 160:
+        raise ConversationError("invalid plan digest or developer identity")
+    script = plan_validation_script(project, coordinator)
+    before = _inspection(_call(script, coordinator, ["inspect", "--issue", str(issue)]), issue)
+    if before["plan_sha256"] != digest:
+        raise ConversationError("plan digest does not match the current canonical plan")
+    status = before["validation"]["status"]
+    if status not in {"required", "approved"}:
+        raise ConversationError(f"plan validation is {status}: {before['validation']['message']}")
+    if status == "required":
+        receipt = _call(script, coordinator, ["approve", "--issue", str(issue),
+                                              "--attempt", str(before["attempt"]),
+                                              "--plan-sha256", digest, "--actor", actor])
+        expected = {key: before[key] for key in ("issue", "attempt", "plan_sha256",
+                                                  "analysis_sha256", "breakdown_sha256")}
+        if (receipt.get("schema_version") != 1 or receipt.get("status") != "approved"
+                or any(receipt.get(key) != value for key, value in expected.items())
+                or receipt.get("actor") != actor or not isinstance(receipt.get("approved_at"), str)):
+            raise ConversationError("plan validation receipt does not match the authenticated decision")
+    after = _inspection(_call(script, coordinator, ["inspect", "--issue", str(issue)]), issue)
+    if (after["validation"]["status"] != "approved"
+            or any(after[key] != before[key] for key in ("issue", "attempt", "plan_sha256",
+                                                        "analysis_sha256", "breakdown_sha256"))):
+        raise ConversationError("plan validation changed during verification")
+    return {"issue": issue, "attempt": before["attempt"], "plan_sha256": digest,
+            "already_approved": status == "approved"}

@@ -27,7 +27,8 @@ from .process_tree import _birth
 from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
 from .conversation_language import translate
-from .conversation_skill_catalog import project_skill_names
+from .conversation_skill_catalog import project_handoff_skill, project_skill_names
+from .conversation_plan_validation import validate_plan
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
@@ -987,9 +988,44 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name == "approve-plan":
+            if self.contexts is None:
+                raise ConversationError("Il catalogo delle skill non è configurato.")
+            selected = self.contexts.bound_issue(binding.issue)
+            if selected is None:
+                raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+            if store.get_pending() is not None:
+                raise ConversationError("Rispondi alla domanda pendente del supervisor prima di validare il piano.")
+            if store.cancel_request() is not None:
+                raise ConversationError("La richiesta di stop richiede recovery prima della validazione.")
+            turn_id = uuid.uuid4().hex
+            store.start_work(message.channel.channel_key, developer.developer_id, turn_id)
+            try:
+                result = validate_plan(self.contexts.project, Path(selected["coordinator_root"]),
+                                       binding.issue, command.argument or "", developer.developer_id)
+            finally:
+                store.finish_work(turn_id)
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            pause = self._last_supervisor_pause(store)
+            profile = pause.get("profile") if pause else None
+            run = (f"{prefix}run {profile}" if profile in {"supervised-local", "supervised-branch-only",
+                                                          "supervised-draft-prs"}
+                   else f"{prefix}run <profile>")
+            if message.language == "it":
+                state = "già validato" if result["already_approved"] else "validato"
+                summary = (f"Piano {state}: issue #{binding.issue}, attempt {result['attempt']}, "
+                           f"SHA-256 {result['plan_sha256']}. Prosegui esplicitamente con {run}.")
+            else:
+                state = "already approved" if result["already_approved"] else "approved"
+                summary = (f"Plan {state}: issue #{binding.issue}, attempt {result['attempt']}, "
+                           f"SHA-256 {result['plan_sha256']}. Continue explicitly with {run}.")
+            return self._reply(message, "command_result", summary)
         if command and command.name == "plan-info":
+            if self.contexts is None:
+                raise ConversationError("Il catalogo delle skill non è configurato.")
+            kind, name = project_handoff_skill(self.contexts.project, "implementation_plan")
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
-                                              "enabu-recipe-report-github-issue-implementation-plan")
+                                              name, kind=kind)
         if command and command.name == "project-skill":
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               command.argument or "")
@@ -1075,7 +1111,8 @@ class ConversationService:
                              metadata["repository"], may_operate=True)
 
     def _invoke_project_skill(self, store: IssueConversationStore, binding: IssueBinding,
-                              message: InboundMessage, actor: str, name: str) -> OutboundMessage:
+                              message: InboundMessage, actor: str, name: str,
+                              *, kind: str | None = None) -> OutboundMessage:
         if self.contexts is None:
             suggestion = suggested_command(name)
             if suggestion is not None:
@@ -1084,8 +1121,8 @@ class ConversationService:
                 hint = ("Intendevi" if message.language == "it" else "Did you mean")
                 raise ConversationError(f"{lead}: {name}. {hint} /{suggestion}?")
             raise ConversationError("Il catalogo delle skill non è configurato.")
-        matches = [kind for kind in ("recipe", "cmd")
-                   if name in project_skill_names(self.contexts.project, kind, name)]
+        matches = [candidate for candidate in ((kind,) if kind else ("recipe", "cmd"))
+                   if name in project_skill_names(self.contexts.project, candidate, name)]
         if not matches:
             suggestion = suggested_command(name)
             if suggestion is not None:
@@ -1123,6 +1160,38 @@ class ConversationService:
             self.recover_issue(binding.issue)
         output = value["output"].strip() or ("Skill completata senza output." if message.language == "it"
                                               else "Skill completed without output.")
+        if parse_command(message.text) == parse_command("/plan-info"):
+            try:
+                report = json.loads(output)
+            except ValueError:
+                report = None
+            if (isinstance(report, dict) and report.get("issue") == binding.issue
+                    and isinstance(report.get("attempt"), int)
+                    and isinstance(report.get("markdown"), str)
+                    and isinstance(report.get("validation"), dict)):
+                validation = report["validation"]
+                status, detail = validation.get("status"), validation.get("message")
+                digest = report.get("plan_sha256")
+                if isinstance(status, str) and isinstance(detail, str):
+                    validation_label = "Validazione" if message.language == "it" else "Validation"
+                    report_status = report.get("status")
+                    reason = report.get("reason")
+                    progress = (f"Report: {report_status}"
+                                + (f" — {reason}" if isinstance(reason, str) and reason else "")
+                                + "\n") if isinstance(report_status, str) else ""
+                    heading = (f"Issue #{binding.issue}, attempt {report['attempt']}\n"
+                               f"{progress}"
+                               f"{validation_label}: {status} — {detail}\n"
+                               f"SHA-256: {digest if isinstance(digest, str) else 'unavailable'}\n\n")
+                    markdown = report["markdown"]
+                    complete = len(heading) + len(markdown) <= 60_000
+                    output = heading + (markdown if complete else markdown[:max(0, 60_000 - len(heading))]
+                                        + "\n[Plan truncated; read the canonical artifact before approval.]")
+                    if (complete and status == "required" and isinstance(digest, str)
+                            and re.fullmatch(r"[0-9a-f]{64}", digest)):
+                        prefix = "!" if message.channel.adapter == "discord" else "/"
+                        prompt = "Per validare questo piano" if message.language == "it" else "To validate this plan"
+                        output += f"\n\n{prompt}: {prefix}approve-plan {digest}"
         if len(output) > 64_000:
             suffix = ("\n[Output troncato; risultato completo negli artifact privati.]"
                       if message.language == "it" else

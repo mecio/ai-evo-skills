@@ -9,6 +9,7 @@ from .conversation_models import ConversationError
 
 PROFILE = re.compile(r"(?:supervised-local|supervised-draft-prs|supervised-branch-only)\Z")
 REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+PLAN_SHA = re.compile(r"[0-9a-f]{64}\Z")
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,11 @@ def parse_command(text: str) -> LocalCommand | None:
         if not REFERENCE.fullmatch(reference):
             raise ConversationError("invalid /approve reference")
         return LocalCommand("approve", reference)
+    if text.startswith("/approve-plan"):
+        digest = text[len("/approve-plan "):] if text.startswith("/approve-plan ") else ""
+        if not PLAN_SHA.fullmatch(digest):
+            raise ConversationError("use /approve-plan <sha256>")
+        return LocalCommand("approve-plan", digest)
     if text.startswith("/revoke "):
         reference = text[8:]
         if not REFERENCE.fullmatch(reference):
@@ -94,6 +100,8 @@ def explicit_remote_confirmation(text: str, pending: dict) -> bool:
         return False
     patterns = {
         "push_branch": r"\bpush\b|\bpubblicazione\s+(?:del\s+)?branch\b",
+        "issue_implementation_plan": (r"\b(?:pubblicazione|pubblicare|aggiornamento|aggiornare|publish|update)\b"
+                                      r".*\b(?:implementation.plan|piano\s+di\s+implementazione)\b"),
         "pr_create": r"\b(?:creazione|creare|crea|create)\s+(?:(?:della|la|una)\s+)?(?:pr|pull\s+request)\b",
         "pr_update": r"\b(?:aggiornamento|aggiornare|aggiorna|update)\s+(?:(?:della|la)\s+)?(?:pr|pull\s+request)\b",
         "pr_draft": (r"\b(?:bozza|draft)\s+(?:(?:della|la)\s+)?(?:pr|pull\s+request)\b"

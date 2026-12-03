@@ -2733,7 +2733,8 @@ def parser() -> argparse.ArgumentParser:
             item.add_argument("--attempt", required=True)
             item.add_argument("--effect", required=True,
                               choices=("push_branch", "pr_create", "pr_update", "pr_draft",
-                                       "issue_label", "issue_create_child", "issue_link_child"))
+                                       "issue_label", "issue_create_child", "issue_link_child",
+                                       "issue_implementation_plan"))
             item.add_argument("--target", required=True)
             item.add_argument("--resource-version", required=True)
         if action in {"authorize", "complete"}:

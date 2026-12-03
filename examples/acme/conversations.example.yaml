@@ -1,0 +1,13 @@
+# Copy to .ai-evo-prj/skills/config/conversations.yaml after installing the
+# Acme catalog and scripts. Adjust the trunk in acme-worktrees.yaml first.
+schema_version: 1
+commands:
+  issue_discussion: acme-cmd-discuss-github-issue
+  issue_supervision: acme-cmd-supervise-github-issue-workflow
+  # project_discussion: acme-cmd-discuss-project # Already in the example catalog; optional.
+supervisor_control_script: scripts/acme-supervisor-github-issue-workflow
+context_probe_protocol: 1
+context_probe_script: scripts/acme-conversation-context
+
+handoffs:
+  implementation_plan: {kind: cmd, name: acme-cmd-report-github-issue-implementation-plan}

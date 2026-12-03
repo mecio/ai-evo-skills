@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "issue", "status", "report", "sources"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "issue": {"type": "integer", "minimum": 1},
+    "status": {"enum": ["ready", "analysis-only", "not-recorded", "inconsistent"]},
+    "report": {"type": "string", "minLength": 1},
+    "sources": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    }
+  }
+}

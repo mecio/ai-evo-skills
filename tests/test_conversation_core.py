@@ -212,7 +212,7 @@ class ConversationCoreTest(unittest.TestCase):
             "schema_version": 1, "assignment_id": "run-001", "status": "active", "events": 1}))
         (run / "001-event.json").write_text(json.dumps({
             "schema_version": 1, "event": {"type": "decision", "decision": {
-                "recipe": "enabu-recipe-04-implement-github-issue"}}}))
+                "recipe": "demo-recipe-04-implement-github-issue"}}}))
         attempt = issue / "attempt-01"
         for stage, name in ((1, "refine"), (2, "analyze"), (3, "breakdown")):
             session = attempt / f"{stage:02d}-{name}-attempt-01"
@@ -834,7 +834,9 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIsNone(parse_command("Puoi fare /take dopo?"))
         self.assertTrue(explicit_opposition("Mi oppongo al cambio"))
         self.assertFalse(explicit_opposition("non so se oppormi"))
-        for text in ("/take please", "/run anything", "/rebase-branch now", "/approve", "/approve "):
+        self.assertEqual("a" * 64, parse_command("/approve-plan " + "a" * 64).argument)
+        for text in ("/take please", "/run anything", "/rebase-branch now", "/approve", "/approve ",
+                     "/approve-plan", "/approve-plan " + "A" * 64):
             with self.subTest(text=text), self.assertRaises(ConversationError):
                 parse_command(text)
 
@@ -1379,6 +1381,26 @@ class ConversationCoreTest(unittest.TestCase):
             channel, "5", "unknown", "messaggio ordinario", "2026-11-30T12:00:00Z")))
         self.assertIn("issues/51", service.handle(message(3, "Autorizzo la creazione della issue"))[0].text)
         self.assertEqual(1, fake.writes)
+
+    def test_implementation_plan_effect_is_scoped_and_requires_explicit_confirmation(self) -> None:
+        (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
+        gate = RemoteEffectGate(self.root.parent, self.root, 42)
+        version = "a" * 64
+        target = "owner/repo:issue/42/implementation-plan"
+        with patch("ai_evo_skills.remote_effects.require_operation", return_value=None) as delegation:
+            with self.assertRaisesRegex(ConversationError, "another issue"):
+                gate.request("attempt-01", "issue_implementation_plan",
+                             "owner/repo:issue/43/implementation-plan", version)
+            with self.assertRaisesRegex(ConversationError, "coordinates"):
+                gate.request("attempt-01", "issue_implementation_plan",
+                             "owner/repo:issue/42/body", version)
+            request = gate.request("attempt-01", "issue_implementation_plan", target, version)
+        delegation.assert_not_called()
+        self.assertEqual("pending", request["status"])
+        self.assertTrue(explicit_remote_confirmation(
+            "Autorizzo la pubblicazione del piano di implementazione per issue #42 attempt-01", request))
+        self.assertFalse(explicit_remote_confirmation("Autorizzo issue #42 attempt-01", request))
 
     def test_autopilot_push_still_has_single_use_resource_guard(self) -> None:
         (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({

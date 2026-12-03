@@ -5,12 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from ai_evo_skills.conversation_models import ChannelRef, ConversationError, InboundMessage
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_router import parse_command
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
-from ai_evo_skills.conversation_skill_catalog import project_skill_names
+from ai_evo_skills.conversation_skill_catalog import project_handoff_skill, project_skill_names
 from ai_evo_skills.discord_channel import discord_command_text
 
 
@@ -112,8 +113,12 @@ class ConversationSkillCatalogTest(unittest.TestCase):
 
     def test_direct_skill_invocation_uses_bound_issue_and_relays_output(self) -> None:
         self.add_skill("catalog/recipes", "demo-recipe-resume-work", "recipe")
-        self.add_skill("catalog/recipes", "enabu-recipe-report-github-issue-implementation-plan", "recipe")
+        self.add_skill("catalog/recipes", "demo-recipe-report-plan", "recipe")
         self.add_skill("catalog/commands", "demo-cmd-check-work", "command")
+        index = self.skills / "config/conversations.yaml"
+        index.parent.mkdir()
+        index.write_text("schema_version: 1\nhandoffs:\n"
+                         "  implementation_plan: {kind: recipe, name: demo-recipe-report-plan}\n")
         worklog = self.project / ".ai-evo-work"
         issue = worklog / "issue-42"
         issue.mkdir(parents=True)
@@ -139,6 +144,12 @@ class ConversationSkillCatalogTest(unittest.TestCase):
             def invoke_skill(self, turn_id, name, kind, issue_number, adapter, artifacts,
                              *, project_root, on_start, on_finish):
                 self.calls.append((name, kind, issue_number, adapter, project_root))
+                if name == "demo-recipe-report-plan":
+                    return {"name": name, "kind": kind, "output": json.dumps({
+                        "issue": issue_number, "attempt": 2, "plan_sha256": "a" * 64,
+                        "status": "progress-unavailable", "reason": "epic progress missing",
+                        "markdown": "# Canonical plan",
+                        "validation": {"status": "required", "message": "Approval needed"}})}
                 return {"name": name, "kind": kind, "output": f"Output for issue {issue_number}"}
 
         agent = Agent()
@@ -163,8 +174,11 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.assertEqual("plan-info", parse_command(discord_command_text("!plan-info")).name)
         report = send("msg-plan", "!plan-info")
         self.assertEqual("workflow_result", report.kind)
-        self.assertIn("Output for issue 42", report.text)
-        self.assertEqual(("enabu-recipe-report-github-issue-implementation-plan", "recipe", 42,
+        self.assertIn("Validation: required — Approval needed", report.text)
+        self.assertIn("Report: progress-unavailable — epic progress missing", report.text)
+        self.assertIn("# Canonical plan", report.text)
+        self.assertIn("!approve-plan " + "a" * 64, report.text)
+        self.assertEqual(("demo-recipe-report-plan", "recipe", 42,
                           "codex", self.project), agent.calls[1])
         command = send("msg-2", "!demo-cmd-check-work")
         self.assertEqual("workflow_result", command.kind)
@@ -175,6 +189,36 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         unknown = send("msg-4", "!demo-recipe-unknown-work")
         self.assertEqual("error", unknown.kind)
         self.assertIn("Project skill not found", unknown.text)
+        index.write_text("schema_version: 1\nhandoffs:\n"
+                         "  implementation_plan: {kind: cmd, name: demo-cmd-check-work}\n")
+        self.add_skill("catalog/recipes", "demo-cmd-check-work", "recipe")
+        self.assertEqual(("cmd", "demo-cmd-check-work"),
+                         project_handoff_skill(self.project, "implementation_plan"))
+        mapped_command = send("msg-5", "!plan-info")
+        self.assertEqual("workflow_result", mapped_command.kind)
+        self.assertEqual(("demo-cmd-check-work", "cmd", 42, "codex", self.project), agent.calls[3])
+        index.write_text("schema_version: 1\nhandoffs:\n"
+                         "  plan_validation: {kind: local-script, path: scripts/demo-plan, protocol: 1}\n")
+        with patch("ai_evo_skills.conversation_service.validate_plan",
+                   return_value={"issue": 42, "attempt": 2, "plan_sha256": "a" * 64,
+                                 "already_approved": False}) as validate:
+            denied = send("msg-6", "!approve-plan " + "a" * 64, user="user-2")
+            self.assertEqual("error", denied.kind)
+            approved = send("msg-7", "!approve-plan " + "a" * 64)
+            self.assertEqual("command_result", approved.kind)
+            self.assertIn("Plan approved", approved.text)
+            self.assertIn("!run", approved.text)
+            validate.assert_called_once_with(self.project, self.project, 42, "a" * 64, "alice")
+            replay = send("msg-7", "!approve-plan " + "a" * 64)
+            self.assertEqual(approved.text, replay.text)
+            validate.assert_called_once()
+
+    def test_missing_handoff_mapping_fails_closed(self) -> None:
+        index = self.skills / "config/conversations.yaml"
+        index.parent.mkdir()
+        index.write_text("schema_version: 1\n")
+        with self.assertRaisesRegex(ConversationError, "project handoff is not configured"):
+            project_handoff_skill(self.project, "implementation_plan")
 
 
 if __name__ == "__main__":

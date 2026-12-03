@@ -4,6 +4,7 @@ import hashlib
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,6 +16,9 @@ from pathlib import Path
 import test_cli as fixtures
 import jsonschema
 import yaml
+from ai_evo_skills.conversation_context import ConversationContexts
+from ai_evo_skills.conversation_setup import _catalog_commands
+from ai_evo_skills.conversation_skill_catalog import project_handoff_skill
 
 
 EXAMPLE = fixtures.ENGINE / "examples/acme"
@@ -32,6 +36,63 @@ def load_extensionless(name: str, path: Path):
 
 
 class AcmeWorkflowCatalogTest(unittest.TestCase):
+    def test_conversation_starter_maps_existing_catalog_roles(self) -> None:
+        index = yaml.safe_load((EXAMPLE / "conversations.example.yaml").read_text())
+        self.assertEqual(1, index["schema_version"])
+        for name in index["commands"].values():
+            self.assertTrue((CATALOG / "commands" / name / "SKILL.md").is_file(), name)
+        self.assertTrue((EXAMPLE / index["supervisor_control_script"]).is_file())
+        self.assertEqual(1, index["context_probe_protocol"])
+        probe = EXAMPLE / index["context_probe_script"]
+        self.assertTrue(probe.is_file())
+        self.assertTrue(os.access(probe, os.X_OK))
+        handoff = index["handoffs"]["implementation_plan"]
+        self.assertEqual("cmd", handoff["kind"])
+        self.assertTrue((CATALOG / "commands" / handoff["name"] / "SKILL.md").is_file())
+
+    def test_conversation_probe_requires_primary_configured_trunk_and_explicit_issue_choice(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            project = base / "project"
+            project.mkdir()
+            subprocess.run(("git", "init", "-q", "-b", "main", str(project)), check=True)
+            subprocess.run(("git", "-C", str(project), "-c", "user.name=Test",
+                            "-c", "user.email=test@example.test", "commit", "-q",
+                            "--allow-empty", "-m", "initial"), check=True)
+            catalog = base / "catalog"
+            shutil.copytree(SCRIPTS, catalog / "scripts")
+            shutil.copytree(CATALOG, catalog / "skills/catalog")
+            config = catalog / "skills/config"
+            config.mkdir(parents=True)
+            (config / "acme-worktrees.yaml").write_text("current_trunk: main\n")
+            (config / "conversations.yaml").write_text((EXAMPLE / "conversations.example.yaml").read_text())
+            worklog = base / "worklog"
+            issue = worklog / "issue-42"
+            issue.mkdir(parents=True)
+            (issue / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["dev"]}))
+            (project / ".ai-evo-prj").symlink_to(catalog, target_is_directory=True)
+            (project / ".ai-evo-work").symlink_to(worklog, target_is_directory=True)
+            self.assertEqual(("acme-cmd-discuss-github-issue",
+                              "acme-cmd-supervise-github-issue-workflow",
+                              "scripts/acme-supervisor-github-issue-workflow"),
+                             _catalog_commands(project))
+            self.assertEqual(("cmd", "acme-cmd-report-github-issue-implementation-plan"),
+                             project_handoff_skill(project, "implementation_plan"))
+            contexts = ConversationContexts(project, worklog)
+            self.assertEqual([{"context_id": "primary", "trunk_ref": "refs/heads/main",
+                               "coordinator_root": str(project)}], contexts.candidates())
+            self.assertEqual("none", contexts.evidence(42)["status"])
+            self.assertIsNone(contexts.bound_issue(42))
+            contexts.choose_issue(42, "primary", "dev", "cli")
+            self.assertEqual(str(project), contexts.bound_issue(42)["coordinator_root"])
+            subprocess.run(("git", "-C", str(project), "checkout", "-q", "-b", "feature"), check=True)
+            self.assertEqual([], contexts.candidates())
+            subprocess.run(("git", "-C", str(project), "checkout", "-q", "main"), check=True)
+            self.assertEqual(str(project), contexts.bound_issue(42)["coordinator_root"])
+            subprocess.run(("git", "-C", str(project), "checkout", "-q", "--detach"), check=True)
+            self.assertEqual([], contexts.candidates())
+
     def test_catalog_validates_and_syncs_with_scripts_and_capabilities(self) -> None:
         case = fixtures.CliIntegrationTest()
         temporary, root = case.repository()
@@ -47,6 +108,11 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
             for arguments in (("catalog", "validate"), ("workspace", "publish", "--dry-run"), ("workspace", "publish",)):
                 result = case.run_cli(root, *arguments)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            plan_info = case.run_cli(root, "runtime", "command", "plan",
+                                     "acme-cmd-report-github-issue-implementation-plan",
+                                     "--adapter", "codex", "--conversation-origin", "--input", "issue=42")
+            self.assertEqual(0, plan_info.returncode, plan_info.stderr)
+            self.assertEqual("delegated", json.loads(plan_info.stdout)["application"]["mode"])
             delegated = case.run_cli(
                 root, "runtime", "recipe", "plan", "acme-recipe-00-design-github-issue", "--adapter", "codex",
                 "--input", "command_executor=claude", "--input", "problem_description=Test delegation",

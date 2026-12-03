@@ -75,7 +75,7 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ConversationSetupError(f"cannot read catalog conversation index: {index}: {exc}") from exc
     required = {"schema_version", "commands", "supervisor_control_script"}
-    optional = {"context_probe_script", "context_probe_protocol"}
+    optional = {"context_probe_script", "context_probe_protocol", "handoffs"}
     if (not isinstance(value, dict) or not required <= set(value)
             or set(value) - required - optional
             or ("context_probe_script" in value) != ("context_probe_protocol" in value)
@@ -97,6 +97,34 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
         skill = commands / name / "SKILL.md"
         if skill.is_symlink() or not skill.is_file():
             raise ConversationSetupError(f"catalog command for {role} is missing: {skill}")
+    handoffs = value.get("handoffs", {})
+    if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation"}:
+        raise ConversationSetupError(f"invalid catalog handoff mapping in {index}")
+    for role, entry in handoffs.items():
+        if role == "plan_validation":
+            if (not isinstance(entry, dict) or set(entry) != {"kind", "path", "protocol"}
+                    or entry.get("kind") != "local-script" or type(entry.get("protocol")) is not int
+                    or entry["protocol"] != 1 or not isinstance(entry.get("path"), str)
+                    or not re.fullmatch(r"scripts/[A-Za-z0-9_.-]+", entry["path"])):
+                raise ConversationSetupError("invalid catalog handoff mapping for plan_validation")
+            target = project / ".ai-evo-prj" / entry["path"]
+            scripts = project / ".ai-evo-prj/scripts"
+            if (scripts.is_symlink() or target.is_symlink() or not target.is_file()
+                    or not stat.S_ISREG(target.stat().st_mode) or not os.access(target, os.X_OK)
+                    or target.resolve().parent != scripts.resolve()):
+                raise ConversationSetupError("catalog handoff for plan_validation is missing or unsafe")
+            continue
+        if not isinstance(entry, dict) or set(entry) != {"kind", "name"}:
+            raise ConversationSetupError(f"invalid catalog handoff mapping for {role}")
+        kind, name = entry["kind"], entry["name"]
+        if (not isinstance(kind, str) or kind not in {"recipe", "cmd"}
+                or not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{2,127}", name)):
+            raise ConversationSetupError(f"invalid catalog handoff mapping for {role}")
+        collections = ("catalog/recipes", "custom/recipes") if kind == "recipe" else ("catalog/commands",)
+        if not any((not (catalog / collection / name / "SKILL.md").is_symlink()
+                    and (catalog / collection / name / "SKILL.md").is_file())
+                   for collection in collections):
+            raise ConversationSetupError(f"catalog handoff for {role} is missing: {name}")
     skill = commands / chat / "SKILL.md"
     try:
         body = skill.read_text(encoding="utf-8")

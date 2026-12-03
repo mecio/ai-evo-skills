@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Conservative protocol-1 context probe for the Acme conversation bridge.
+
+Only the primary checkout on the configured current trunk is eligible. The
+probe never guesses an issue's context from worklogs; an Assignee selects it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from lib.acme_script_common import load_simple_yaml
+
+
+CATALOG = Path(__file__).resolve().parent.parent
+CONFIG = CATALOG / "skills/config/acme-worktrees.yaml"
+LOCAL_CONFIG = CATALOG / "acme-worktrees.local.yaml"
+
+
+def git(root: Path, *arguments: str, allow_failure: bool = False) -> str:
+    result = subprocess.run(("git", "-C", str(root), *arguments), capture_output=True,
+                            text=True, timeout=15, check=False)
+    if result.returncode and not allow_failure:
+        raise ValueError("cannot inspect Git checkout")
+    return result.stdout.strip()
+
+
+def common_dir(root: Path) -> Path:
+    return Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(strict=True)
+
+
+def trunk_ref() -> str:
+    config = load_simple_yaml(CONFIG)
+    if LOCAL_CONFIG.is_file():
+        config.update(load_simple_yaml(LOCAL_CONFIG))
+    trunk = config.get("current_trunk")
+    if not isinstance(trunk, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", trunk):
+        raise ValueError("current_trunk must name a Git branch")
+    return f"refs/heads/{trunk}"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    operations = parser.add_subparsers(dest="operation", required=True)
+    checkout = operations.add_parser("checkout")
+    checkout.add_argument("--repository-root", type=Path, required=True)
+    checkout.add_argument("--candidate", type=Path, required=True)
+    evidence = operations.add_parser("evidence")
+    evidence.add_argument("--repository-root", type=Path, required=True)
+    evidence.add_argument("--kind", choices=("issue",), required=True)
+    evidence.add_argument("--issue", type=int, required=True)
+    args = parser.parse_args()
+
+    root = args.repository_root.resolve(strict=True)
+    if Path(git(root, "rev-parse", "--show-toplevel")).resolve(strict=True) != root:
+        raise ValueError("repository root is not a Git checkout root")
+    shared = common_dir(root)
+    base = {"schema_version": 1, "repository_common_dir": str(shared)}
+
+    if args.operation == "evidence":
+        if args.issue < 1:
+            raise ValueError("issue number must be positive")
+        result = {**base, "operation": "evidence", "status": "none",
+                  "reason": "explicit_context_required", "attempt_resolution": "absent",
+                  "subject": {"kind": "issue", "issue": args.issue,
+                              "attempt": None, "session": None},
+                  "selected": None, "sources": []}
+    else:
+        candidate = args.candidate.resolve(strict=True)
+        eligible = candidate == root and common_dir(candidate) == shared
+        if eligible:
+            git_dir = Path(git(candidate, "rev-parse", "--path-format=absolute", "--git-dir")).resolve(strict=True)
+            head = git(candidate, "symbolic-ref", "-q", "HEAD", allow_failure=True) if git_dir == shared else ""
+            eligible = git_dir == shared and head == trunk_ref()
+        else:
+            head = ""
+        result = {**base, "operation": "checkout", "status": "eligible" if eligible else "ineligible",
+                  "reason": None if eligible else "not_primary_trunk_checkout",
+                  "candidate": ({"root": str(candidate), "common_dir": str(shared),
+                                 "context_id": "primary", "trunk_ref": head,
+                                 "head_ref": head, "is_subworktree": False} if eligible else None)}
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"context probe: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc

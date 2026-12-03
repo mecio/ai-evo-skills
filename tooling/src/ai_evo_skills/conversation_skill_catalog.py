@@ -68,3 +68,25 @@ def project_skill_names(project: Path, kind: str, query: str | None = None) -> l
                 raise ConversationError(f"duplicate project skill name: {entry.name}")
             names.add(entry.name)
     return sorted(name for name in names if query is None or query.casefold() in name.casefold())
+
+
+def project_handoff_skill(project: Path, role: str) -> tuple[str, str]:
+    """Resolve a bridge handoff from the project-owned conversation index."""
+    index = project / ".ai-evo-prj" / "skills" / "config" / "conversations.yaml"
+    try:
+        if index.is_symlink() or not index.is_file() or index.stat().st_size > 64 * 1024:
+            raise ConversationError("project conversation index is missing or unsafe")
+        value = load_strict_yaml(index.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ConversationError("cannot read project conversation index") from exc
+    mapping = value.get("handoffs") if isinstance(value, dict) else None
+    entry = mapping.get(role) if isinstance(mapping, dict) else None
+    if not isinstance(entry, dict) or set(entry) != {"kind", "name"}:
+        raise ConversationError(f"project handoff is not configured: {role}")
+    kind, name = entry["kind"], entry["name"]
+    if (not isinstance(kind, str) or kind not in {"recipe", "cmd"} or not isinstance(name, str)
+            or not re.fullmatch(r"[a-z][a-z0-9-]{2,127}", name)):
+        raise ConversationError(f"invalid project handoff: {role}")
+    if name not in project_skill_names(project, kind, name):
+        raise ConversationError(f"project handoff skill is missing: {name}")
+    return kind, name

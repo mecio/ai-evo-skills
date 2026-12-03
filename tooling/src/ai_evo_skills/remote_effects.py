@@ -18,6 +18,7 @@ from .conversation_store import IssueConversationStore, _private_directory, _rea
 EFFECTS = frozenset({
     "push_branch", "pr_create", "pr_update", "pr_draft",
     "issue_label", "issue_create_child", "issue_link_child",
+    "issue_implementation_plan",
 })
 ATTEMPT = re.compile(r"attempt-(?:0*[1-9][0-9]*)\Z")
 VERSION = re.compile(r"[0-9a-f]{64}\Z")
@@ -27,10 +28,12 @@ PR_CREATE_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:pr/head/[A-Za-z0
 ISSUE_LABEL_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/labels/epic\Z")
 ISSUE_CREATE_CHILD_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/children/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 ISSUE_LINK_CHILD_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/sub_issue/[1-9][0-9]*\Z")
+ISSUE_IMPLEMENTATION_PLAN_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/implementation-plan\Z")
 TARGETS = {"push_branch": PUSH_TARGET, "pr_create": PR_CREATE_TARGET,
            "pr_update": PR_EXISTING_TARGET, "pr_draft": PR_EXISTING_TARGET,
            "issue_label": ISSUE_LABEL_TARGET, "issue_create_child": ISSUE_CREATE_CHILD_TARGET,
-           "issue_link_child": ISSUE_LINK_CHILD_TARGET}
+           "issue_link_child": ISSUE_LINK_CHILD_TARGET,
+           "issue_implementation_plan": ISSUE_IMPLEMENTATION_PLAN_TARGET}
 
 
 def _now() -> datetime:
@@ -73,7 +76,8 @@ class RemoteEffectGate:
                 or not TARGETS[effect].fullmatch(target)
                 or ".." in target or "//" in target):
             raise ConversationError("invalid remote effect coordinates")
-        if effect in {"issue_label", "issue_create_child", "issue_link_child"}:
+        if effect in {"issue_label", "issue_create_child", "issue_link_child",
+                      "issue_implementation_plan"}:
             match = TARGETS[effect].fullmatch(target)
             if match is None or int(match.group(1)) != self.issue:
                 raise ConversationError("remote effect targets another issue")
@@ -150,12 +154,13 @@ class RemoteEffectGate:
                 *, now: datetime | None = None) -> dict[str, Any]:
         self._check(attempt, effect, target, resource_version)
         autopilot_allowed = False
-        try:
-            require_operation(self.project_root, self.issue, attempt, effect, self.issue)
-        except (AutopilotDenied, ValueError):
-            pass
-        else:
-            autopilot_allowed = True
+        if effect != "issue_implementation_plan":
+            try:
+                require_operation(self.project_root, self.issue, attempt, effect, self.issue)
+            except (AutopilotDenied, ValueError):
+                pass
+            else:
+                autopilot_allowed = True
         now = now or _now()
         coordinates = (attempt, effect, target, resource_version)
         with self.store.locked():

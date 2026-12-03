@@ -212,7 +212,7 @@ def station_progress(issue_root: Path, issue: int, language: str) -> str:
             recipe = event.get("recipe")
             if event.get("type") == "decision" and isinstance(event.get("decision"), dict):
                 recipe = event["decision"].get("recipe")
-            match = re.match(r"enabu-recipe-(0[0-8])-", recipe) if isinstance(recipe, str) else None
+            match = re.match(r"[a-z][a-z0-9-]*-recipe-(0[0-8])-", recipe) if isinstance(recipe, str) else None
             if match:
                 current = int(match.group(1))
                 if event.get("type") != "recipe-result" or event.get("status") != "succeeded":
