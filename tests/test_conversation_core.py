@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+import re
 import sys
 import subprocess
 import tempfile
@@ -21,7 +22,7 @@ from ai_evo_skills.conversation_router import explicit_opposition, explicit_remo
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
 from ai_evo_skills.conversation_activity_status import workflow_status
-from ai_evo_skills.conversation_progress import detailed_progress
+from ai_evo_skills.conversation_progress import detailed_progress, station_progress
 from ai_evo_skills.conversation_model_routing import ModelRouting, default_value
 from ai_evo_skills.conversation_language import translate
 from ai_evo_skills.conversation_crypto import encrypt_identities, decrypt_identities
@@ -174,6 +175,51 @@ class ConversationCoreTest(unittest.TestCase):
                                              "started_at": NOW.isoformat()}, "en")
         self.assertIn(f"Turn process: active (PID {os.getpid()})", live)
 
+    def test_station_progress_uses_current_attempt_and_goal(self) -> None:
+        issue = self.root / "issue-42"
+        run = issue / "supervisor/runs/run-001"
+        run.mkdir(parents=True)
+        state = {"schema_version": 1, "issue": 42, "current_assignment": "run-001",
+                 "status": "active", "profile": "supervised-draft-prs"}
+        (issue / "supervisor/state.json").write_text(json.dumps(state))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-001",
+            "status": "active", "profile": "supervised-draft-prs"}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-001", "status": "active", "events": 1}))
+        (run / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "event": {"type": "decision", "decision": {
+                "recipe": "enabu-recipe-04-implement-github-issue"}}}))
+        attempt = issue / "attempt-01"
+        for stage, name in ((1, "refine"), (2, "analyze"), (3, "breakdown")):
+            session = attempt / f"{stage:02d}-{name}-attempt-01"
+            session.mkdir(parents=True)
+            (session / "session.json").write_text(json.dumps({
+                "schema_version": 1, "session_name": f"issue-42/attempt-01/{session.name}",
+                "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
+            if stage == 3:
+                (session / "issue-42-breakdown.json").write_text(json.dumps({
+                    "schema_version": 1, "mode": "single"}))
+        result = station_progress(issue, 42, "it")
+        self.assertIn("PR draft (08)", result)
+        self.assertIn("[███░░░░] 3/7 (43%)", result)
+        self.assertIn("00·", result)
+        self.assertIn("04▶", result)
+        self.assertIn("06·", result)
+        stale = attempt / "07-push-attempt-01"
+        stale.mkdir()
+        (stale / "session.json").write_text(json.dumps({
+            "schema_version": 1, "session_name": "issue-42/attempt-01/07-push-attempt-01",
+            "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
+        self.assertIn("[███░░░░] 3/7", station_progress(issue, 42, "it"))
+        state["profile"] = "supervised-branch-only"
+        (issue / "supervisor/state.json").write_text(json.dumps(state))
+        assignment = json.loads((run / "assignment.json").read_text())
+        assignment["profile"] = "supervised-branch-only"
+        (run / "assignment.json").write_text(json.dumps(assignment))
+        self.assertIn("[███░░░] 3/6 (50%)", station_progress(issue, 42, "en"))
+        self.assertNotIn("08", station_progress(issue, 42, "en"))
+
     def test_workflow_status_explains_interrupted_supervisor_and_timeout(self) -> None:
         issue_root = self.root / "issue-42"
         activity = issue_root / "activity/events.jsonl"
@@ -251,6 +297,8 @@ class ConversationCoreTest(unittest.TestCase):
 
         self.assertEqual("progress", parse_command(discord_command_text("!progress")).name)
         self.assertEqual("command_result", send("initial-progress", "!progress").kind)
+        self.assertEqual("progressbar", parse_command(discord_command_text("!progressbar")).name)
+        self.assertEqual("command_result", send("initial-progressbar", "!progressbar").kind)
         self.assertEqual("queue", parse_command(discord_command_text("!queue")).name)
         queue_reply = service.handle(binding, InboundMessage(
             channel, "queue-with-snapshot", "user-1", "/queue", NOW.isoformat()),
@@ -992,18 +1040,20 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("`!rebase-branch` — Resume", help_text)
         self.assertIn("`!resume` — Resume", help_text)
         self.assertIn("`!progress` — Show the run", help_text)
+        self.assertIn("`!progressbar` — Estimate completed stations", help_text)
         self.assertIn("`!queue` — Show waiting Discord messages", help_text)
         self.assertNotIn("!new-issue", help_text)
         from ai_evo_skills.conversation_help import ISSUE_COMMAND_ORDER
         self.assertEqual(set(COMMAND_HELP) - {"new-issue"}, set(ISSUE_COMMAND_ORDER))
         for name in ISSUE_COMMAND_ORDER:
-            self.assertEqual(1, help_text.count(f"`!{name}"))
+            self.assertEqual(1, len(re.findall(rf"`!{name}(?:`| )", help_text)))
         self.assertEqual("Lingua impostata su it per questa conversazione.",
                          send("msg-language", "/language it")[0].text)
         italian_help = send("msg-help-it", "/help")[0].text
         self.assertIn("Comandi della issue:", italian_help)
         self.assertIn("`!queue` — Mostra messaggi Discord in attesa", italian_help)
         self.assertIn("`!progress` — Mostra run", italian_help)
+        self.assertIn("`!progressbar` — Stima le stazioni", italian_help)
         self.assertIn("IA del dialogo: codex", send("msg-status-it", "/status")[0].text)
         self.assertEqual("Usa /language en oppure /language it.",
                          send("msg-language-invalid", "/language fr")[0].text)

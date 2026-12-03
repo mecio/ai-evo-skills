@@ -31,7 +31,7 @@ from .conversation_skill_catalog import project_skill_names
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
-from .conversation_progress import _turn_process, detailed_progress
+from .conversation_progress import _turn_process, detailed_progress, station_progress
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
@@ -661,9 +661,9 @@ class ConversationService:
             return [self._reply(message, previous["kind"], previous["content"])]
 
         try:
-            if inquiry_only and message.text not in {"/status", "/progress", "/queue"} and parse_command(message.text) is not None:
+            if inquiry_only and message.text not in {"/status", "/progress", "/progressbar", "/queue"} and parse_command(message.text) is not None:
                 result = self._reply(message, "error", "Questo turno risponde solo a domande sul lavoro in corso.")
-            elif (message.text not in {"/status", "/progress", "/queue", "/stop", "/oppose", "/help"}
+            elif (message.text not in {"/status", "/progress", "/progressbar", "/queue", "/stop", "/oppose", "/help"}
                     and not message.text.endswith(" --help")
                     and not message.text.startswith("/autopilot")
                     and not message.text.startswith("/language")
@@ -800,6 +800,9 @@ class ConversationService:
         if command and command.name == "progress":
             return self._reply(message, "command_result", detailed_progress(
                 store.issue_root, binding.issue, store.snapshot()["active_work"], message.language))
+        if command and command.name == "progressbar":
+            return self._reply(message, "command_result", station_progress(
+                store.issue_root, binding.issue, message.language))
         if command and command.name == "queue":
             state = store.snapshot()
             active = state["active_work"]

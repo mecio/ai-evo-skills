@@ -452,7 +452,7 @@ class DiscordGatewayBridge:
                                             queue_snapshot=self.queue_snapshot(raw["channel_id"]))
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The ordered worker retries without skipping older messages.
-            elif (command_text in {"/status", "/progress", "/oppose", "/help", "/context",
+            elif (command_text in {"/status", "/progress", "/progressbar", "/oppose", "/help", "/context",
                                    "/language en", "/language it"}
                   or command_text.startswith("/context ")
                   or command_text.startswith("/autopilot")

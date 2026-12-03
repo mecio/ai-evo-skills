@@ -131,3 +131,110 @@ def detailed_progress(issue_root: Path, issue: int, active_work: dict | None,
     lines.append("- " + ("Worker and current Git state: not verified by these records." if english else
                          "Worker e stato Git attuale: non verificati da questi record."))
     return "\n".join(lines)
+
+
+def station_progress(issue_root: Path, issue: int, language: str) -> str:
+    """Estimate station coverage from the current attempt's completed sessions."""
+    english = language == "en"
+    title = f"Issue #{issue} — {'station progress' if english else 'avanzamento per stazioni'}"
+    unavailable = "local records unavailable" if english else "record locali non disponibili"
+    if issue_root.is_symlink() or (issue_root / "supervisor").is_symlink():
+        return f"{title}: {unavailable}."
+    supervisor = issue_root / "supervisor"
+    state = _small_object(supervisor / "state.json")
+    if not state or state.get("schema_version") != 1 or state.get("issue") != issue:
+        return f"{title}: " + ("no supervisor goal recorded." if english else "nessun obiettivo del supervisor registrato.")
+    profile = state.get("profile")
+    if profile not in {"supervised-branch-only", "supervised-draft-prs"}:
+        return f"{title}: " + ("select supervised-branch-only or supervised-draft-prs to set a target."
+                               if english else "seleziona supervised-branch-only o supervised-draft-prs per fissare l'obiettivo.")
+    target = 7 if profile == "supervised-branch-only" else 8
+    run_id = state.get("current_assignment")
+    if ((supervisor / "runs").is_symlink() or not isinstance(run_id, str)
+            or re.fullmatch(r"run-[0-9]{3,}", run_id) is None):
+        return f"{title}: {unavailable}."
+    run_root = supervisor / "runs" / run_id
+    if run_root.is_symlink():
+        return f"{title}: {unavailable}."
+    assignment = _small_object(run_root / "assignment.json")
+    run = _small_object(run_root / "run.json")
+    if (not assignment or not run or assignment.get("schema_version") != 1
+            or assignment.get("issue") != issue or assignment.get("assignment_id") != run_id
+            or assignment.get("profile") != profile or assignment.get("status") != state.get("status")
+            or run.get("schema_version") != 1 or run.get("assignment_id") != run_id
+            or run.get("status") != state.get("status")):
+        return f"{title}: {unavailable}."
+    try:
+        attempts = sorted((entry for entry in issue_root.iterdir()
+                           if entry.is_dir() and not entry.is_symlink()
+                           and re.fullmatch(r"attempt-[0-9]{2,}", entry.name)),
+                          key=lambda entry: int(entry.name[8:]))
+    except OSError:
+        attempts = []
+    if not attempts:
+        return f"{title}: " + ("no workflow attempt recorded." if english else "nessun tentativo di workflow registrato.")
+    attempt = attempts[-1]
+    completed: set[int] = set()
+    mode = None
+    try:
+        sessions = (entry for entry in attempt.iterdir() if entry.is_dir() and not entry.is_symlink())
+        for entry in sessions:
+            match = re.match(r"(0[0-8])-[a-z0-9-]+-attempt-[0-9]{2,}\Z", entry.name)
+            if not match:
+                continue
+            stage = int(match.group(1))
+            session = _small_object(entry / "session.json")
+            if (not session or session.get("schema_version") != 1
+                    or session.get("session_name") != f"issue-{issue}/{attempt.name}/{entry.name}"
+                    or session.get("status") != "completed"):
+                continue
+            entries = session.get("entries")
+            if (isinstance(entries, list) and entries and isinstance(entries[-1], dict)
+                    and entries[-1].get("complete") is True
+                    and entries[-1].get("outcome") == "succeeded"):
+                completed.add(stage)
+                if stage == 3:
+                    breakdown = _small_object(entry / f"issue-{issue}-breakdown.json")
+                    if breakdown and breakdown.get("schema_version") == 1:
+                        mode = breakdown.get("mode")
+    except OSError:
+        return f"{title}: {unavailable}."
+    # A new correction or review can invalidate later receipts. The latest
+    # supervisor decision is the current upper bound while the run is open.
+    current = None
+    event_count = run.get("events")
+    if type(event_count) is int and 0 < event_count <= 999 and state.get("status") != "completed":
+        for number in range(event_count, 0, -1):
+            receipt = _small_object(run_root / f"{number:03d}-event.json")
+            event = receipt.get("event") if receipt and receipt.get("schema_version") == 1 else None
+            if not isinstance(event, dict):
+                continue
+            recipe = event.get("recipe")
+            if event.get("type") == "decision" and isinstance(event.get("decision"), dict):
+                recipe = event["decision"].get("recipe")
+            match = re.match(r"enabu-recipe-(0[0-8])-", recipe) if isinstance(recipe, str) else None
+            if match:
+                current = int(match.group(1))
+                if event.get("type") != "recipe-result" or event.get("status") != "succeeded":
+                    completed = {stage for stage in completed if stage < current}
+                break
+    skipped = set()
+    if 0 not in completed and ((current is not None and current > 0) or any(stage > 0 for stage in completed)):
+        skipped.add(0)  # Existing issue: no pre-issue design session.
+    if mode == "single":
+        skipped.add(6)  # Stage 06 prepares or verifies an epic stack.
+    applicable = [stage for stage in range(target + 1) if stage not in skipped]
+    done = sum(stage in completed for stage in applicable)
+    width = len(applicable)
+    bar = "█" * done + "░" * (width - done)
+    goal = "published branch" if target == 7 and english else "branch pubblicato" if target == 7 else "draft PRs" if english else "PR draft"
+    labels = []
+    for stage in range(target + 1):
+        symbol = "✓" if stage in completed and stage not in skipped else "·" if stage in skipped else "▶" if stage == current else "○"
+        labels.append(f"{stage:02d}{symbol}")
+    line = f"{title}: {goal} (07)" if target == 7 else f"{title}: {goal} (08)"
+    line += f"\n[{bar}] {done}/{width} ({round(done * 100 / width)}%)"
+    line += "\n" + "  ".join(labels)
+    line += "\n" + ("✓ completed · skipped ▶ current ○ pending. Station count only; not a time estimate."
+                    if english else "✓ completata · saltata ▶ corrente ○ da fare. Conteggio delle stazioni, non stima del tempo.")
+    return line

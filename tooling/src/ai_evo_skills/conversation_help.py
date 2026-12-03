@@ -8,6 +8,7 @@ COMMAND_HELP = {
     "autopilot": ("enable|disable|status", "Registra o revoca il consenso, oppure mostra lo stato. enable non avvia il lavoro: il successivo run sceglie l'obiettivo. Solo l'Assignee titolare può modificare il consenso.", "Record or revoke consent, or show status. enable does not start work: the next run selects the goal. Only the owning Assignee can change consent.", "enable"),
     "status": ("", "Mostra conversazione, activity e ultimo supervisor, inclusi interruzione e timeout registrati.", "Show conversation, activity and latest supervisor state, including recorded interruption and timeout.", ""),
     "progress": ("", "Mostra run, recipe, ultimo evento del supervisor, checkpoint e processo del turno verificato dai record locali. Non avvia lavoro.", "Show the run, recipe, latest supervisor event, checkpoint and turn process verified from local records. Does not start work.", ""),
+    "progressbar": ("", "Stima le stazioni completate verso il branch pubblicato (07) o le draft PR (08), in base al profilo del supervisor. Conta le stazioni, non il tempo residuo.", "Estimate completed stations toward a published branch (07) or draft PRs (08), using the supervisor profile. Counts stations, not remaining time.", ""),
     "queue": ("", "Mostra messaggi Discord in attesa, richieste di titolarità e turni AI attivi. Il bridge attuale non crea sub agent.", "Show waiting Discord messages, ownership requests and active AI turns. The current bridge does not create subagents.", ""),
     "context": ("[id]", "Elenca i contesti o seleziona quello della issue. Solo l'Assignee titolare può selezionarlo; un conflitto nelle evidenze richiede riconciliazione.", "List contexts or select the issue context. Only the owning Assignee may select it; conflicting evidence needs reconciliation.", ""),
     "take": ("", "Chiede il controllo della conversazione. Il titolare può opporsi entro 10 secondi; il lavoro attivo termina prima del passaggio.", "Request conversation ownership. The owner has 10 seconds to oppose; active work finishes before handoff.", ""),
@@ -31,7 +32,7 @@ def command_help(name: str, *, language: str, prefix: str) -> str:
 
 
 ISSUE_COMMAND_ORDER = (
-    "status", "progress", "queue", "context", "run", "resume", "rebase-branch",
+    "status", "progress", "progressbar", "queue", "context", "run", "resume", "rebase-branch",
     "skill", "autopilot", "take", "oppose", "stop", "approve", "revoke",
     "language", "help",
 )
