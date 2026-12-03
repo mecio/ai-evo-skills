@@ -101,18 +101,19 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
     if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation"}:
         raise ConversationSetupError(f"invalid catalog handoff mapping in {index}")
     for role, entry in handoffs.items():
-        if role == "plan_validation":
+        if role == "plan_validation" or (role == "implementation_plan" and
+                                         isinstance(entry, dict) and entry.get("kind") == "local-script"):
             if (not isinstance(entry, dict) or set(entry) != {"kind", "path", "protocol"}
                     or entry.get("kind") != "local-script" or type(entry.get("protocol")) is not int
                     or entry["protocol"] != 1 or not isinstance(entry.get("path"), str)
                     or not re.fullmatch(r"scripts/[A-Za-z0-9_.-]+", entry["path"])):
-                raise ConversationSetupError("invalid catalog handoff mapping for plan_validation")
+                raise ConversationSetupError(f"invalid catalog handoff mapping for {role}")
             target = project / ".ai-evo-prj" / entry["path"]
             scripts = project / ".ai-evo-prj/scripts"
             if (scripts.is_symlink() or target.is_symlink() or not target.is_file()
                     or not stat.S_ISREG(target.stat().st_mode) or not os.access(target, os.X_OK)
                     or target.resolve().parent != scripts.resolve()):
-                raise ConversationSetupError("catalog handoff for plan_validation is missing or unsafe")
+                raise ConversationSetupError(f"catalog handoff for {role} is missing or unsafe")
             continue
         if not isinstance(entry, dict) or set(entry) != {"kind", "name"}:
             raise ConversationSetupError(f"invalid catalog handoff mapping for {role}")

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ai_evo_skills.conversation_models import ConversationError
-from ai_evo_skills.conversation_plan_validation import plan_validation_script, validate_plan
+from ai_evo_skills.conversation_plan_validation import plan_validation_script, report_plan, validate_plan
 
 
 HASH = "a" * 64
@@ -84,6 +84,23 @@ class ConversationPlanValidationTest(unittest.TestCase):
         self.script.symlink_to("/bin/true")
         with self.assertRaisesRegex(ConversationError, "unsafe"):
             plan_validation_script(self.project, self.project)
+
+    def test_plan_report_uses_local_script_without_ai(self) -> None:
+        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index.write_text("schema_version: 1\nhandoffs:\n"
+                         "  implementation_plan: {kind: local-script, "
+                         "path: scripts/demo-plan-validation, protocol: 1}\n")
+        report = {"schema_version": 1, "issue": 42, "attempt": 2,
+                  "status": "ready", "markdown": "# Plan",
+                  "validation": {"status": "required", "message": "Approval needed"}}
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(report))) as run:
+            self.assertEqual(report, report_plan(self.project, self.project, 42))
+        self.assertEqual([str(self.script), "--issue", "42", "--local-only"], run.call_args.args[0])
+        report["markdown"] = "x" * 100_000
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(report))):
+            self.assertEqual(100_000, len(report_plan(self.project, self.project, 42)["markdown"]))
 
 
 if __name__ == "__main__":

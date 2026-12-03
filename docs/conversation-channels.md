@@ -16,7 +16,7 @@ handoffs:
   implementation_plan: {kind: cmd, name: acme-cmd-report-github-issue-implementation-plan}
 ```
 
-The core resolves these roles and checks that the discussion command is read-only and offline, both commands exist, and the control script is executable. The Acme example includes the mapped report command; replace its name when using another catalog. `handoffs.implementation_plan` maps `!plan-info` to a project recipe or command (`kind: recipe` or `kind: cmd`). Omit the mapping if the project does not provide that handoff; `!plan-info` then reports that it is not configured. After configuring the Discord publisher, run the guided setup from an interactive terminal in the project worktree:
+The core resolves these roles and checks that the discussion command is read-only and offline, both commands exist, and the control script is executable. The Acme example includes the mapped report command; replace its name when using another catalog. `handoffs.implementation_plan` maps `!plan-info` to a validated local script (`kind: local-script`, `protocol: 1`) or a project recipe/command. The local script runs without an AI adapter and returns the plan report as JSON. Omit the mapping if the project does not provide that handoff; `!plan-info` then reports that it is not configured. After configuring the Discord publisher, run the guided setup from an interactive terminal in the project worktree:
 
 ```bash
 ai-evo-skills work conversations setup
@@ -97,12 +97,12 @@ The bridge owns the public command names and the authorization checks. The appli
 | --- | --- | --- |
 | Issue discussion and read-only questions | `commands.issue_discussion` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!run`, `!resume`, `!rebase-branch`, and replies to supervisor questions | `commands.issue_supervision` | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!plan-info` | `handoffs.implementation_plan`, with `kind: recipe` or `kind: cmd` and an exact `name` | `.ai-evo-prj/skills/config/conversations.yaml` |
+| `!plan-info` | `handoffs.implementation_plan`, with `kind: local-script` and a validated `path`, or a recipe/command `name` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | Discussion in the `issue-project` thread | Optional `commands.project_discussion` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!new-issue` design and creation steps | `creation_step_command` and `creation_command` | Private `.ai-evo-work/conversations/config.json` |
 | `!<catalog-skill-name>` in an issue thread | Exact command or recipe name supplied by the developer | Catalog entry name; no alias mapping |
 
-The `commands` roles point to commands in `skills/catalog/commands/`. The `implementation_plan` handoff may point to a command there, or to a recipe in `skills/catalog/recipes/` or `skills/custom/recipes/`. Setup rejects a configured handoff whose target file is missing; invocation checks the catalog entry and its declared kind. If the handoff is absent, `!plan-info` reports that it is not configured. Direct `!<catalog-skill-name>` requests search the catalog by exact name and require a unique match. Built-in bridge commands take precedence over direct names.
+The `commands` roles point to commands in `skills/catalog/commands/`. The `implementation_plan` handoff may point to a local script in `scripts/`, a command in `skills/catalog/commands/`, or a recipe in `skills/catalog/recipes/` or `skills/custom/recipes/`. Setup rejects a configured handoff whose target file is missing; invocation checks the catalog entry and its declared kind. If the handoff is absent, `!plan-info` reports that it is not configured. Direct `!<catalog-skill-name>` requests search the catalog by exact name and require a unique match. Built-in bridge commands take precedence over direct names.
 
 The core contains no Enabu skill names. Projects that use Enabu recipes put their own names in the index above; projects with different catalogs use their names. `!progressbar` reads station receipts and recognizes numbered recipe names such as `<namespace>-recipe-04-...` without depending on a particular namespace.
 

@@ -81,7 +81,16 @@ def project_handoff_skill(project: Path, role: str) -> tuple[str, str]:
         raise ConversationError("cannot read project conversation index") from exc
     mapping = value.get("handoffs") if isinstance(value, dict) else None
     entry = mapping.get(role) if isinstance(mapping, dict) else None
-    if not isinstance(entry, dict) or set(entry) != {"kind", "name"}:
+    if not isinstance(entry, dict):
+        raise ConversationError(f"project handoff is not configured: {role}")
+    if role == "implementation_plan" and entry.get("kind") == "local-script":
+        if (set(entry) != {"kind", "path", "protocol"}
+                or not isinstance(entry.get("path"), str)
+                or not re.fullmatch(r"scripts/[A-Za-z0-9_.-]+", entry["path"])
+                or type(entry.get("protocol")) is not int or entry["protocol"] != 1):
+            raise ConversationError(f"invalid project handoff: {role}")
+        return "local-script", entry["path"]
+    if set(entry) != {"kind", "name"}:
         raise ConversationError(f"project handoff is not configured: {role}")
     kind, name = entry["kind"], entry["name"]
     if (not isinstance(kind, str) or kind not in {"recipe", "cmd"} or not isinstance(name, str)

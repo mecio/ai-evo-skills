@@ -28,7 +28,7 @@ from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
-from .conversation_plan_validation import validate_plan
+from .conversation_plan_validation import report_plan, validate_plan
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
@@ -1024,6 +1024,17 @@ class ConversationService:
             if self.contexts is None:
                 raise ConversationError("Il catalogo delle skill non è configurato.")
             kind, name = project_handoff_skill(self.contexts.project, "implementation_plan")
+            if kind == "local-script":
+                selected = self.contexts.bound_issue(binding.issue)
+                if selected is None:
+                    raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+                turn_id = uuid.uuid4().hex
+                store.start_work(message.channel.channel_key, developer.developer_id, turn_id)
+                try:
+                    report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
+                finally:
+                    store.finish_work(turn_id)
+                return self._reply(message, "workflow_result", self._format_plan_info(message, binding.issue, report))
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               name, kind=kind)
         if command and command.name == "project-skill":
@@ -1110,6 +1121,31 @@ class ConversationService:
         return self._discuss(store, binding, message, developer.developer_id,
                              metadata["repository"], may_operate=True)
 
+    @staticmethod
+    def _format_plan_info(message: InboundMessage, issue: int, report: dict[str, Any]) -> str:
+        validation = report["validation"]
+        status, detail = validation["status"], validation["message"]
+        digest = report.get("plan_sha256")
+        validation_label = "Validazione" if message.language == "it" else "Validation"
+        report_status = report.get("status")
+        reason = report.get("reason")
+        progress = (f"Report: {report_status}"
+                    + (f" — {reason}" if isinstance(reason, str) and reason else "")
+                    + "\n") if isinstance(report_status, str) else ""
+        heading = (f"Issue #{issue}, attempt {report['attempt']}\n"
+                   f"{progress}{validation_label}: {status} — {detail}\n"
+                   f"SHA-256: {digest if isinstance(digest, str) else 'unavailable'}\n\n")
+        markdown = report["markdown"]
+        complete = len(heading) + len(markdown) <= 60_000
+        output = heading + (markdown if complete else markdown[:max(0, 60_000 - len(heading))]
+                            + "\n[Plan truncated; read the canonical artifact before approval.]")
+        if (complete and status == "required" and isinstance(digest, str)
+                and re.fullmatch(r"[0-9a-f]{64}", digest)):
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            prompt = "Per validare questo piano" if message.language == "it" else "To validate this plan"
+            output += f"\n\n{prompt}: {prefix}approve-plan {digest}"
+        return output
+
     def _invoke_project_skill(self, store: IssueConversationStore, binding: IssueBinding,
                               message: InboundMessage, actor: str, name: str,
                               *, kind: str | None = None) -> OutboundMessage:
@@ -1170,28 +1206,8 @@ class ConversationService:
                     and isinstance(report.get("markdown"), str)
                     and isinstance(report.get("validation"), dict)):
                 validation = report["validation"]
-                status, detail = validation.get("status"), validation.get("message")
-                digest = report.get("plan_sha256")
-                if isinstance(status, str) and isinstance(detail, str):
-                    validation_label = "Validazione" if message.language == "it" else "Validation"
-                    report_status = report.get("status")
-                    reason = report.get("reason")
-                    progress = (f"Report: {report_status}"
-                                + (f" — {reason}" if isinstance(reason, str) and reason else "")
-                                + "\n") if isinstance(report_status, str) else ""
-                    heading = (f"Issue #{binding.issue}, attempt {report['attempt']}\n"
-                               f"{progress}"
-                               f"{validation_label}: {status} — {detail}\n"
-                               f"SHA-256: {digest if isinstance(digest, str) else 'unavailable'}\n\n")
-                    markdown = report["markdown"]
-                    complete = len(heading) + len(markdown) <= 60_000
-                    output = heading + (markdown if complete else markdown[:max(0, 60_000 - len(heading))]
-                                        + "\n[Plan truncated; read the canonical artifact before approval.]")
-                    if (complete and status == "required" and isinstance(digest, str)
-                            and re.fullmatch(r"[0-9a-f]{64}", digest)):
-                        prefix = "!" if message.channel.adapter == "discord" else "/"
-                        prompt = "Per validare questo piano" if message.language == "it" else "To validate this plan"
-                        output += f"\n\n{prompt}: {prefix}approve-plan {digest}"
+                if isinstance(validation.get("status"), str) and isinstance(validation.get("message"), str):
+                    output = self._format_plan_info(message, binding.issue, report)
         if len(output) > 64_000:
             suffix = ("\n[Output troncato; risultato completo negli artifact privati.]"
                       if message.language == "it" else

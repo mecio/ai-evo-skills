@@ -82,6 +82,9 @@ class ConversationSetupTest(unittest.TestCase):
         script.chmod(0o755)
         self.assertEqual("scripts/demo-supervisor-github-issue-workflow",
                          _catalog_commands(self.project)[2])
+        index.write_text(index.read_text().replace("plan_validation", "implementation_plan"))
+        self.assertEqual("scripts/demo-supervisor-github-issue-workflow",
+                         _catalog_commands(self.project)[2])
 
     @staticmethod
     def prompt(question: str) -> str:

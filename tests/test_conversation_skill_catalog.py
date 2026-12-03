@@ -212,6 +212,18 @@ class ConversationSkillCatalogTest(unittest.TestCase):
             replay = send("msg-7", "!approve-plan " + "a" * 64)
             self.assertEqual(approved.text, replay.text)
             validate.assert_called_once()
+        index.write_text("schema_version: 1\nhandoffs:\n"
+                         "  implementation_plan: {kind: local-script, path: scripts/demo-report, protocol: 1}\n")
+        self.assertEqual(("local-script", "scripts/demo-report"),
+                         project_handoff_skill(self.project, "implementation_plan"))
+        with patch("ai_evo_skills.conversation_service.report_plan", return_value={
+            "schema_version": 1, "issue": 42, "attempt": 2, "status": "ready",
+            "markdown": "# Direct canonical plan", "plan_sha256": "a" * 64,
+            "validation": {"status": "required", "message": "Approval needed"}}) as direct:
+            response = send("msg-direct-plan", "!plan-info")
+        self.assertIn("# Direct canonical plan", response.text)
+        direct.assert_called_once_with(self.project, self.project, 42)
+        self.assertEqual(4, len(agent.calls))
 
     def test_missing_handoff_mapping_fails_closed(self) -> None:
         index = self.skills / "config/conversations.yaml"
