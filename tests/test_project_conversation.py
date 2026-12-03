@@ -193,6 +193,20 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("No open issues", reply.text)
         self.contexts.candidates.assert_not_called()
 
+    def test_usage_command_needs_no_checkout_or_ai_turn(self):
+        from ai_evo_skills.discord_channel import discord_command_text
+
+        self.assertEqual("/usage", discord_command_text("!usage"))
+        with patch("ai_evo_skills.project_conversation.usage_status",
+                   return_value="Codex: 77% usage remaining") as usage:
+            reply = self.send("/usage")
+        self.assertEqual("command_result", reply.kind)
+        self.assertEqual("Codex: 77% usage remaining", reply.text)
+        usage.assert_called_once_with("codex", italian=False)
+        self.assertIn("/usage", self.send("/usage --help").text)
+        self.agent.run.assert_not_called()
+        self.contexts.candidates.assert_not_called()
+
     def test_discord_issues_with_tags_is_normalized_and_needs_no_context(self):
         from dataclasses import replace
         from ai_evo_skills.discord_channel import discord_command_text
@@ -302,8 +316,9 @@ class ProjectConversationTest(unittest.TestCase):
         binding = ProjectBinding("discord", "123")
         reply = self.service.handle(binding, message)[0]
         self.assertEqual("command_result", reply.kind)
-        self.assertEqual(9, len(reply.actions))
+        self.assertEqual(10, len(reply.actions))
         self.assertEqual("!issues", reply.actions[0]["command"])
+        self.assertIn("!usage", [action["command"] for action in reply.actions])
         self.assertIn("!issue <number>", reply.text)
         self.assertEqual(reply.actions, self.service.handle(binding, message)[0].actions)
 
@@ -312,7 +327,7 @@ class ProjectConversationTest(unittest.TestCase):
         client.send_message.return_value = "500"
         DiscordConversationSink(client).send(reply)
         rows = client.send_message.call_args.kwargs["components"]
-        self.assertEqual([5, 4], [len(row["components"]) for row in rows])
+        self.assertEqual([5, 5], [len(row["components"]) for row in rows])
         self.assertEqual("ai-evo:command:!issues", rows[0]["components"][0]["custom_id"])
 
         interaction = SimpleNamespace(
@@ -392,6 +407,22 @@ class ProjectConversationTest(unittest.TestCase):
         rest.get_thread.return_value["locked"] = True
         bridge.process_raw(raw)
         sink.send.assert_not_called()
+
+    def test_usage_exhaustion_notifies_project_thread_in_its_language(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_gateway import DiscordGatewayBridge
+
+        self.service.config = replace(self.service.config, project_thread_id="123")
+        bridge = DiscordGatewayBridge(self.root, "456", "789", Mock(), self.service)
+        bridge.sink = Mock()
+        channel = ChannelRef("discord", "123", "789", "456")
+        ProjectConversationStore(self.root).set_language(channel, "it")
+        bridge._notify_usage_exhausted("codex", "turn-1")
+        notice = bridge.sink.send.call_args.args[0]
+        self.assertEqual("123", notice.channel.conversation_id)
+        self.assertEqual("error", notice.kind)
+        self.assertIn("Limite d'uso", notice.text)
+        self.assertEqual("ai-usage-exhausted:codex:turn-1", notice.idempotency_key)
 
     def test_project_commands_run_while_numbered_issue_worker_is_busy(self):
         from dataclasses import replace

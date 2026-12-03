@@ -1809,6 +1809,51 @@ else:
             runner.run("turn-2", "chat-command", "codex", {"issue": "42"},
                        project / "artifacts" / "turn-2", model="--unsafe")
 
+    def test_catalog_runner_reports_verified_native_usage_exhaustion(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        fake = project / "fake-cli"
+        fake.write_text("""#!/usr/bin/env python3
+import json, pathlib, sys
+if 'plan' in sys.argv:
+    print(json.dumps({'with': {}, 'application': {'mode': 'delegated', 'executor': 'codex',
+        'output_contract': {'format': 'json-object', 'schema': {'type': 'object'}},
+        'execution_policy': {'workspace': 'read-only', 'network': 'disabled'}}}))
+else:
+    target = pathlib.Path(sys.argv[sys.argv.index('--artifacts-dir') + 1])
+    target.mkdir()
+    (target / 'native.stderr').write_text("You've hit your usage limit. Try again later.")
+    sys.exit(1)
+""")
+        fake.chmod(0o700)
+        notices = []
+        runner = CatalogAgentRunner(project, executable=(str(fake),),
+                                    on_usage_exhausted=lambda adapter, turn: notices.append((adapter, turn)))
+        with self.assertRaisesRegex(ConversationError, "conversation command failed"):
+            runner.run("turn-limited", "chat-command", "codex", {},
+                       project / "artifacts" / "turn-limited", read_only=True)
+        self.assertEqual([("codex", "turn-limited")], notices)
+        with self.assertRaises(ConversationError):
+            runner.run("turn-limited-again", "chat-command", "codex", {},
+                       project / "artifacts" / "turn-limited-again", read_only=True)
+        self.assertEqual(1, len(notices))
+        runner._mark_usage_available("codex")
+        with self.assertRaises(ConversationError):
+            runner.run("turn-limited-after-reset", "chat-command", "codex", {},
+                       project / "artifacts" / "turn-limited-after-reset", read_only=True)
+        self.assertEqual(2, len(notices))
+
+    def test_usage_detection_ignores_generic_failures_and_reads_recipe_steps(self) -> None:
+        from ai_evo_skills.agent_runner import _usage_limit_in_artifacts
+
+        artifacts = self.root / "recipe-artifacts"
+        step = artifacts / "step-001"
+        step.mkdir(parents=True)
+        (step / "native.stderr").write_text("Connection timed out")
+        self.assertFalse(_usage_limit_in_artifacts(artifacts))
+        (step / "native.stderr").write_text("Credit balance is too low")
+        self.assertTrue(_usage_limit_in_artifacts(artifacts))
+
     def test_discord_history_recovers_oldest_first_without_cursor(self) -> None:
         base = 12345678901234567
 

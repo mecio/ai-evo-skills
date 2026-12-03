@@ -14,6 +14,7 @@ from .conversation_router import parse_command
 from .conversation_store import IssueConversationStore, _private_directory, _read_json, _write_json
 from .conversation_activity_status import _small_object
 from .conversation_progress import _turn_process, station_progress
+from .ai_usage import usage_status
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,8 @@ def handle_project(service, binding, message):
         elif text == "/overview":
             response = _project_activities(service.worklog_root, config.project_repository,
                                            message.language == "it")
+        elif text == "/usage":
+            response = usage_status(config.ai_adapter, italian=message.language == "it")
         elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
             response = "Language updated."
@@ -242,6 +245,7 @@ def handle_project(service, binding, message):
             buttons = (
                 ("Issue assegnate" if italian else "Assigned issues", "!issues"),
                 ("Panoramica" if italian else "Overview", "!overview"),
+                ("Utilizzo IA" if italian else "AI usage", "!usage"),
                 ("Contesti" if italian else "Contexts", "!context"),
                 ("Recipe", "!skill recipe"),
                 ("Comandi" if italian else "Commands", "!skill cmd"),
@@ -269,6 +273,7 @@ def handle_project(service, binding, message):
                             f"- {prefix}language en|it — Imposta la lingua.\n"
                             f"- {prefix}status — Mostra lo stato del progetto.\n"
                             f"- {prefix}overview — Mostra stato, avanzamento e PID IA delle issue.\n"
+                            f"- {prefix}usage — Mostra la percentuale d'uso IA rimanente, se disponibile.\n"
                             f"- {prefix}help — Mostra questo elenco.")
                 if binding.adapter == "discord":
                     response += ("\n- !toolbar — Mostra i comandi come pulsanti."
@@ -286,6 +291,7 @@ def handle_project(service, binding, message):
                             f"- {prefix}language en|it — Set the language.\n"
                             f"- {prefix}status — Show project status.\n"
                             f"- {prefix}overview — Show issue status, progress and AI PID.\n"
+                            f"- {prefix}usage — Show the remaining AI usage percentage, when available.\n"
                             f"- {prefix}help — Show this list.")
                 if binding.adapter == "discord":
                     response += ("\n- !toolbar — Show commands as buttons."

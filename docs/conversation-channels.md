@@ -240,6 +240,15 @@ worklog must be restored first. Importing does not create or edit a GitHub issue
 The Discord bridge processes `issue-project` messages on a dedicated ordered worker,
 so an active numbered-issue workflow does not delay these project commands. Project
 messages still run in arrival order, including issue creation and import operations.
+`!usage` (`/usage` in the CLI) reads the configured AI adapter's remaining allowance
+without starting an AI turn or selecting a checkout. For Codex it queries the local
+authenticated app-server and reports the primary window's remaining percentage and
+reset time when available. For Claude it directs the user to Claude Code's `/usage`,
+because the bridge does not have a reliable remaining percentage for that adapter.
+When a native Codex or Claude command fails with a recognized usage or credit limit,
+the bridge posts an alert in `issue-project` in that thread's selected language.
+It sends one alert per adapter until a later AI command succeeds. The alert does not
+include private CLI output.
 `!help` lists these commands; append `--help` to one for its syntax and details.
 
 Catalogs may add the optional `commands.project_discussion` role to

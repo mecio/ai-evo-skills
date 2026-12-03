@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from .agent_runner import CatalogAgentRunner
 from .conversation_binding import resolve_discord_thread
 from .conversation_models import ChannelRef, ConversationError, OutboundMessage
 from .conversation_service import ConversationService
@@ -72,6 +73,8 @@ class DiscordGatewayBridge:
         self.rest = rest
         self.service = service
         self.sink = DiscordConversationSink(rest)
+        if isinstance(getattr(service, "agent", None), CatalogAgentRunner):
+            service.agent.on_usage_exhausted = self._notify_usage_exhausted
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=1000)
         # Project commands must not wait for a long-running numbered-issue turn.
         # Keep their own ordered lane so creation dialogue and context changes stay sequential.
@@ -92,6 +95,23 @@ class DiscordGatewayBridge:
                                                       service.identities_path, parent_id, rest)
                              if repository else None)
         self.parent_cursor_path = worklog_root / "conversations" / "creation" / "parent-cursor.json"
+
+    def _notify_usage_exhausted(self, adapter: str, turn_id: str) -> None:
+        """Report a verified native AI usage limit in the project thread."""
+        from .project_conversation import ProjectConversationStore
+
+        project_thread = getattr(self.service.config, "project_thread_id", None)
+        if not project_thread:
+            return
+        channel = ChannelRef("discord", project_thread, self.guild_id, self.parent_id)
+        language = ProjectConversationStore(self.worklog_root).language(channel)
+        body = (f"Limite d'uso dell'IA raggiunto per {adapter}. Le richieste IA potrebbero fallire "
+                "finché il limite non si rinnova; controlla la disponibilità del provider."
+                if language == "it" else
+                f"AI usage limit reached for {adapter}. AI requests may fail until the limit resets; "
+                "check availability with the provider.")
+        key = f"ai-usage-exhausted:{adapter}:{turn_id}"
+        self.sink.send(OutboundMessage(channel, "error", body, key, key))
 
     def unknown_project_skill(self, text: str) -> bool:
         """Check whether an apparent direct skill name is absent from the catalog."""

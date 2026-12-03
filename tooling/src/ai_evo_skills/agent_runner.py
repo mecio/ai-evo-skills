@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -22,14 +23,54 @@ class CommandResult:
     diagnostics: str
 
 
+_USAGE_LIMIT = re.compile(
+    r"(?:you(?:'|’)?ve (?:hit|reached) (?:your |the )?(?:usage |rate )?limit|"
+    r"(?:usage|spending|credit|token) (?:limit|quota|cap) (?:has been )?(?:reached|exceeded)|"
+    r"(?:exceeded|reached) (?:your |the )?(?:current )?(?:usage |rate )?quota|"
+    r"(?:insufficient|out of|no more) credits|credit balance is too low)", re.I)
+
+
+def _usage_limit_in_artifacts(artifacts: Path) -> bool:
+    """Use native CLI evidence, never the generic wrapper error, to identify exhaustion."""
+    for path in (artifacts / "native.stderr", artifacts / "native.stdout",
+                 *artifacts.glob("step-*/native.stderr"), *artifacts.glob("step-*/native.stdout")):
+        try:
+            evidence = path.read_bytes()[-64 * 1024:].decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        if _USAGE_LIMIT.search(evidence):
+            return True
+    return False
+
+
 class CatalogAgentRunner:
     def __init__(self, project_root: Path, *, executable: tuple[str, ...] | None = None,
-                 timeout: float = 900.0):
+                 timeout: float = 900.0,
+                 on_usage_exhausted: Callable[[str, str], None] | None = None):
         self.project_root = project_root.resolve(strict=True)
         self.executable = executable or (sys.executable, "-m", "ai_evo_skills.cli")
         self.timeout = timeout
+        self.on_usage_exhausted = on_usage_exhausted
         self._running: dict[str, subprocess.Popen[str]] = {}
         self._lock = threading.Lock()
+        self._usage_lock = threading.Lock()
+        self._exhausted_adapters: set[str] = set()
+
+    def _report_usage_exhausted(self, adapter: str, turn_id: str, artifacts: Path) -> None:
+        if self.on_usage_exhausted is not None and _usage_limit_in_artifacts(artifacts):
+            with self._usage_lock:
+                if adapter in self._exhausted_adapters:
+                    return
+                try:
+                    self.on_usage_exhausted(adapter, turn_id)
+                except Exception as exc:
+                    print(f"AI usage notification failed: {str(exc)[:200]}", file=sys.stderr)
+                else:
+                    self._exhausted_adapters.add(adapter)
+
+    def _mark_usage_available(self, adapter: str) -> None:
+        with self._usage_lock:
+            self._exhausted_adapters.discard(adapter)
 
     def running_count(self) -> int:
         """Count live native AI executions owned by this bridge process."""
@@ -156,6 +197,7 @@ class CatalogAgentRunner:
         if on_finish is not None and process.returncode is not None and process.returncode >= 0 and birth is not None:
             on_finish(process.returncode)
         if process.returncode:
+            self._report_usage_exhausted(adapter, turn_id, artifacts)
             raise ConversationError("conversation command failed; inspect private execution artifacts")
         try:
             value = json.loads(stdout)
@@ -163,6 +205,7 @@ class CatalogAgentRunner:
             raise ConversationError("conversation command returned invalid structured output") from exc
         if not isinstance(value, dict):
             raise ConversationError("conversation command output must be an object")
+        self._mark_usage_available(adapter)
         return CommandResult(value, stderr[-1000:])
 
     def invoke_skill(self, turn_id: str, name: str, kind: str, issue: int, adapter: str,
@@ -228,6 +271,7 @@ class CatalogAgentRunner:
         if on_finish is not None and process.returncode is not None and process.returncode >= 0 and birth is not None:
             on_finish(process.returncode)
         if process.returncode:
+            self._report_usage_exhausted(adapter, turn_id, artifacts)
             raise ConversationError(stderr[-500:].strip() or "project skill execution failed")
         try:
             value = json.loads(stdout)
@@ -235,6 +279,7 @@ class CatalogAgentRunner:
             raise ConversationError("project skill returned invalid execution output") from exc
         if not isinstance(value, dict) or value.get("name") != name or value.get("kind") != kind:
             raise ConversationError("project skill returned another entrypoint")
+        self._mark_usage_available(adapter)
         return CommandResult(value, stderr[-1000:])
 
     def stop(self, turn_id: str) -> bool:
