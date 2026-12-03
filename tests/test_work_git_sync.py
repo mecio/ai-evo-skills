@@ -4,7 +4,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from ai_evo_skills import work_git_sync
 from ai_evo_skills.work_git_sync import WorkGitError, synchronize
 
 
@@ -48,8 +50,20 @@ class WorkGitSyncTests(unittest.TestCase):
             sessions = work / "integrations" / "sessions" / "claude"
             sessions.mkdir(parents=True)
             (sessions / "session.json").write_text("private", encoding="utf-8")
-            result = synchronize(work)
+            calls: list[tuple[str, ...]] = []
+            original_git = work_git_sync._git
+
+            def recording_git(root: Path, *args: str) -> str:
+                calls.append(args)
+                return original_git(root, *args)
+
+            with patch.object(work_git_sync, "_git", side_effect=recording_git):
+                result = synchronize(work)
             self.assertTrue(result["committed"])
+            operations = [args[0] if args[0] != "--literal-pathspecs" else args[1] for args in calls]
+            self.assertLess(operations.index("pull"), operations.index("add"))
+            self.assertLess(operations.index("add"), operations.index("commit"))
+            self.assertLess(operations.index("commit"), operations.index("push"))
             self.assertIn("state.txt", git(work, "ls-files"))
             self.assertTrue((work / "remote.txt").exists())
             self.assertNotIn("secrets.json", git(work, "ls-files"))

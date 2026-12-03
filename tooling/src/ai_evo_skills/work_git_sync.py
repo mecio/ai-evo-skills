@@ -103,6 +103,7 @@ def sync_lock(root: Path) -> Iterator[None]:
 def synchronize(root: Path) -> dict[str, str | bool]:
     branch = validate_repository(root)
     with sync_lock(root):
+        _git(root, "pull", "--rebase", "--autostash")
         # Refuse to publish sensitive files already tracked before this service was installed.
         tracked = _git(root, "ls-files", "--cached", "--", *_PRIVATE_FILES)
         if tracked:
@@ -115,6 +116,5 @@ def synchronize(root: Path) -> dict[str, str | bool]:
         committed = bool(staged)
         if committed:
             _git(root, "commit", "-m", "Sync ai-evo work state")
-        _git(root, "pull", "--rebase")
         _git(root, "push")
         return {"branch": branch, "committed": committed, "status": "synced"}
