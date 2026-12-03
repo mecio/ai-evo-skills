@@ -18,6 +18,9 @@ from .service_supervisor import _start_ticks
 
 
 class PublisherLifecycle:
+    service_name = "Discord publisher"
+    command = ("work", "discord")
+
     def __init__(self, worklog_root: Path):
         self.directory = discord_directory(worklog_root) / "runtime"
         self.pid_path = self.directory / "publisher.pid"
@@ -59,7 +62,7 @@ class PublisherLifecycle:
         with self._locked():
             record = self._record()
             if self._live(record) and record["pid"] != os.getpid():
-                raise PublisherError("another Discord publisher is already running")
+                raise PublisherError(f"another {self.service_name} is already running")
             ticks = _start_ticks(os.getpid())
             if ticks is None:
                 raise PublisherError("cannot identify current publisher process")
@@ -76,13 +79,13 @@ class PublisherLifecycle:
               interval: float = 5.0, max_backoff: float = 60.0) -> dict:
         with self._locked():
             if self._live(self._record()):
-                raise PublisherError("Discord publisher is already running")
+                raise PublisherError(f"{self.service_name} is already running")
             fd = os.open(self.log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
                 mode = os.fstat(fd).st_mode
                 if not stat.S_ISREG(mode) or mode & 0o077:
                     raise PublisherError("publisher log must be a private regular file")
-                process = subprocess.Popen([*executable, "work", "discord", "run",
+                process = subprocess.Popen([*executable, *self.command, "run",
                                             "--interval", str(interval), "--max-backoff", str(max_backoff)],
                                            cwd=project_root, stdin=subprocess.DEVNULL,
                                            stdout=fd, stderr=fd, start_new_session=True)
@@ -92,14 +95,14 @@ class PublisherLifecycle:
         for _ in range(20):
             if process.poll() is not None:
                 self._child = None
-                raise PublisherError(f"Discord publisher exited during startup; inspect {self.log_path}")
+                raise PublisherError(f"{self.service_name} exited during startup; inspect {self.log_path}")
             if self.status()["pid"] == process.pid:
                 return self.status()
             time.sleep(0.1)
         os.killpg(process.pid, signal.SIGTERM)
         process.wait(timeout=5)
         self._child = None
-        raise PublisherError(f"Discord publisher did not start; inspect {self.log_path}")
+        raise PublisherError(f"{self.service_name} did not start; inspect {self.log_path}")
 
     def stop(self) -> dict:
         with self._locked():

@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from ai_evo_skills.work_git_sync import WorkGitError, synchronize
+
+
+def git(root: Path, *args: str) -> str:
+    result = subprocess.run(("git", *args), cwd=root, text=True, capture_output=True, check=True)
+    return result.stdout.strip()
+
+
+class WorkGitSyncTests(unittest.TestCase):
+    def test_commits_pulls_and_pushes_work_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            remote = base / "remote.git"
+            remote.mkdir()
+            git(remote, "init", "--bare", "-q")
+            work = base / ".ai-evo-work"
+            work.mkdir()
+            git(work, "init", "-q")
+            git(work, "config", "user.name", "Test")
+            git(work, "config", "user.email", "test@example.org")
+            git(work, "remote", "add", "origin", str(remote))
+            (work / "initial.txt").write_text("initial", encoding="utf-8")
+            git(work, "add", "initial.txt")
+            git(work, "commit", "-qm", "initial")
+            git(work, "push", "-u", "origin", "HEAD")
+            other = base / "other"
+            git(base, "clone", "-q", "-b", git(work, "branch", "--show-current"), str(remote), str(other))
+            git(other, "config", "user.name", "Other")
+            git(other, "config", "user.email", "other@example.org")
+            (other / "remote.txt").write_text("remote", encoding="utf-8")
+            git(other, "add", "remote.txt")
+            git(other, "commit", "-qm", "remote")
+            git(other, "push", "-q")
+            (work / "state.txt").write_text("state", encoding="utf-8")
+            private = work / "integrations" / "connectors" / "discord"
+            private.mkdir(parents=True)
+            (private / "secrets.json").write_text("secret", encoding="utf-8")
+            result = synchronize(work)
+            self.assertTrue(result["committed"])
+            self.assertIn("state.txt", git(work, "ls-files"))
+            self.assertTrue((work / "remote.txt").exists())
+            self.assertNotIn("secrets.json", git(work, "ls-files"))
+            self.assertFalse(synchronize(work)["committed"])
+            self.assertEqual(git(work, "rev-parse", "HEAD"), git(remote, "rev-parse", "HEAD"))
+
+    def test_refuses_repository_without_upstream(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary) / ".ai-evo-work"
+            work.mkdir()
+            git(work, "init", "-q")
+            (work / "initial.txt").write_text("initial", encoding="utf-8")
+            git(work, "-c", "user.name=Test", "-c", "user.email=test@example.org", "add", "initial.txt")
+            git(work, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "initial")
+            with self.assertRaises(WorkGitError):
+                synchronize(work)
+
+
+if __name__ == "__main__":
+    unittest.main()

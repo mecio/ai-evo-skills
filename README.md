@@ -198,7 +198,7 @@ they affect; there are no compatibility aliases for the former top-level command
 | `catalog` | `validate`, `create`, `profile resolve` | Validate or author shared project knowledge under `.ai-evo-prj`, and resolve effort profiles. |
 | `workspace` | `init`, `publish`, `setup` | Initialize the checkout, publish native skill links and reconcile machine-local prerequisites. |
 | `runtime` | `command plan`, `command execute`, `recipe plan`, `recipe advance`, `recipe recover` | Resolve and execute command or recipe plans without authoring the catalog. |
-| `work` | `activity note`, `discord ...`, `conversations ...` | Manage developer-owned activity, issue conversations and Discord integration state under `.ai-evo-work`. |
+| `work` | `activity note`, `git ...`, `discord ...`, `conversations ...` | Manage developer-owned activity, Git synchronization, issue conversations and Discord integration state under `.ai-evo-work`. |
 
 Common maintenance and authoring operations are:
 

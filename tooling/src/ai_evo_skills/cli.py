@@ -57,6 +57,7 @@ from .conversation_store import IssueConversationStore
 from .remote_effects import RemoteEffectGate
 from .service_supervisor import ConversationLifecycle
 from .publisher_supervisor import PublisherLifecycle
+from .work_git_sync import WorkGitError, WorkGitLifecycle, synchronize as synchronize_work_git, validate_repository as validate_work_git
 from .discord_gateway import DiscordGatewayBridge
 from .worklog_paths import locate_issue_worklog
 from .discord_crypto import encrypt_discord_json, decrypt_discord_json
@@ -2116,6 +2117,53 @@ def cmd_discord_publisher_check(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_work_git_once(_: argparse.Namespace) -> None:
+    root = resolve_worklog_root(Path.cwd())
+    print(json.dumps(synchronize_work_git(root), sort_keys=True))
+
+
+def cmd_work_git_run(args: argparse.Namespace) -> None:
+    root = resolve_worklog_root(Path.cwd())
+    stopped = threading.Event()
+
+    def stop(_signum, _frame) -> None:
+        stopped.set()
+
+    previous = {number: signal.signal(number, stop) for number in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        with WorkGitLifecycle(root).running():
+            delay = args.interval
+            while not stopped.is_set():
+                try:
+                    print(json.dumps(synchronize_work_git(root), sort_keys=True), flush=True)
+                    delay = args.interval
+                except (WorkGitError, OSError) as exc:
+                    print(f"work Git sync: {exc}", file=sys.stderr, flush=True)
+                    delay = min(args.max_backoff, max(args.interval, delay * 2))
+                stopped.wait(delay)
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def cmd_work_git_lifecycle(args: argparse.Namespace) -> None:
+    project = repo_root()
+    root = resolve_worklog_root(project)
+    lifecycle = WorkGitLifecycle(root)
+    action = args.work_git_command
+    if action == "status":
+        value = lifecycle.status()
+    elif action == "stop":
+        value = lifecycle.stop()
+    else:
+        validate_work_git(root)
+        if action == "restart":
+            lifecycle.stop()
+        value = lifecycle.start((sys.executable, "-m", "ai_evo_skills.cli"), project,
+                                args.interval, args.max_backoff)
+    print(json.dumps(value, sort_keys=True))
+
+
 def cmd_discord_publisher_activity(args: argparse.Namespace) -> None:
     root = resolve_worklog_root(Path.cwd())
     if args.activity_command == "status":
@@ -2605,6 +2653,23 @@ def parser() -> argparse.ArgumentParser:
         description="Record work activity and operate developer-local integrations such as Discord.",
     )
     work_sub = work.add_subparsers(dest="work_command", required=True)
+    work_git = work_sub.add_parser("git", help="synchronize the .ai-evo-work Git repository")
+    work_git_sub = work_git.add_subparsers(dest="work_git_command", required=True)
+    work_git_sub.add_parser("once", help="commit, pull and push once").set_defaults(func=cmd_work_git_once)
+    work_git_run = work_git_sub.add_parser("run", help="synchronize continuously in the foreground")
+    work_git_run.add_argument("--interval", type=positive_timeout, default=60.0,
+                              help="seconds between cycles (default: 60)")
+    work_git_run.add_argument("--max-backoff", type=positive_timeout, default=300.0,
+                              help="maximum retry delay after an error (default: 300)")
+    work_git_run.set_defaults(func=cmd_work_git_run)
+    for action in ("start", "status", "stop", "restart"):
+        item = work_git_sub.add_parser(action, help=f"{action} the detached work Git sync")
+        if action in {"start", "restart"}:
+            item.add_argument("--interval", type=positive_timeout, default=60.0,
+                              help="seconds between cycles (default: 60)")
+            item.add_argument("--max-backoff", type=positive_timeout, default=300.0,
+                              help="maximum retry delay after an error (default: 300)")
+        item.set_defaults(func=cmd_work_git_lifecycle)
     conversations = work_sub.add_parser("conversations", help="issue-scoped CLI conversation")
     conversations_sub = conversations.add_subparsers(dest="conversation_command", required=True)
     conversation_cli = conversations_sub.add_parser("cli", help="dialogue on one issue from this terminal")
@@ -2857,7 +2922,7 @@ def main() -> None:
             )):
                 raise EvoError("handoff is already resolved: execute the supplied task without planning or delegating again")
         args.func(args)
-    except (EvoError, ConversationError, AutopilotDenied, ExecutionError, ActivityConflict, ProcessTreeError, PublisherError, DiscordClientError, SetupSyncError,
+    except (EvoError, ConversationError, AutopilotDenied, ExecutionError, ActivityConflict, ProcessTreeError, PublisherError, WorkGitError, DiscordClientError, SetupSyncError,
             OSError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(124 if isinstance(exc, ExecutionTimeout) else 1) from exc
