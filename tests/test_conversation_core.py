@@ -994,6 +994,24 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("it", run.call_args.args[4]["response_language"])
         self.assertEqual(original, self.store.supervisor_notice()["reason"])
 
+    def test_status_uses_original_reason_when_translation_needs_clarification(self) -> None:
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        message = InboundMessage(ChannelRef("discord", "thread"), "status", "alice", "/status",
+                                 NOW.isoformat(), language="it")
+        reason = "La recipe 03 attende la scelta tra single e stacked."
+        with patch.object(service, "_run", return_value={"status": "clarification-required",
+                                                           "response": "Come vuoi procedere?"}) as run:
+            self.assertEqual(reason, service._status_reason(self.store, message, "alice", "owner/repo", reason))
+            self.assertEqual(reason, service._status_reason(self.store, message, "alice", "owner/repo", reason))
+        self.assertEqual(1, run.call_count)
+        other_reason = "La recipe 03 è in pausa."
+        with patch.object(service, "_run", side_effect=ConversationError("translation failed")):
+            self.assertEqual(other_reason, service._status_reason(
+                self.store, message, "alice", "owner/repo", other_reason))
+
     def test_saved_file_decision_resumes_original_profile_with_scoped_instructions(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
