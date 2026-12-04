@@ -1195,11 +1195,14 @@ class ConversationService:
                 raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
             coordinator = Path(selected["coordinator_root"])
             report = report_plan(self.contexts.project, coordinator, binding.issue)
-            digest = report.get("plan_sha256")
+            digest = report.get("markdown_sha256", report.get("plan_sha256"))
             if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
                 raise ConversationError("Il piano canonico non ha un digest valido.")
             choices = revision_choices(self.contexts.project, coordinator, binding.issue)
             current = revision_current(report)
+            base_kind, base_command = project_handoff_skill(self.contexts.project, "issue_base_record")
+            if base_kind != "cmd":
+                raise ConversationError("project handoff issue_base_record must map to a command")
             draft = store.plan_revision_draft(digest)
             prefix = "!" if message.channel.adapter == "discord" else "/"
             if command.argument is None:
@@ -1214,7 +1217,7 @@ class ConversationService:
                     selected_value = f"; selezionato: {draft[key]}" if key in draft else ""
                     lines.append(f"- {labels[key]} (attuale: {current.get(key, 'non disponibile')}{selected_value}): {available}. "
                                  f"{prefix}revise-plan choices {key} 1")
-                lines.append("Il branch base deve prima essere dichiarato e verificato in issue-base.json con enabu-cmd-record-github-issue-base; la scelta qui non registra la dichiarazione.")
+                lines.append(f"Il branch base deve prima essere dichiarato e verificato in issue-base.json con {base_command}; la scelta qui non registra la dichiarazione.")
                 lines.append(f"Scegli i valori e conferma, oppure scrivi {prefix}revise-plan {digest} workspace_mode=<valore> base_branch=<valore>.")
                 actions = [{"label": labels[key], "command": f"!revise-plan choices {key} 1"}
                            for key in labels]
@@ -1233,7 +1236,7 @@ class ConversationService:
                          f"Valore attuale: {current.get(field, 'non disponibile')}; "
                          f"selezionato: {draft.get(field, 'nessuno')}; SHA-256: {digest}"]
                 if field == "base_branch":
-                    lines.append("Se manca issue-base.json, registra e verifica prima il branch base con enabu-cmd-record-github-issue-base. Questa scelta non lo dichiara.")
+                    lines.append(f"Se manca issue-base.json, registra e verifica prima il branch base con {base_command}. Questa scelta non lo dichiara.")
                 actions = []
                 for index in range(start, min(start + 5, len(values))):
                     value = values[index]
@@ -1396,7 +1399,7 @@ class ConversationService:
     def _format_plan_info(message: InboundMessage, issue: int, report: dict[str, Any]) -> str:
         validation = report["validation"]
         status, detail = validation["status"], validation["message"]
-        digest = report.get("plan_sha256")
+        digest = report.get("plan_json_sha256", report.get("plan_sha256"))
         validation_label = "Validazione" if message.language == "it" else "Validation"
         report_status = report.get("status")
         reason = report.get("reason")
@@ -1405,19 +1408,35 @@ class ConversationService:
                     + "\n") if isinstance(report_status, str) else ""
         heading = (f"Issue #{issue}, attempt {report['attempt']}\n"
                    f"{progress}{validation_label}: {status} — {detail}\n"
-                   f"SHA-256: {digest if isinstance(digest, str) else 'unavailable'}\n")
+                   f"SHA-256 {'JSON' if 'plan_json_sha256' in report else 'piano'}: {digest if isinstance(digest, str) else 'unavailable'}\n")
+        if isinstance(report.get("markdown_sha256"), str):
+            heading += f"SHA-256 Markdown: {report['markdown_sha256']}\n"
         implementation = report.get("implementation")
         if isinstance(implementation, dict):
             worktree, branch = implementation.get("worktree"), implementation.get("branch")
-            if isinstance(worktree, str) and isinstance(branch, str):
+            parent_branch = implementation.get("parent_branch", "da definire")
+            if all(isinstance(value, str) for value in (worktree, branch, parent_branch)):
                 label = "Stato implementazione (dinamico, fuori dal piano canonico)" if message.language == "it" else "Implementation state (dynamic, outside the canonical plan)"
-                heading += f"{label}: worktree: {worktree}; branch: {branch}\n"
+                heading += f"{label}: worktree: {worktree}; branch: {branch}; parent branch: {parent_branch}\n"
+        structured = report.get("plan")
+        if isinstance(structured, dict):
+            label = "Piano strutturato (JSON)" if message.language == "it" else "Structured plan (JSON)"
+            sources = report.get("sources")
+            if isinstance(sources, list):
+                path = next((source for source in sources
+                             if isinstance(source, str) and source.endswith("/implementation-plan.json")), None)
+                if path:
+                    heading += f"File JSON: {path}\n"
+            heading += f"{label}:\n```json\n{json.dumps(structured, ensure_ascii=False, indent=2, sort_keys=True)}\n```\n"
         heading += "\n"
         markdown = report["markdown"]
         complete = len(heading) + len(markdown) <= 60_000
         output = heading + (markdown if complete else markdown[:max(0, 60_000 - len(heading))]
                             + "\n[Plan truncated; read the canonical artifact before approval.]")
         settings = revision_current(report)
+        if isinstance(structured, dict):
+            settings = {**settings, **{key: structured[key] for key in ("workspace_mode", "base_branch")
+                                     if isinstance(structured.get(key), str)}}
         new_contract = (isinstance(implementation, dict) or "- Modalità workspace:" in markdown
                         or "- Branch base:" in markdown)
         incomplete = new_contract and ("- Modalità workspace:" not in markdown
@@ -1490,13 +1509,13 @@ class ConversationService:
                 revision = None
             if isinstance(revision, dict) and revision.get("status") == "paused":
                 report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
-                stale = report.get("plan_sha256") != inputs["expected_sha256"]
+                stale = report.get("markdown_sha256", report.get("plan_sha256")) != inputs["expected_sha256"]
                 output += ("\n\nPiano locale dopo la revisione; "
                            + ("la precedente validazione è stale. " if stale else "")
                            + "La pubblicazione GitHub richiede autorizzazione separata:\n"
                            + self._format_plan_info(message, binding.issue, report))
             elif isinstance(revision, dict) and revision.get("issue") == binding.issue and isinstance(revision.get("validation"), dict) and isinstance(revision.get("markdown"), str):
-                stale = revision.get("plan_sha256") != inputs["expected_sha256"]
+                stale = revision.get("markdown_sha256", revision.get("plan_sha256")) != inputs["expected_sha256"]
                 output = (("La precedente validazione è stale; valida il nuovo digest esplicitamente.\n\n"
                            if stale else "") + self._format_plan_info(message, binding.issue, revision))
         if parse_command(message.text) == parse_command("/plan-info"):

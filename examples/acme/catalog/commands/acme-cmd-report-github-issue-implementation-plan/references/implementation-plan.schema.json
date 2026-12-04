@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object", "additionalProperties": false,
+  "required": ["title", "mode", "context", "execution_mode", "workspace_mode", "base_branch", "worktree", "branch", "parent_branch", "work_items", "tests", "decisions", "risks", "open_questions"],
+  "properties": {
+    "title": {"type": "string", "minLength": 1},
+    "mode": {"enum": ["single", "stacked", "epic"]},
+    "context": {"type": "string", "minLength": 1},
+    "execution_mode": {"type": "string", "minLength": 1},
+    "workspace_mode": {"type": "string", "minLength": 1},
+    "base_branch": {"type": "string", "minLength": 1},
+    "worktree": {"type": "string", "minLength": 1},
+    "branch": {"type": "string", "minLength": 1},
+    "parent_branch": {"type": "string", "minLength": 1},
+    "work_items": {"type": "array", "items": {"type": "object"}},
+    "tests": {"type": "array", "items": {"type": "string"}},
+    "decisions": {"type": "array", "items": {"type": "string"}},
+    "risks": {"type": "array", "items": {"type": "string"}},
+    "open_questions": {"type": "array", "items": {"type": "string"}}
+  }
+}

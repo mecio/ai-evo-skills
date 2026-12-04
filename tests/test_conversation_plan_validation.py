@@ -57,6 +57,29 @@ class ConversationPlanValidationTest(unittest.TestCase):
         self.assertEqual("alice", calls[1][-1])
         self.assertEqual(["inspect", "approve", "inspect"], [call[1] for call in calls])
 
+    def test_v2_approves_json_digest_and_preserves_markdown_digest(self) -> None:
+        json_digest = "d" * 64
+        before = {"schema_version": 2, "issue": 42, "attempt": 2,
+                  "markdown_sha256": HASH, "plan_json_sha256": json_digest,
+                  "analysis_sha256": ANALYSIS, "breakdown_sha256": BREAKDOWN,
+                  "validation": {"status": "required", "message": "required"}}
+        after = {**before, "validation": {"status": "approved", "message": "approved"}}
+        receipt = {key: before[key] for key in ("schema_version", "issue", "attempt",
+                   "markdown_sha256", "plan_json_sha256", "analysis_sha256", "breakdown_sha256")}
+        receipt.update(status="approved", actor="alice", approved_at="now",
+                       plan_json_path="/work/implementation-plan.json")
+        responses = [before, receipt, after]
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   side_effect=[SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(item))
+                                for item in responses]) as run:
+            result = validate_plan(self.project, self.project, 42, json_digest, "alice")
+        self.assertEqual(json_digest, result["plan_sha256"])
+        self.assertIn("--plan-json-sha256", run.call_args_list[1].args[0])
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(before))):
+            with self.assertRaisesRegex(ConversationError, "digest"):
+                validate_plan(self.project, self.project, 42, HASH, "alice")
+
     def test_stale_and_digest_mismatch_never_approve(self) -> None:
         for status, digest in (("stale", HASH), ("required", "d" * 64)):
             with self.subTest(status=status, digest=digest):
@@ -101,6 +124,27 @@ class ConversationPlanValidationTest(unittest.TestCase):
         with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
                    return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(report))):
             self.assertEqual(100_000, len(report_plan(self.project, self.project, 42)["markdown"]))
+
+    def test_plan_report_accepts_persisted_json_envelope_and_rejects_bad_digest(self) -> None:
+        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index.write_text("schema_version: 1\nhandoffs:\n"
+                         "  implementation_plan: {kind: local-script, "
+                         "path: scripts/demo-plan-validation, protocol: 1}\n")
+        plan = {"schema_version": 1, "issue": 42, "attempt": 2, "plan_sha256": HASH,
+                "title": "Ordine", "mode": "single", "context": "php83", "execution_mode": "single",
+                "workspace_mode": "isolated", "base_branch": "main", "worktree": "da definire",
+                "branch": "da definire", "parent_branch": "main", "work_items": [], "tests": [],
+                "decisions": [], "risks": [], "open_questions": []}
+        report = {"schema_version": 1, "issue": 42, "attempt": 2, "markdown": "# Plan",
+                  "validation": {"status": "required", "message": "Approval needed"}, "plan": plan}
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(report))):
+            self.assertEqual(plan, report_plan(self.project, self.project, 42)["plan"])
+        plan["plan_sha256"] = "invalid"
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(report))):
+            with self.assertRaisesRegex(ConversationError, "invalid schema"):
+                report_plan(self.project, self.project, 42)
 
 
 if __name__ == "__main__":

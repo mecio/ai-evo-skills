@@ -258,6 +258,16 @@ strategy; command execution policies express mandatory restrictions.
 
 ### Project capabilities for fixed local operations
 
+When the core needs a catalog-specific operation, map its semantic role in the
+project configuration. `execution-capabilities.yaml` accepts `skill_roles`
+(role to existing catalog skill), `capability_roles` (role to declared
+capability), and `script_roles` (role to executable in `.ai-evo-prj/scripts`).
+The loader rejects references to missing targets. Conversation-specific command
+roles, such as `handoffs.issue_base_record`, belong in
+`skills/config/conversations.yaml` and must resolve to an existing command.
+See the Acme configuration for available role names; projects declare only the
+roles their workflows use.
+
 A project can declare `skills/config/execution-capabilities.yaml` (schema:
 `schemas/project-capabilities.schema.json`). Capability names must use the project
 namespace. Each entry names an executable basename under `.ai-evo-prj/scripts`,

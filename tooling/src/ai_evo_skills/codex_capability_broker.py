@@ -26,7 +26,8 @@ class CodexCapabilityBroker:
                  roots: list[Path], capability_roots: Mapping[str, set[Path]] | None = None,
                  recipe_executor: Callable[[str, dict[str, str]], str] | None = None,
                  bound_issue: str | None = None, bound_profile: str | None = None,
-                 bound_owner: str | None = None):
+                 bound_owner: str | None = None,
+                 capability_roles: Mapping[str, str] | None = None):
         self.allowed = dict(allowed)
         self.roots = {root.resolve(strict=True) for root in roots}
         self.capability_roots = {name: {root.resolve(strict=True) for root in paths}
@@ -35,6 +36,7 @@ class CodexCapabilityBroker:
         self.bound_issue = bound_issue
         self.bound_profile = bound_profile
         self.bound_owner = bound_owner
+        self.capability_roles = dict(capability_roles or {})
         self._decision: dict | None = None
         self._decision_recorded = False
         self._temporary = tempfile.TemporaryDirectory(prefix="ai-evo-codex-cap-", dir="/tmp")
@@ -94,7 +96,15 @@ class CodexCapabilityBroker:
                 return self._error("capability not granted")
             if name in self.capability_roots and cwd not in self.capability_roots[name]:
                 return self._error("capability cwd differs from its assigned worktree")
-            if name.startswith("enabu.workflow-") and self.bound_issue is not None:
+            guarded_suffixes = (".workflow-supervisor-decide", ".workflow-supervisor-record",
+                                ".workflow-supervisor-claim", ".workflow-supervisor-release",
+                                ".issue-base-record", ".implementation-readiness-record")
+            if name.endswith(guarded_suffixes) and name not in self.capability_roles.values():
+                return self._error(f"project capability role mapping is missing for {name}")
+            workflow_roles = {self.capability_roles.get(role) for role in
+                              ("workflow_supervisor_decide", "workflow_supervisor_record",
+                               "workflow_supervisor_claim", "workflow_supervisor_release")}
+            if name in workflow_roles and self.bound_issue is not None:
                 try:
                     if arguments[arguments.index("--issue") + 1] != self.bound_issue:
                         return self._error("capability issue differs from the active turn")
@@ -108,7 +118,8 @@ class CodexCapabilityBroker:
                         except IndexError:
                             return self._error("invalid capability identity")
             program, operation, permits_arguments = self.allowed[name]
-            if name in {'enabu.issue-base-record', 'enabu.implementation-readiness-record'}:
+            if name in {self.capability_roles.get("issue_base_record"),
+                        self.capability_roles.get("implementation_readiness_record")}:
                 try:
                     payload = json.loads(arguments[0]) if len(arguments) == 1 else None
                 except ValueError:
@@ -140,11 +151,11 @@ class CodexCapabilityBroker:
                 return self._error("issue-view differs from the assigned issue")
             result = subprocess.run([str(program), operation, *arguments], cwd=cwd,
                                     capture_output=True, text=True, timeout=150, check=False)
-            if result.returncode == 0 and name == "enabu.workflow-supervisor-decide":
+            if result.returncode == 0 and name == self.capability_roles.get("workflow_supervisor_decide"):
                 value = json.loads(result.stdout)
                 self._decision = value if isinstance(value, dict) else None
                 self._decision_recorded = False
-            if result.returncode == 0 and name == "enabu.workflow-supervisor-record" and self._decision:
+            if result.returncode == 0 and name == self.capability_roles.get("workflow_supervisor_record") and self._decision:
                 try:
                     event_path = Path(arguments[arguments.index("--event") + 1])
                     event = json.loads(event_path.read_text(encoding="utf-8"))

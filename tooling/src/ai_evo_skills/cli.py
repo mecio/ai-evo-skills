@@ -121,6 +121,37 @@ class Context:
     profiles: dict[str, dict[str, Any]]
     adapters: dict[str, dict[str, Any]]
     capabilities: dict[str, dict[str, Any]]
+    skill_roles: dict[str, str] | None = None
+    capability_roles: dict[str, str] | None = None
+    script_roles: dict[str, str] | None = None
+
+
+def catalog_skill_role(context: Context, role: str) -> str:
+    name = (context.skill_roles or {}).get(role)
+    if not name:
+        raise EvoError(f"project skill role is not configured: {role}")
+    if name not in context.registry:
+        raise EvoError(f"project skill role {role} refers to missing catalog skill: {name}")
+    return name
+
+
+def catalog_capability_role(context: Context, role: str) -> str:
+    name = (context.capability_roles or {}).get(role)
+    if not name:
+        raise EvoError(f"project capability role is not configured: {role}")
+    if name not in context.capabilities:
+        raise EvoError(f"project capability role {role} refers to missing capability: {name}")
+    return name
+
+
+def catalog_script_role(context: Context, role: str) -> Path:
+    script = (context.script_roles or {}).get(role)
+    if not script:
+        raise EvoError(f"project script role is not configured: {role}")
+    path = context.project / "scripts" / script
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise EvoError(f"project script role {role} refers to missing executable: {path}")
+    return path
 
 
 def repo_root() -> Path:
@@ -601,6 +632,9 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
         except EvoError as exc:
             errors.append(str(exc))
     capabilities: dict[str, dict[str, Any]] = {}
+    skill_roles: dict[str, str] = {}
+    capability_roles: dict[str, str] = {}
+    script_roles: dict[str, str] = {}
     capability_path = skills / "config/execution-capabilities.yaml"
     if capability_path.exists():
         try:
@@ -608,6 +642,9 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
             validation = schema_errors(local, engine / "schemas/project-capabilities.schema.json", capability_path)
             errors += validation
             if not validation:
+                skill_roles = local.get("skill_roles", {})
+                capability_roles = local.get("capability_roles", {})
+                script_roles = local.get("script_roles", {})
                 for name, definition in local["capabilities"].items():
                     if not name.startswith(namespace + "."):
                         errors.append(f"{capability_path}: capability {name} must use the project namespace")
@@ -671,7 +708,18 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
         if not path.is_file() or not re.fullmatch(fr"{namespace}-[a-z0-9]+(?:-[a-z0-9]+)*\.md", path.name):
             errors.append(f"{path}: project directive must use {namespace}-<kebab-case>.md")
 
-    context = Context(repo, engine, project, skills, config, registry, profiles, adapters, capabilities)
+    context = Context(repo, engine, project, skills, config, registry, profiles, adapters, capabilities,
+                      skill_roles, capability_roles, script_roles)
+    for role, name in skill_roles.items():
+        if name not in registry:
+            errors.append(f"{capability_path}: skill role {role} refers to missing catalog skill: {name}")
+    for role, name in capability_roles.items():
+        if name not in capabilities:
+            errors.append(f"{capability_path}: capability role {role} refers to missing capability: {name}")
+    for role, script in script_roles.items():
+        path = project / "scripts" / script
+        if not path.is_file() or not os.access(path, os.X_OK):
+            errors.append(f"{capability_path}: script role {role} refers to missing executable: {path}")
     errors += validate_recipes(context)
     errors += validate_recipe_executors(context)
     return context, errors
@@ -933,6 +981,9 @@ def command_application(
     arguments.extend(adapter.get("session-translation", {}).get(reuse, []))
     policy_instructions: list[str] = []
     policy = skill.execution_policy or {}
+    if (adapter_id == "codex" and {"git.remote-write", "github.remote-write"}
+            <= set(policy.get("capabilities", []))):
+        catalog_skill_role(context, "submit_stack_prs")
     required_grants = {}
     denied_grants = []
     brokered: list[str] = []
@@ -947,7 +998,7 @@ def command_application(
         codex_broker = (adapter_id == "codex" and mapping and
                         (mapping.get("enforcement") == "broker" or
                          (name == "github.remote-write" and
-                          skill.name == "enabu-cmd-submit-github-stack-prs")))
+                          skill.name == (context.skill_roles or {}).get("submit_stack_prs"))))
         if (codex_broker
                 and policy.get("workspace") in mapping["workspaces"]):
             if name in policy.get("capabilities", []):
@@ -965,8 +1016,8 @@ def command_application(
                 else:
                     policy_instructions.extend(mapping.get("instructions", []))
             else:
-                if (name != "enabu.git-prepare-branch" or
-                        skill.name != "enabu-cmd-recover-interrupted-implementation"):
+                if (name != catalog_capability_role(context, "git_prepare_branch") or
+                        skill.name != catalog_skill_role(context, "recover_interrupted_implementation")):
                     raise EvoError(f"adapter codex cannot enforce denied local capability {name}")
                 codex_local_denied = True
             continue
@@ -994,7 +1045,8 @@ def command_application(
                     raise EvoError(f"capability {name} requires an executable project script: {script}")
             required_grants[name] = mapping["allow-tools"]
             policy_instructions.extend(mapping.get("instructions", []))
-    if adapter_id == "codex" and skill.name == "enabu-cmd-submit-github-stack-prs":
+    if (adapter_id == "codex" and "github.remote-write" in policy.get("capabilities", [])
+            and skill.name == (context.skill_roles or {}).get("submit_stack_prs")):
         # This command needs two read-only lookups before its gated PR effect.
         # Keep the Claude policy and command translation unchanged.
         brokered.extend(("github.repo-view", "github.pr-list"))
@@ -1763,17 +1815,19 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             raise EvoError("capability broker plan differs from the declared catalog policy")
         github_read = context.engine / "bin" / "ai-evo-github-read"
         allowed = {}
+        remote_skill = None
+        if "git.remote-write" in brokered or "github.remote-write" in brokered:
+            remote_skill = {role: catalog_skill_role(context, role) for role in
+                            ("push_stacked_branch", "push_stacked_stack", "submit_stack_prs")}
         for name in brokered:
             if name in READS:
                 allowed[name] = (github_read, READS[name], name in {"github.issue-view", "github.pr-list"})
-            elif name == "git.remote-write" and skill_name in {
-                    "enabu-cmd-push-git-stacked-branch", "enabu-cmd-push-git-stacked-stack",
-                    "enabu-cmd-submit-github-stack-prs"}:
-                operation = ("push-branch" if skill_name == "enabu-cmd-push-git-stacked-branch"
+            elif name == "git.remote-write" and remote_skill and skill_name in remote_skill.values():
+                operation = ("push-branch" if skill_name == remote_skill["push_stacked_branch"]
                              else "push-stack-branch")
-                allowed[name] = (context.project / "scripts" / "enabu-gated-github-effect", operation, True)
-            elif name == "github.remote-write" and skill_name == "enabu-cmd-submit-github-stack-prs":
-                allowed[name] = (context.project / "scripts" / "enabu-gated-github-effect", "pr-effect", True)
+                allowed[name] = (catalog_script_role(context, "gated_github_effect"), operation, True)
+            elif name == "github.remote-write" and remote_skill and skill_name == remote_skill["submit_stack_prs"]:
+                allowed[name] = (catalog_script_role(context, "gated_github_effect"), "pr-effect", True)
             elif name in context.capabilities:
                 definition = context.capabilities[name]
                 allowed[name] = (context.project / "scripts" / definition["script"],
@@ -1782,7 +1836,8 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
                 raise EvoError(f"Codex broker cannot execute {name}")
         roots = [Path(directory).resolve(strict=True)]
         extra_worktree = None
-        if skill_name in {"enabu-cmd-implement-github-issue", "enabu-cmd-push-git-stacked-branch"}:
+        if skill_name in {(context.skill_roles or {}).get("implement_issue"),
+                          (context.skill_roles or {}).get("push_stacked_branch")}:
             try:
                 assignment = json.loads(step["with"]["workspace_assignment"])
                 issue = int(step["with"]["issue"])
@@ -1793,7 +1848,8 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
                     raise ValueError("workspace assignment does not match the issue")
             except (KeyError, ValueError, TypeError) as exc:
                 raise EvoError("invalid Codex workspace assignment") from exc
-        elif skill_name in {"enabu-cmd-push-git-stacked-stack", "enabu-cmd-submit-github-stack-prs"}:
+        elif skill_name in {(context.skill_roles or {}).get("push_stacked_stack"),
+                            (context.skill_roles or {}).get("submit_stack_prs")}:
             match = re.fullmatch(r"issue-([1-9][0-9]*)/attempt-([0-9]+)/[0-9]+-[a-z-]+-attempt-[0-9]+",
                                  step["with"].get("worklog_session_name", ""))
             if not match or match.group(1) != step["with"].get("issue"):
@@ -1802,7 +1858,7 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             extra_worktree = (expected_parent / f"attempt-{int(match.group(2)):02d}").resolve(strict=True)
             if Path(step["with"].get("working_directory", "")).resolve() != extra_worktree:
                 raise EvoError("Codex publication worktree differs from the assigned issue")
-        elif skill_name == "enabu-cmd-recover-interrupted-implementation":
+        elif skill_name == (context.skill_roles or {}).get("recover_interrupted_implementation"):
             match = re.fullmatch(r"issue-([1-9][0-9]*)/attempt-([0-9]+)/04-implement-attempt-[0-9]+",
                                  step["with"].get("worklog_session_name", ""))
             if not match or match.group(1) != step["with"].get("issue"):
@@ -1820,7 +1876,8 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             argv.extend(["--add-dir", str(extra_worktree)])
         capability_roots = {}
         if extra_worktree is not None:
-            for name in ("enabu.git-prepare-branch", "enabu.git-commit", "git.remote-write",
+            for name in ((context.capability_roles or {}).get("git_prepare_branch"),
+                         (context.capability_roles or {}).get("git_commit"), "git.remote-write",
                          "github.remote-write"):
                 if name in allowed:
                     capability_roots[name] = {extra_worktree}
@@ -1841,7 +1898,8 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
                                    recipe_executor=recipe_executor,
                                    bound_issue=step["with"].get("issue"),
                                    bound_profile=step["with"].get("profile"),
-                                   bound_owner=step["with"].get("owner")) as broker:
+                                   bound_owner=step["with"].get("owner"),
+                                   capability_roles=context.capability_roles) as broker:
             environment["AI_EVO_CAPABILITY_DIRECTORY"] = str(broker.directory)
             environment["AI_EVO_CAPABILITY_TIMEOUT_SECONDS"] = str(args.timeout + 30)
             status = runner(argv, cwd=directory, env=environment,

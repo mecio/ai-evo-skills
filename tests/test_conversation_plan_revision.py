@@ -73,6 +73,36 @@ class PlanRevisionRoutingTests(unittest.TestCase):
         self.assertIn("# Piano legacy", legacy)
         self.assertNotIn("approve-plan", legacy)
 
+    def test_plan_info_renders_structured_plan_with_implementation_settings(self):
+        message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1", "/plan-info",
+                                 datetime.now(timezone.utc).isoformat(), language="it")
+        structured = {
+            "title": "sitomulino: test creazione ed elaborazione ordine", "mode": "single",
+            "context": "php83", "execution_mode": "single", "workspace_mode": "isolated",
+            "base_branch": "main", "worktree": "/repo/issue-12907", "branch": "feature/12907",
+            "parent_branch": "main", "work_items": [{"id": "W1", "objective": "Implementare"}],
+            "tests": ["tests/test_order.py"], "decisions": [], "risks": [], "open_questions": []}
+        report = {"issue": 12907, "attempt": 1, "plan_sha256": "a" * 64,
+                  "markdown": "# Piano\n- Modalità: `single`\n",
+                  "validation": {"status": "required", "message": "Completare il piano"},
+                  "implementation": {"worktree": "/repo/issue-12907", "branch": "feature/12907",
+                                     "parent_branch": "main"}, "plan": structured,
+                  "sources": ["/repo/.ai-evo-work/issue-12907/attempt-01/implementation-plan.json"]}
+        output = ConversationService._format_plan_info(message, 12907, report)
+        self.assertIn("Piano strutturato (JSON)", output)
+        self.assertIn('"base_branch": "main"', output)
+        self.assertIn("parent branch: main", output)
+        self.assertIn("File JSON: /repo/.ai-evo-work/issue-12907/attempt-01/implementation-plan.json", output)
+        report["schema_version"] = 2
+        report["markdown_sha256"] = "a" * 64
+        report["plan_json_sha256"] = "b" * 64
+        report["markdown"] = ("# Piano\n- Context: `php83`\n- Modalità: `single`\n"
+                              "- Modalità workspace: `isolated`\n- Branch base: `main`\n")
+        output = ConversationService._format_plan_info(message, 12907, report)
+        self.assertIn("SHA-256 JSON: " + "b" * 64, output)
+        self.assertIn("!approve-plan " + "b" * 64, output)
+        self.assertNotIn("!approve-plan " + "a" * 64, output)
+
     def test_discord_buttons_show_values_and_confirm_selected_branch(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -104,7 +134,10 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                                   identities, SimpleNamespace(developer_id="alice"))
             with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), patch(
                     "ai_evo_skills.conversation_service.revision_choices", return_value=choices), patch(
-                    "ai_evo_skills.conversation_service.project_handoff_skill", return_value=("recipe", "revision-recipe")), patch(
+                    "ai_evo_skills.conversation_service.project_handoff_skill",
+                    side_effect=lambda project, role: (("cmd", "demo-cmd-record-issue-base")
+                                                      if role == "issue_base_record" else
+                                                      ("recipe", "revision-recipe"))), patch(
                     "ai_evo_skills.conversation_service.project_skill_names", return_value=["revision-recipe"]):
                 first = send("/revise-plan", 1)
                 self.assertEqual(2, len(first.actions))

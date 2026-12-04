@@ -98,7 +98,7 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
         if skill.is_symlink() or not skill.is_file():
             raise ConversationSetupError(f"catalog command for {role} is missing: {skill}")
     handoffs = value.get("handoffs", {})
-    if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation", "plan_revision", "plan_revision_choices"}:
+    if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation", "plan_revision", "plan_revision_choices", "issue_base_record"}:
         raise ConversationSetupError(f"invalid catalog handoff mapping in {index}")
     for role, entry in handoffs.items():
         if role in {"plan_validation", "plan_revision_choices"} or (role == "implementation_plan" and

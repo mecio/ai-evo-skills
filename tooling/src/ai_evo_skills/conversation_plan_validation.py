@@ -60,16 +60,48 @@ def report_plan(project: Path, coordinator: Path, issue: int) -> dict[str, Any]:
     value = _call(script, coordinator, ["--issue", str(issue), "--local-only"], max_output=512 * 1024)
     validation = value.get("validation")
     implementation = value.get("implementation")
-    if (value.get("schema_version") != 1 or type(value.get("issue")) is not int
+    plan = value.get("plan")
+    version = value.get("schema_version")
+    if (version not in (1, 2) or type(value.get("issue")) is not int
             or value["issue"] != issue or type(value.get("attempt")) is not int
             or value["attempt"] < 1 or not isinstance(value.get("markdown"), str)
             or not isinstance(validation, dict) or not isinstance(validation.get("status"), str)
             or not isinstance(validation.get("message"), str)
             or (implementation is not None and (not isinstance(implementation, dict)
-                or set(implementation) != {"worktree", "branch"}
-                or any(not isinstance(implementation[key], str) for key in ("worktree", "branch"))))):
+                or set(implementation) not in ({"worktree", "branch"}, {"worktree", "branch", "parent_branch"})
+                or any(not isinstance(implementation[key], str)
+                       for key in implementation)))
+            or (plan is not None and (not _valid_structured_plan(plan)
+                or any(key in plan and plan[key] != value[key]
+                       for key in ("issue", "attempt", "markdown_sha256") if key in value)))
+            or (version == 2 and (plan is None) != (value.get("plan_json_sha256") is None))
+            or (version == 2 and plan is not None and any(
+                not isinstance(value.get(key), str) or not SHA.fullmatch(value[key])
+                for key in ("markdown_sha256", "plan_json_sha256")))):
         raise ConversationError("plan report helper returned an invalid schema")
     return value
+
+
+def _valid_structured_plan(value: Any) -> bool:
+    required = {"title", "mode", "context", "execution_mode", "workspace_mode", "base_branch",
+                "worktree", "branch", "parent_branch", "work_items", "tests", "decisions", "risks",
+                "open_questions"}
+    if not isinstance(value, dict) or not required <= set(value) or value.get("mode") not in {"single", "stacked", "epic"}:
+        return False
+    if ("schema_version" in value and value["schema_version"] != 1) or any(
+            key in value and (type(value[key]) is not int or value[key] < 1)
+            for key in ("issue", "attempt")):
+        return False
+    if any(key in value and (not isinstance(value[key], str) or not SHA.fullmatch(value[key]))
+           for key in ("plan_sha256", "markdown_sha256", "analysis_sha256", "breakdown_sha256")):
+        return False
+    scalar = ("title", "context", "execution_mode", "workspace_mode", "base_branch", "worktree",
+              "branch", "parent_branch")
+    return (all(isinstance(value[key], str) and value[key] for key in scalar)
+            and isinstance(value["work_items"], list)
+            and all(isinstance(item, dict) for item in value["work_items"])
+            and all(isinstance(value[key], list) and all(isinstance(item, str) for item in value[key])
+                    for key in ("tests", "decisions", "risks", "open_questions")))
 
 
 def revision_choices(project: Path, coordinator: Path, issue: int) -> dict[str, list[str]]:
@@ -121,6 +153,20 @@ def _call(script: Path, coordinator: Path, arguments: list[str], *, max_output: 
 
 def _inspection(value: dict[str, Any], issue: int) -> dict[str, Any]:
     validation = value.get("validation")
+    if value.get("schema_version") == 2:
+        required = {"schema_version", "issue", "attempt", "markdown_sha256", "plan_json_sha256",
+                    "analysis_sha256", "breakdown_sha256", "validation"}
+        if (not required <= set(value) or set(value) - required - {"plan_sha256"}
+                or type(value.get("issue")) is not int or value["issue"] != issue
+                or type(value.get("attempt")) is not int or value["attempt"] < 1
+                or any(not isinstance(value.get(key), str) or not SHA.fullmatch(value[key])
+                       for key in ("markdown_sha256", "plan_json_sha256", "analysis_sha256", "breakdown_sha256"))
+                or ("plan_sha256" in value and value["plan_sha256"] != value["markdown_sha256"])
+                or not isinstance(validation, dict) or set(validation) != {"status", "message"}
+                or validation.get("status") not in {"required", "approved", "stale", "invalid"}
+                or not isinstance(validation.get("message"), str)):
+            raise ConversationError("plan validation inspection has an invalid schema")
+        return value
     if (set(value) != {"schema_version", "issue", "attempt", "plan_sha256", "analysis_sha256",
                        "breakdown_sha256", "validation"}
             or type(value.get("schema_version")) is not int or value["schema_version"] != 1
@@ -140,7 +186,8 @@ def validate_plan(project: Path, coordinator: Path, issue: int, digest: str, act
         raise ConversationError("invalid plan digest or developer identity")
     script = plan_validation_script(project, coordinator)
     before = _inspection(_call(script, coordinator, ["inspect", "--issue", str(issue)]), issue)
-    if before["plan_sha256"] != digest:
+    digest_key = "plan_json_sha256" if before["schema_version"] == 2 else "plan_sha256"
+    if before[digest_key] != digest:
         raise ConversationError("plan digest does not match the current canonical plan")
     status = before["validation"]["status"]
     if status not in {"required", "approved"}:
@@ -148,17 +195,21 @@ def validate_plan(project: Path, coordinator: Path, issue: int, digest: str, act
     if status == "required":
         receipt = _call(script, coordinator, ["approve", "--issue", str(issue),
                                               "--attempt", str(before["attempt"]),
-                                              "--plan-sha256", digest, "--actor", actor])
-        expected = {key: before[key] for key in ("issue", "attempt", "plan_sha256",
-                                                  "analysis_sha256", "breakdown_sha256")}
-        if (receipt.get("schema_version") != 1 or receipt.get("status") != "approved"
+                                              "--plan-json-sha256" if before["schema_version"] == 2 else "--plan-sha256",
+                                              digest, "--actor", actor])
+        keys = (("issue", "attempt", "plan_json_sha256", "markdown_sha256", "analysis_sha256", "breakdown_sha256")
+                if before["schema_version"] == 2 else
+                ("issue", "attempt", "plan_sha256", "analysis_sha256", "breakdown_sha256"))
+        expected = {key: before[key] for key in keys}
+        if (receipt.get("schema_version") != before["schema_version"] or receipt.get("status") != "approved"
+                or (before["schema_version"] == 2 and
+                    (not isinstance(receipt.get("plan_json_path"), str) or not receipt["plan_json_path"]))
                 or any(receipt.get(key) != value for key, value in expected.items())
                 or receipt.get("actor") != actor or not isinstance(receipt.get("approved_at"), str)):
             raise ConversationError("plan validation receipt does not match the authenticated decision")
     after = _inspection(_call(script, coordinator, ["inspect", "--issue", str(issue)]), issue)
     if (after["validation"]["status"] != "approved"
-            or any(after[key] != before[key] for key in ("issue", "attempt", "plan_sha256",
-                                                        "analysis_sha256", "breakdown_sha256"))):
+            or any(after[key] != before[key] for key in keys)):
         raise ConversationError("plan validation changed during verification")
     return {"issue": issue, "attempt": before["attempt"], "plan_sha256": digest,
             "already_approved": status == "approved"}

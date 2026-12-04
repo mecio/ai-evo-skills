@@ -53,9 +53,11 @@ class CodexCapabilityBrokerTest(unittest.TestCase):
             event.write_text(json.dumps(decision))
             calls = []
             with CodexCapabilityBroker(
-                allowed={"enabu.workflow-supervisor-decide": (decide, "decide", True),
-                         "enabu.workflow-supervisor-record": (record, "record", True)},
+                allowed={"demo.workflow-supervisor-decide": (decide, "decide", True),
+                         "demo.workflow-supervisor-record": (record, "record", True)},
                 roots=[root], bound_issue="42", bound_profile="supervised-local",
+                capability_roles={"workflow_supervisor_decide": "demo.workflow-supervisor-decide",
+                                  "workflow_supervisor_record": "demo.workflow-supervisor-record"},
                 recipe_executor=lambda name, inputs: (calls.append((name, inputs)) or "done"),
             ) as broker:
                 env = {**os.environ, "AI_EVO_CAPABILITY_DIRECTORY": str(broker.directory)}
@@ -65,14 +67,32 @@ class CodexCapabilityBrokerTest(unittest.TestCase):
                                           text=True, capture_output=True, timeout=5)
 
                 self.assertEqual(2, request("ai-evo.recipe-execute").returncode)
-                self.assertEqual(2, request("enabu.git-prepare-branch", "{}").returncode)
-                self.assertEqual(2, request("enabu.workflow-supervisor-decide", "--issue", "43").returncode)
-                self.assertEqual(0, request("enabu.workflow-supervisor-decide", "--issue", "42",
+                self.assertEqual(2, request("demo.git-prepare-branch", "{}").returncode)
+                self.assertEqual(2, request("demo.workflow-supervisor-decide", "--issue", "43").returncode)
+                self.assertEqual(0, request("demo.workflow-supervisor-decide", "--issue", "42",
                                             "--profile", "supervised-local").returncode)
-                self.assertEqual(0, request("enabu.workflow-supervisor-record", "--issue", "42",
+                self.assertEqual(0, request("demo.workflow-supervisor-record", "--issue", "42",
                                             "--event", str(event)).returncode)
                 result = request("ai-evo.recipe-execute")
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual("done", result.stdout)
                 self.assertEqual([("abc-recipe", {"issue": "42"})], calls)
                 self.assertEqual(2, request("ai-evo.recipe-execute").returncode)
+
+    def test_project_prerequisite_role_checks_bound_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            program = root / "record"
+            program.write_text("#!/bin/sh\necho accepted\n")
+            program.chmod(0o755)
+            with CodexCapabilityBroker(
+                allowed={"demo.issue-base-record": (program, "record", True)},
+                roots=[root], bound_issue="42",
+                capability_roles={"issue_base_record": "demo.issue-base-record"},
+            ) as broker:
+                rejected = broker._invoke({"capability": "demo.issue-base-record",
+                                           "arguments": ['{"issue":43}'], "cwd": str(root)})
+                accepted = broker._invoke({"capability": "demo.issue-base-record",
+                                           "arguments": ['{"issue":42}'], "cwd": str(root)})
+            self.assertEqual(2, rejected["returncode"])
+            self.assertEqual(0, accepted["returncode"])

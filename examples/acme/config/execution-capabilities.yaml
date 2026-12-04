@@ -1,4 +1,16 @@
 version: '1.0'
+skill_roles:
+  implement_issue: acme-cmd-implement-github-issue
+  push_stacked_branch: acme-cmd-push-git-stacked-branch
+  push_stacked_stack: acme-cmd-push-git-stacked-stack
+  submit_stack_prs: acme-cmd-submit-github-stack-prs
+capability_roles:
+  git_prepare_branch: acme.git-prepare-branch
+  git_commit: acme.git-commit
+  workflow_supervisor_decide: acme.workflow-supervisor-decide
+  workflow_supervisor_record: acme.workflow-supervisor-record
+  workflow_supervisor_claim: acme.workflow-supervisor-claim
+  workflow_supervisor_release: acme.workflow-supervisor-release
 capabilities:
   acme.git-inspect:
     script: acme-git-local

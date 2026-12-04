@@ -4,6 +4,20 @@
   "required": ["version", "capabilities"],
   "properties": {
     "version": {"const": "1.0"},
+    "skill_roles": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
+      "additionalProperties": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}
+    },
+    "capability_roles": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
+      "additionalProperties": {"type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"}
+    },
+    "script_roles": {
+      "type": "object", "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
+      "additionalProperties": {"type": "string", "pattern": "^[a-z][a-z0-9-]*(?:\\.py)?$"}
+    },
     "capabilities": {
       "type": "object",
       "propertyNames": {"pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"},

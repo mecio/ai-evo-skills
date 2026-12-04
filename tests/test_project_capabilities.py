@@ -12,6 +12,23 @@ class ProjectCapabilitiesTest(unittest.TestCase):
     add_command = fixtures.CliIntegrationTest.add_command
     run_cli = fixtures.CliIntegrationTest.run_cli
 
+    def test_project_role_mappings_reject_missing_catalog_targets(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, 'codex')
+            project = root / '.ai-evo-prj'
+            config = project / 'skills/config/execution-capabilities.yaml'
+            config.write_text(yaml.safe_dump({
+                'version': '1.0', 'capabilities': {},
+                'skill_roles': {'submit_stack_prs': 'abc-cmd-missing'},
+                'capability_roles': {'workflow_supervisor_decide': 'abc.missing'},
+                'script_roles': {'gated_github_effect': 'missing-helper'},
+            }))
+            result = self.run_cli(root, 'catalog', 'validate')
+            self.assertNotEqual(0, result.returncode)
+            for name in ('abc-cmd-missing', 'abc.missing', 'missing-helper'):
+                self.assertIn(name, result.stderr)
+
     def test_project_grants_fail_closed_and_preserve_denies(self):
         temporary, root = self.repository()
         with temporary:
