@@ -197,10 +197,14 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 report["markdown"] = "# Piano legacy\n\nModalità: single.\n"
                 report["plan"]["context"] = "da definire"
                 service.contexts.bound_issue = lambda issue: {"coordinator_root": str(root), "context_id": "php83"}
+                store.select_plan_revision_value(digest, "workspace_mode", "isolated")
                 menu = send("/revise-plan", 8)
                 self.assertIn("Context: da definire; seleziona", menu.text)
+                self.assertIn("Le scelte selezionate sono ancora una bozza", menu.text)
+                self.assertIn("Scegli anche Context prima di confermare", menu.text)
                 self.assertIn("Modalità: single (dato della 03", menu.text)
-                self.assertEqual(3, len(menu.actions))
+                self.assertEqual(4, len(menu.actions))
+                store.clear_plan_revision_draft()
                 page = send("/revise-plan choices context 1", 9)
                 self.assertIn("- php83", page.text)
                 self.assertNotIn("- php72", page.text)

@@ -1238,6 +1238,10 @@ class ConversationService:
                     selected_value = f"; selezionato: {draft[key]}" if key in draft else ""
                     lines.append(f"- {labels[key]} (attuale: {current.get(key, 'non disponibile')}{selected_value}): {available}. "
                                  f"{prefix}revise-plan choices {key} 1")
+                if draft:
+                    lines.append("Le scelte selezionate sono ancora una bozza: il piano non è stato modificato.")
+                    if context_selectable and "context" not in draft:
+                        lines.append("Scegli anche Context prima di confermare la revisione.")
                 lines.append(f"Il branch base deve prima essere dichiarato e verificato in issue-base.json con {base_command}; la scelta qui non registra la dichiarazione.")
                 lines.append(f"Scegli i valori e conferma, oppure scrivi {prefix}revise-plan {digest} workspace_mode=<valore> base_branch=<valore>.")
                 actions = [{"label": labels[key], "command": f"!revise-plan choices {key} 1"}
