@@ -53,6 +53,33 @@ class ConversationCoreTest(unittest.TestCase):
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
 
+    def test_resume_accepts_recovery_released_before_recipe_begin(self) -> None:
+        run_root = self.root / "issue-42/supervisor/runs/run-003"
+        run_root.mkdir(parents=True)
+        supervisor = run_root.parent.parent
+        (supervisor / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "status": "released",
+            "current_assignment": "run-003", "profile": "supervised-draft-prs",
+            "supervisor": "conversation:discord:alice:turn"}))
+        (run_root / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "status": "released",
+            "assignment_id": "run-003", "profile": "supervised-draft-prs",
+            "supervisor": "conversation:discord:alice:turn", "turn_id": "a" * 32}))
+        (run_root / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-003", "status": "released", "events": 2}))
+        (run_root / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "sequence": 1, "event": {"type": "report-and-decision",
+            "report": {"status": "implementation-recovery-required"},
+            "decision": {"action": "execute-recipe", "issue": 42,
+                         "profile": "supervised-draft-prs"}}}))
+        (run_root / "002-event.json").write_text(json.dumps({
+            "schema_version": 1, "sequence": 2, "event": {"type": "recipe-result", "status": "failed"}}))
+        self.assertEqual("supervised-draft-prs",
+                         ConversationService._unstarted_recovery_profile(self.store))
+        (run_root / "implementation-recovery-begin.json").write_text("{}")
+        with self.assertRaises(ConversationError):
+            ConversationService._unstarted_recovery_profile(self.store)
+
     def test_resume_accepts_verified_released_preparation_retry(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -94,6 +121,37 @@ class ConversationCoreTest(unittest.TestCase):
             event_path.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
                 "type": "recipe-outcome", "status": "failed", "report_status": "blocked"}}))
             with self.assertRaisesRegex(ConversationError, "preparazione interrotta"):
+                service._released_preparation_profile(self.store)
+
+    def test_resume_accepts_released_wip_adoption_receipt(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        run_root = self.root / "issue-42/supervisor/runs/run-009"
+        run_root.mkdir(parents=True)
+        (run_root / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-009", "status": "released", "events": 1}))
+        (run_root / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "sequence": 1, "event": {
+                "type": "blocked", "action": "stop-and-preserve-state"}}))
+        adoption = self.root / "issue-42/attempt-01/04-preexisting-wip-adoption.json"
+        adoption.parent.mkdir()
+        adoption.write_text(json.dumps({"kind": "preexisting-wip-adoption", "issue": 42,
+                                        "origin_assignment_id": "run-009", "origin_turn_id": "a" * 32,
+                                        "profile": "supervised-draft-prs"}))
+        contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {
+            "coordinator_root": str(self.root)})
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex",
+                                                         supervisor_control_script="scripts/supervisor"),
+                                      Mock(), contexts)
+        control = Mock()
+        control.inspect.return_value = {"assignment_id": "run-009", "status": "released",
+                                        "profile": "supervised-draft-prs", "turn_id": "a" * 32}
+        with patch("ai_evo_skills.conversation_service.ProjectSupervisorControl", return_value=control):
+            self.assertEqual("supervised-draft-prs", service._released_preparation_profile(self.store))
+            adoption.unlink()
+            with self.assertRaises(ConversationError):
                 service._released_preparation_profile(self.store)
 
     def test_switch_ai_is_scoped_to_thread_and_owner_and_routes_next_turn(self) -> None:
@@ -611,6 +669,47 @@ class ConversationCoreTest(unittest.TestCase):
         cursor_path.write_text(json.dumps(cursor))
         self.assertEqual("supervised-draft-prs", service._checkpoint_supervisor_profile(self.store))
 
+        interrupted_segment = worklog / "supervisor/runs/run-005"
+        interrupted_segment.mkdir()
+        (interrupted_segment / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-005",
+            "status": "interrupted", "profile": "supervised-draft-prs",
+            "previous_assignment": "run-003"}))
+        (interrupted_segment / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-005", "status": "interrupted"}))
+        (interrupted_segment / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "event": {"decision": {"action": "execute-recipe"},
+                                  "report": {"status": "implementation-recovery-required"}}}))
+        current_assignment = json.loads((third_run / "assignment.json").read_text())
+        (third_run / "assignment.json").write_text(json.dumps({
+            **current_assignment, "previous_assignment": "run-005"}))
+        self.assertEqual("supervised-draft-prs", service._checkpoint_supervisor_profile(self.store))
+        (interrupted_segment / "implementation-recovery-begin.json").write_text("{}")
+        with self.assertRaises(ConversationError):
+            service._checkpoint_supervisor_profile(self.store)
+        (third_run / "assignment.json").write_text(json.dumps(current_assignment))
+
+        origin_assignment = json.loads((run_root / "assignment.json").read_text())
+        origin_run = json.loads((run_root / "run.json").read_text())
+        (run_root / "assignment.json").write_text(json.dumps({**origin_assignment, "status": "released"}))
+        (run_root / "run.json").write_text(json.dumps({**origin_run, "status": "released", "events": 2}))
+        (run_root / "002-event.json").write_text(json.dumps({
+            "schema_version": 1, "sequence": 2,
+            "event": {"type": "blocked", "action": "stop-and-preserve-state"}}))
+        adoption_path = attempt / "04-preexisting-wip-adoption.json"
+        adoption_path.write_text(json.dumps({
+            "schema_version": 1, "kind": "preexisting-wip-adoption", "issue": 42,
+            "attempt": "attempt-01", "origin_assignment_id": "run-002",
+            "origin_turn_id": origin_assignment["turn_id"], "profile": "supervised-draft-prs",
+            "branch": cursor["branch"], "worktree": cursor["worktree"],
+            "base_oid": cursor["base_oid"]}))
+        self.assertEqual("supervised-draft-prs", service._checkpoint_supervisor_profile(self.store))
+        adoption_path.unlink()
+        with self.assertRaises(ConversationError):
+            service._checkpoint_supervisor_profile(self.store)
+        (run_root / "assignment.json").write_text(json.dumps(origin_assignment))
+        (run_root / "run.json").write_text(json.dumps(origin_run))
+
         for field, invalid in (("previous_turn_id", "b" * 32), ("previous_assignment_id", "run-002"),
                                ("origin_assignment_id", "run-001"),
                                ("base_oid", "invalid"), ("profile", "supervised-local"),
@@ -934,6 +1033,29 @@ class ConversationCoreTest(unittest.TestCase):
                                            identities, developer)
         self.assertEqual("error", stale.kind)
         self.assertIn("non è più attiva", stale.text)
+
+    def test_failed_supervisor_choice_keeps_guided_question(self):
+        from unittest.mock import Mock
+
+        agent = Mock()
+        agent.run.side_effect = ConversationError("native execution failed")
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        self.store.initialize_owner("discord")
+        self.store.set_supervisor_notice("Rifare i commit?", waiting=True,
+                                         profile="supervised-local", decision_request={
+                                             "id": "673a57c8d6ff4299", "question": "Rifare i commit?",
+                                             "options": [{"id": "redo", "label": "Rifare da zero",
+                                                          "description": "Ricrea i test."}]})
+        message = InboundMessage(ChannelRef("discord", "thread"), "failed-choice", "alice",
+                                 "!choose 673a57c8d6ff4299 redo", NOW.isoformat())
+        with patch.object(service, "recover_issue"):
+            with self.assertRaisesRegex(ConversationError, "native execution failed"):
+                service._run(self.store, message, "alice", "supervise",
+                             {"issue": "42", "profile": "supervised-local"})
+        notice = self.store.supervisor_notice()
+        self.assertTrue(notice["waiting"])
+        self.assertEqual("673a57c8d6ff4299", notice["decision_request"]["id"])
 
     def test_discord_sink_attaches_guided_buttons_only_to_last_part(self):
         from unittest.mock import Mock

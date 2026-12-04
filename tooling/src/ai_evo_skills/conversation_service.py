@@ -471,8 +471,38 @@ class ConversationService:
                         or prior_run.get("status") != prior.get("status")):
                     raise ValueError("inconsistent recovery ancestry")
                 if prior["status"] == "interrupted":
-                    if previous != origin_assignment:
-                        raise ValueError("recovery origin differs from the interrupted run")
+                    if previous == origin_assignment:
+                        return profile
+                    event = read(prior_root / "001-event.json").get("event")
+                    decision = event.get("decision") if isinstance(event, dict) else None
+                    report = event.get("report") if isinstance(event, dict) else None
+                    if (not isinstance(decision, dict)
+                            or decision.get("action") != "execute-recipe"
+                            or not isinstance(report, dict)
+                            or report.get("status") != "implementation-recovery-required"
+                            or (prior_root / "implementation-recovery-begin.json").exists()):
+                        raise ValueError("unverified interrupted recovery segment")
+                    previous = prior.get("previous_assignment")
+                    continue
+                if prior["status"] == "released" and previous == origin_assignment:
+                    adoption = read(attempt_root / "04-preexisting-wip-adoption.json")
+                    event_count = prior_run.get("events")
+                    if type(event_count) is not int or event_count < 1:
+                        raise ValueError("adoption origin has no final event")
+                    final = read(prior_root / f"{event_count:03d}-event.json")
+                    final_event = final.get("event")
+                    if (adoption.get("kind") != "preexisting-wip-adoption"
+                            or adoption.get("issue") != store.issue or adoption.get("attempt") != attempt
+                            or adoption.get("origin_assignment_id") != previous
+                            or adoption.get("origin_turn_id") != prior.get("turn_id")
+                            or adoption.get("profile") != profile
+                            or adoption.get("branch") != cursor["branch"]
+                            or adoption.get("worktree") != cursor["worktree"]
+                            or adoption.get("base_oid") != cursor["base_oid"]
+                            or not isinstance(final_event, dict)
+                            or final_event.get("type") != "blocked"
+                            or final_event.get("action") != "stop-and-preserve-state"):
+                        raise ValueError("adoption origin differs from the released run")
                     return profile
                 if prior["status"] != "released":
                     raise ValueError("recovery ancestry has another outcome")
@@ -486,7 +516,70 @@ class ConversationService:
         try:
             return cls._interrupted_supervisor_profile(store)
         except ConversationError:
-            return cls._checkpoint_supervisor_profile(store)
+            try:
+                return cls._checkpoint_supervisor_profile(store)
+            except ConversationError:
+                return cls._unstarted_recovery_profile(store)
+
+    @staticmethod
+    def _unstarted_recovery_profile(store: IssueConversationStore) -> str:
+        """Retry a released recovery whose recipe never reached its begin receipt."""
+        root = store.issue_root / "supervisor"
+
+        def read(path: Path) -> dict[str, Any]:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+                raise ValueError("unsafe supervisor record")
+            value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+            if not isinstance(value, dict) or value.get("schema_version") != 1:
+                raise ValueError("invalid supervisor record")
+            return value
+
+        try:
+            if store.issue_root.is_symlink() or root.is_symlink() or (root / "runs").is_symlink():
+                raise ValueError("unsafe supervisor path")
+            state = read(root / "state.json")
+            assignment_id = state.get("current_assignment")
+            profile = state.get("profile")
+            if (state.get("issue") != store.issue or state.get("status") != "released"
+                    or not isinstance(assignment_id, str)
+                    or re.fullmatch(r"run-[0-9]{3,}", assignment_id) is None
+                    or profile not in {"supervised-local", "supervised-branch-only", "supervised-draft-prs"}):
+                raise ValueError("no released recovery")
+            run_root = root / "runs" / assignment_id
+            if run_root.is_symlink() or (run_root / "implementation-recovery-begin.json").exists():
+                raise ValueError("recovery already began")
+            assignment = read(run_root / "assignment.json")
+            run = read(run_root / "run.json")
+            count = run.get("events")
+            if (assignment.get("issue") != store.issue or assignment.get("assignment_id") != assignment_id
+                    or assignment.get("status") != "released" or assignment.get("profile") != profile
+                    or assignment.get("supervisor") != state.get("supervisor")
+                    or not isinstance(assignment.get("turn_id"), str)
+                    or re.fullmatch(r"[0-9a-f]{32}", assignment["turn_id"]) is None
+                    or run.get("assignment_id") != assignment_id or run.get("status") != "released"
+                    or type(count) is not int or count < 2 or count > 10000):
+                raise ValueError("inconsistent released recovery")
+            first = read(run_root / "001-event.json")
+            final = read(run_root / f"{count:03d}-event.json")
+            body = first.get("event")
+            decision = body.get("decision") if isinstance(body, dict) else None
+            report = body.get("report") if isinstance(body, dict) else None
+            outcome = final.get("event")
+            if (first.get("sequence") != 1 or final.get("sequence") != count
+                    or body.get("type") not in {None, "report-and-decision"}
+                    or not isinstance(decision, dict) or decision.get("action") != "execute-recipe"
+                    or decision.get("issue") != store.issue or decision.get("profile") != profile
+                    or not isinstance(report, dict)
+                    or report.get("status") != "implementation-recovery-required"
+                    or not isinstance(outcome, dict)
+                    or not ((outcome.get("type") == "recipe-result" and outcome.get("status") == "failed")
+                            or (outcome.get("type") == "blocked"
+                                and outcome.get("action") == "stop-and-preserve-state"))):
+                raise ValueError("recovery was not stopped before execution")
+            return profile
+        except (OSError, ValueError, UnicodeError, AttributeError) as exc:
+            raise ConversationError("Non risulta un recupero non avviato e verificabile per questa issue.") from exc
 
     def _released_preparation_profile(self, store: IssueConversationStore) -> str:
         """Let the project supervisor verify a released preparation retry on resume."""
@@ -521,9 +614,21 @@ class ConversationService:
                 raise ValueError("unsafe run event")
             recorded = json.loads(event_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
             event = recorded.get("event")
-            if (recorded.get("sequence") != count or not isinstance(event, dict)
-                    or event.get("type") != "recipe-outcome" or event.get("status") != "failed"
-                    or event.get("report_status") != "workspace-preparation-retry-required"):
+            preparation_retry = (isinstance(event, dict) and event.get("type") == "recipe-outcome"
+                                 and event.get("status") == "failed"
+                                 and event.get("report_status") == "workspace-preparation-retry-required")
+            adoption_path = (store.issue_root / _attempt(store.issue_root)
+                             / "04-preexisting-wip-adoption.json")
+            adoption = (json.loads(adoption_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+                        if adoption_path.is_file() and not adoption_path.is_symlink() else None)
+            adopted_wip = (isinstance(event, dict) and event.get("type") == "blocked"
+                           and event.get("action") == "stop-and-preserve-state"
+                           and isinstance(adoption, dict) and adoption.get("kind") == "preexisting-wip-adoption"
+                           and adoption.get("issue") == store.issue
+                           and adoption.get("origin_assignment_id") == assignment["assignment_id"]
+                           and adoption.get("origin_turn_id") == assignment.get("turn_id")
+                           and adoption.get("profile") == assignment["profile"])
+            if recorded.get("sequence") != count or not (preparation_retry or adopted_wip):
                 raise ValueError("no preparation retry")
         except (OSError, ValueError, UnicodeError) as exc:
             raise ConversationError("Non risulta una preparazione interrotta verificata per questa issue.") from exc
@@ -571,6 +676,9 @@ class ConversationService:
             return lead + ("Request ownership with /take before /resume."
                            if english else "Chiedi il controllo con /take prima di /resume.")
         if supervisor_state == "released":
+            if preparation_retry:
+                return lead + ("Use /resume to retry the verified workspace preparation."
+                               if english else "Usa /resume per ripetere la preparazione verificata della worktree.")
             return lead + ("Use /resume to continue from the verified recovery checkpoint."
                            if english else "Usa /resume per continuare dal checkpoint di recovery verificato.")
         return lead + ("Use /resume to verify and continue the interrupted recipe without discarding local changes."
@@ -642,7 +750,6 @@ class ConversationService:
         try:
             artifacts = store.state_dir / "artifacts" / turn_id
             if command == self.config.supervisor_command:
-                store.set_supervisor_notice("", waiting=False)
                 inputs = dict(inputs)
                 owner = f"conversation:{message.channel.adapter}:{actor}:{turn_id}"
                 inputs["owner"] = owner
