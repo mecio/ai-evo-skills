@@ -122,6 +122,38 @@ class PlanRevisionRoutingTests(unittest.TestCase):
         self.assertIn("!approve-plan " + "b" * 64, output)
         self.assertNotIn("!approve-plan " + "a" * 64, output)
 
+    def test_revision_receipt_uses_verified_local_report_for_human_response(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            issue_root = root / "issue-12907"
+            issue_root.mkdir()
+            store = IssueConversationStore(root, 12907)
+            store.initialize_owner("discord")
+            binding = IssueBinding(12907, issue_root, "discord", "thread-12907")
+            message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1",
+                                     "/revise-plan confirm", datetime.now(timezone.utc).isoformat(), language="it")
+            agent = Mock()
+            agent.invoke_skill.return_value = {"output": json.dumps({"issue": 12907, "plan_json_sha256": "b" * 64})}
+            service = ConversationService(root, root / "identities.json",
+                                          ConversationConfig("chat", "supervise", "codex"), agent,
+                                          SimpleNamespace(project=root, bound_issue=lambda issue: {
+                                              "coordinator_root": str(root)}))
+            report = {"issue": 12907, "attempt": 1, "plan_json_sha256": "b" * 64,
+                      "markdown_sha256": "c" * 64,
+                      "markdown": ("# Piano di implementazione #12907\n\n## Contesto di attuazione\n\n"
+                                   "- Context: `php83`\n- Modalità: `single`\n"
+                                   "- Modalità workspace: `isolated`\n- Branch base: `main`\n\n## Obiettivo\n"),
+                      "plan": {"context": "php83", "execution_mode": "single",
+                               "workspace_mode": "isolated", "base_branch": "main"},
+                      "validation": {"status": "required", "message": "Nuova approvazione necessaria."}}
+            with patch("ai_evo_skills.conversation_service.project_skill_names", return_value=["revision-recipe"]), patch(
+                    "ai_evo_skills.conversation_service.report_plan", return_value=report):
+                result = service._invoke_project_skill(store, binding, message, "alice", "revision-recipe",
+                                                       kind="recipe", inputs={"expected_sha256": "a" * 64})
+            self.assertIn("## Contesto di attuazione", result.text)
+            self.assertIn("!approve-plan " + "b" * 64, result.text)
+            self.assertNotIn('"plan_json_sha256"', result.text)
+
     def test_discord_buttons_show_values_and_confirm_selected_branch(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

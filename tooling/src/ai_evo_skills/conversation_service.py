@@ -1538,6 +1538,14 @@ class ConversationService:
                 stale = revision.get("markdown_sha256", revision.get("plan_sha256")) != inputs["expected_sha256"]
                 output = (("La precedente validazione è stale; valida il nuovo digest esplicitamente.\n\n"
                            if stale else "") + self._format_plan_info(message, binding.issue, revision))
+            elif (isinstance(revision, dict) and revision.get("issue") == binding.issue
+                  and isinstance(revision.get("plan_json_sha256"), str)):
+                report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
+                if report.get("plan_json_sha256") != revision["plan_json_sha256"]:
+                    raise ConversationError("Il report del piano non corrisponde alla revisione appena registrata.")
+                stale = report.get("markdown_sha256", report.get("plan_sha256")) != inputs["expected_sha256"]
+                output = (("La precedente validazione è stale; valida il nuovo digest esplicitamente.\n\n"
+                           if stale else "") + self._format_plan_info(message, binding.issue, report))
         if parse_command(message.text) == parse_command("/plan-info"):
             try:
                 report = json.loads(output)
