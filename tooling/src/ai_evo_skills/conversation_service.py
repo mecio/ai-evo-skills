@@ -32,7 +32,7 @@ from .conversation_plan_validation import report_plan, validate_plan, revision_c
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
-from .conversation_progress import _turn_process, detailed_progress, station_progress
+from .conversation_progress import _turn_process, current_plan_validation, detailed_progress, station_progress
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
@@ -876,7 +876,8 @@ class ConversationService:
                 store.issue_root, binding.issue, store.snapshot()["active_work"], message.language))
         if command and command.name == "progressbar":
             return self._reply(message, "command_result", station_progress(
-                store.issue_root, binding.issue, message.language))
+                store.issue_root, binding.issue, message.language,
+                current_plan_validation(self.contexts, binding.issue)))
         if command and command.name == "queue":
             state = store.snapshot()
             active = state["active_work"]

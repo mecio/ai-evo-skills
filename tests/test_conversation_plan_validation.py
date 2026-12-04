@@ -5,10 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ai_evo_skills.conversation_models import ConversationError
-from ai_evo_skills.conversation_plan_validation import plan_validation_script, report_plan, validate_plan
+from ai_evo_skills.conversation_plan_validation import (inspect_plan_validation, plan_validation_script,
+                                                        report_plan, validate_plan)
+from ai_evo_skills.conversation_progress import current_plan_validation
 
 
 HASH = "a" * 64
@@ -56,6 +58,27 @@ class ConversationPlanValidationTest(unittest.TestCase):
         self.assertFalse(result["already_approved"])
         self.assertEqual("alice", calls[1][-1])
         self.assertEqual(["inspect", "approve", "inspect"], [call[1] for call in calls])
+
+    def test_inspection_reports_current_status_without_approval(self) -> None:
+        for status in ("approved", "stale"):
+            with self.subTest(status=status), patch(
+                    "ai_evo_skills.conversation_plan_validation.subprocess.run",
+                    return_value=SimpleNamespace(returncode=0, stderr="",
+                                                 stdout=json.dumps(self.inspection(status)))) as run:
+                self.assertEqual(status, inspect_plan_validation(
+                    self.project, self.project, 42)["validation"]["status"])
+                self.assertEqual("inspect", run.call_args.args[0][1])
+
+    def test_progress_uses_verified_issue_context_and_drops_unavailable_validation(self) -> None:
+        contexts = Mock(project=self.project)
+        contexts.bound_issue.return_value = {"coordinator_root": str(self.project)}
+        approved = self.inspection("approved")
+        with patch("ai_evo_skills.conversation_progress.inspect_plan_validation", return_value=approved):
+            self.assertEqual(approved, current_plan_validation(contexts, 42))
+        contexts.bound_issue.assert_called_with(42, migrate=False)
+        with patch("ai_evo_skills.conversation_progress.inspect_plan_validation",
+                   side_effect=ConversationError("stale or unavailable")):
+            self.assertIsNone(current_plan_validation(contexts, 42))
 
     def test_v2_approves_json_digest_and_preserves_markdown_digest(self) -> None:
         json_digest = "d" * 64

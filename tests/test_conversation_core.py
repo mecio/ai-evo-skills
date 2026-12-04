@@ -276,6 +276,11 @@ class ConversationCoreTest(unittest.TestCase):
         result = station_progress(issue, 42, "it")
         self.assertIn("PR draft (08)", result)
         self.assertIn("[███░░░░] 3/7 (43%)", result)
+        validation = {"issue": 42, "attempt": 1, "validation": {"status": "approved"}}
+        self.assertIn("[███░░░░] 3/7 (44%)", station_progress(issue, 42, "it", validation))
+        for stale in ({"issue": 42, "attempt": 1, "validation": {"status": "stale"}},
+                      {"issue": 42, "attempt": 2, "validation": {"status": "approved"}}):
+            self.assertIn("[███░░░░] 3/7 (43%)", station_progress(issue, 42, "it", stale))
         self.assertIn("00·", result)
         self.assertIn("04▶", result)
         self.assertIn("06·", result)
@@ -292,6 +297,12 @@ class ConversationCoreTest(unittest.TestCase):
         (run / "assignment.json").write_text(json.dumps(assignment))
         self.assertIn("[███░░░] 3/6 (50%)", station_progress(issue, 42, "en"))
         self.assertNotIn("08", station_progress(issue, 42, "en"))
+        breakdown_session = attempt / "03-breakdown-attempt-01/session.json"
+        breakdown_record = json.loads(breakdown_session.read_text())
+        breakdown_record["status"] = "active"
+        breakdown_session.write_text(json.dumps(breakdown_record))
+        self.assertIn("[██░░░░░] 2/7 (29%)", station_progress(issue, 42, "it"))
+        self.assertIn("[██░░░░░] 2/7 (30%)", station_progress(issue, 42, "it", validation))
 
     def test_workflow_status_explains_interrupted_supervisor_and_timeout(self) -> None:
         issue_root = self.root / "issue-42"

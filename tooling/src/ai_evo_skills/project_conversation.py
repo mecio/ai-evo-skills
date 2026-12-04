@@ -14,7 +14,7 @@ from .conversation_router import parse_command
 from .conversation_store import (IssueConversationStore, _private_directory, _read_json, _write_json,
                                  project_ai_selection, set_project_ai_selection)
 from .conversation_activity_status import _small_object
-from .conversation_progress import _turn_process, station_progress
+from .conversation_progress import _turn_process, current_plan_validation, station_progress
 from .ai_usage import usage_status
 from .conversation_model_routing import ModelRouting
 
@@ -116,7 +116,7 @@ def _assigned_issues(repository: str, login: str, italian: bool,
     return "\n".join(lines)
 
 
-def _project_activities(root: Path, repository: str, italian: bool) -> str:
+def _project_activities(root: Path, repository: str, italian: bool, contexts=None) -> str:
     """Summarize file state and live turn processes for every local project issue."""
     rows = []
     for issue_root in root.glob("issue-[0-9]*"):
@@ -170,7 +170,8 @@ def _project_activities(root: Path, repository: str, italian: bool) -> str:
                            "not-live": "PID non attivo"} if italian else
                           {"none": "no PID recorded", "unverified": "PID unverified",
                            "not-live": "PID not active"})[process]
-        progress = station_progress(issue_root, issue, "it" if italian else "en")
+        progress = station_progress(issue_root, issue, "it" if italian else "en",
+                                    current_plan_validation(contexts, issue))
         percent = re.search(r"\((\d+)%\)", progress)
         progress_label = percent.group(1) + "%" if percent else "—"
         status_icon = ({"active": "🟡", "interrupted": "🔴", "released": "🟣",
@@ -187,8 +188,8 @@ def _project_activities(root: Path, repository: str, italian: bool) -> str:
     if len(rows) > 50:
         lines.append(f"... {len(rows) - 50} altre issue." if italian else
                      f"... {len(rows) - 50} more issues.")
-    lines.append("La percentuale conta le stazioni completate; — indica che manca un obiettivo calcolabile."
-                 if italian else "Progress counts completed stations; — means no calculable goal is recorded.")
+    lines.append("La percentuale conta le stazioni completate e aggiunge 1 punto se il piano corrente è validato; — indica che manca un obiettivo calcolabile."
+                 if italian else "Progress counts completed stations and adds 1 point for a validated current plan; — means no calculable goal is recorded.")
     return "\n".join(lines)
 
 
@@ -233,7 +234,7 @@ def handle_project(service, binding, message):
                                         _issue_tags(text))
         elif text == "/overview":
             response = _project_activities(service.worklog_root, config.project_repository,
-                                           message.language == "it")
+                                           message.language == "it", service.contexts)
         elif text == "/usage":
             response = usage_status(project_ai_selection(service.worklog_root, config.ai_adapter)[0],
                                     italian=message.language == "it")

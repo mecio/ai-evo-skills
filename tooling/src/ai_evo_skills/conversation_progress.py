@@ -5,6 +5,21 @@ import re
 from pathlib import Path
 
 from .conversation_activity_status import _label, _small_object
+from .conversation_models import ConversationError
+from .conversation_plan_validation import inspect_plan_validation
+
+
+def current_plan_validation(contexts, issue: int) -> dict | None:
+    """Return current plan evidence when its project context can be verified."""
+    if contexts is None:
+        return None
+    try:
+        selected = contexts.bound_issue(issue, migrate=False)
+        if selected is None:
+            return None
+        return inspect_plan_validation(contexts.project, Path(selected["coordinator_root"]), issue)
+    except (ConversationError, OSError, KeyError, TypeError, ValueError):
+        return None
 
 
 def _turn_process(active: dict | None) -> str:
@@ -133,7 +148,8 @@ def detailed_progress(issue_root: Path, issue: int, active_work: dict | None,
     return "\n".join(lines)
 
 
-def station_progress(issue_root: Path, issue: int, language: str) -> str:
+def station_progress(issue_root: Path, issue: int, language: str,
+                     plan_validation: dict | None = None) -> str:
     """Estimate station coverage from the current attempt's completed sessions."""
     english = language == "en"
     title = f"Issue #{issue} — {'station progress' if english else 'avanzamento per stazioni'}"
@@ -226,6 +242,12 @@ def station_progress(issue_root: Path, issue: int, language: str) -> str:
     applicable = [stage for stage in range(target + 1) if stage not in skipped]
     done = sum(stage in completed for stage in applicable)
     width = len(applicable)
+    approved = (isinstance(plan_validation, dict)
+                and plan_validation.get("issue") == issue
+                and plan_validation.get("attempt") == int(attempt.name[8:])
+                and isinstance(plan_validation.get("validation"), dict)
+                and plan_validation["validation"].get("status") == "approved")
+    percent = min(100, round(done * 100 / width) + int(approved))
     bar = "█" * done + "░" * (width - done)
     goal = "published branch" if target == 7 and english else "branch pubblicato" if target == 7 else "draft PRs" if english else "PR draft"
     labels = []
@@ -233,8 +255,8 @@ def station_progress(issue_root: Path, issue: int, language: str) -> str:
         symbol = "✓" if stage in completed and stage not in skipped else "·" if stage in skipped else "▶" if stage == current else "○"
         labels.append(f"{stage:02d}{symbol}")
     line = f"{title}: {goal} (07)" if target == 7 else f"{title}: {goal} (08)"
-    line += f"\n[{bar}] {done}/{width} ({round(done * 100 / width)}%)"
+    line += f"\n[{bar}] {done}/{width} ({percent}%)"
     line += "\n" + "  ".join(labels)
-    line += "\n" + ("✓ completed · skipped ▶ current ○ pending. Station count only; not a time estimate."
-                    if english else "✓ completata · saltata ▶ corrente ○ da fare. Conteggio delle stazioni, non stima del tempo.")
+    line += "\n" + ("✓ completed · skipped ▶ current ○ pending. Station count plus 1 point for a validated current plan; not a time estimate."
+                    if english else "✓ completata · saltata ▶ corrente ○ da fare. Conteggio delle stazioni più 1 punto per il piano corrente validato; non stima del tempo.")
     return line

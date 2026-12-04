@@ -54,6 +54,12 @@ def plan_validation_script(project: Path, coordinator: Path) -> Path:
     return local_handoff_script(project, coordinator, "plan_validation")
 
 
+def inspect_plan_validation(project: Path, coordinator: Path, issue: int) -> dict[str, Any]:
+    """Inspect the current canonical plan without approving or changing it."""
+    script = plan_validation_script(project, coordinator)
+    return _inspection(_call(script, coordinator, ["inspect", "--issue", str(issue)]), issue)
+
+
 def report_plan(project: Path, coordinator: Path, issue: int) -> dict[str, Any]:
     """Read the plan report directly from the project helper, without an AI turn."""
     script = local_handoff_script(project, coordinator, "implementation_plan")

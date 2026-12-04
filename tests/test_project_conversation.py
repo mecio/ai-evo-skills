@@ -136,6 +136,9 @@ class ProjectConversationTest(unittest.TestCase):
             "pid": os.getpid(), "start_ticks": int(_birth(os.getpid()))}}))
         reply = self.send("/overview")
         self.assertIn("🟡 #42 · active (run-001) · 12% · active (PID", reply.text)
+        with patch("ai_evo_skills.project_conversation.current_plan_validation", return_value={
+                "issue": 42, "attempt": 1, "validation": {"status": "approved"}}):
+            self.assertIn("🟡 #42 · active (run-001) · 13%", self.send("/overview").text)
         self.agent.run.assert_not_called()
         control.write_text(json.dumps({"issue": 42, "active_work": {
             "pid": 99999999, "start_ticks": 1}}))
