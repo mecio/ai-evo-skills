@@ -47,17 +47,20 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             self.assertEqual(len(revision_choices(Path("/project"), Path("/repo"), 12907)["base_branch"]), 150)
 
     def test_current_values_from_canonical_report(self):
-        report = {"markdown": "- Context: `php83`\n- Modalità: `single`\n- Modalità workspace: `da definire`\n- Branch base: `main`\n"}
+        report = {"markdown": "- Context: `php72`\n- Modalità: `stacked`\n",
+                  "plan": {"context": "php83", "execution_mode": "single",
+                           "workspace_mode": "da definire", "base_branch": "main"}}
         self.assertEqual(revision_current(report), {"context": "php83", "execution_mode": "single",
                                                     "workspace_mode": "da definire", "base_branch": "main"})
         legacy = {"markdown": "- Context: `php83`\n- Modalità: `single`\n- Worktree: `/repo`\n- Branch: `main`\n"}
         self.assertEqual(revision_current(legacy)["workspace_mode"], "da definire")
         self.assertEqual(revision_current(legacy)["base_branch"], "da definire")
+        self.assertNotIn("execution_mode", revision_current(legacy))
         historic = {"markdown": "# Piano legacy\n\nModalità: single.\n",
                     "plan": {"context": "da definire", "execution_mode": "single",
                              "workspace_mode": "da definire", "base_branch": "da definire"}}
         self.assertEqual(revision_current(historic)["execution_mode"], "single")
-        self.assertEqual(revision_current({"markdown": "Modalità: stacked.\n"})["execution_mode"], "stacked")
+        self.assertNotIn("execution_mode", revision_current({"markdown": "Modalità: stacked.\n"}))
 
     def test_plan_info_shows_dynamic_implementation_outside_canonical_markdown(self):
         message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1", "/plan-info",
@@ -132,6 +135,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             digest = "a" * 64
             report = {"issue": 12907, "attempt": 1, "plan_sha256": digest,
                       "markdown": "- Context: `php83`\n- Modalità: `single`\n- Modalità workspace: `da definire`\n- Branch base: `da definire`\n",
+                      "plan": {"context": "php83", "execution_mode": "single",
+                               "workspace_mode": "da definire", "base_branch": "da definire"},
                       "validation": {"status": "required", "message": "Approval needed"}}
             agent.invoke_skill.return_value = {"output": json.dumps(report)}
             service = ConversationService(root, root / "identities.json",
@@ -190,6 +195,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
 
                 # A legacy plan can fill its missing context from the bound checkout during planning.
                 report["markdown"] = "# Piano legacy\n\nModalità: single.\n"
+                report["plan"]["context"] = "da definire"
                 service.contexts.bound_issue = lambda issue: {"coordinator_root": str(root), "context_id": "php83"}
                 menu = send("/revise-plan", 8)
                 self.assertIn("Context: da definire; seleziona", menu.text)
@@ -205,6 +211,20 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                     send(f"/revise-plan {digest} context=php72", 11)
                 send("/revise-plan confirm", 12)
                 self.assertEqual({"expected_sha256": digest, "context": "php83"},
+                                 agent.invoke_skill.call_args.kwargs["inputs"])
+
+                report["plan"]["execution_mode"] = "da definire"
+                report["mode"] = "single"
+                menu = send("/revise-plan", 13)
+                self.assertIn("Modalità: da definire; seleziona", menu.text)
+                self.assertEqual(4, len(menu.actions))
+                page = send("/revise-plan choices execution_mode 1", 14)
+                self.assertIn("- single", page.text)
+                self.assertNotIn("- stacked", page.text)
+                picked = send(page.actions[0]["command"].replace("!", "/", 1), 15)
+                self.assertIn("execution_mode: single", picked.text)
+                send("/revise-plan confirm", 16)
+                self.assertEqual({"expected_sha256": digest, "execution_mode": "single"},
                                  agent.invoke_skill.call_args.kwargs["inputs"])
 
 

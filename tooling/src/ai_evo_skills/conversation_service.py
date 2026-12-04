@@ -1202,8 +1202,16 @@ class ConversationService:
             current = revision_current(report)
             bound_context = selected.get("context_id")
             context_unset = current.get("context") in (None, "da definire")
-            if context_unset and isinstance(bound_context, str) and bound_context in choices["context"]:
-                choices = {**choices, "context": [bound_context]}
+            mode_unset = current.get("execution_mode") in (None, "da definire")
+            recorded_mode = report.get("mode")
+            context_selectable = (context_unset and isinstance(bound_context, str)
+                                  and bound_context in choices["context"])
+            mode_selectable = (mode_unset and isinstance(recorded_mode, str)
+                               and recorded_mode in choices["execution_mode"])
+            if context_selectable or mode_selectable:
+                choices = {**choices,
+                           **({"context": [bound_context]} if context_selectable else {}),
+                           **({"execution_mode": [recorded_mode]} if mode_selectable else {})}
             base_kind, base_command = project_handoff_skill(self.contexts.project, "issue_base_record")
             if base_kind != "cmd":
                 raise ConversationError("project handoff issue_base_record must map to a command")
@@ -1211,14 +1219,18 @@ class ConversationService:
             prefix = "!" if message.channel.adapter == "discord" else "/"
             if command.argument is None:
                 context_line = (f"Context: da definire; seleziona quello della checkout della issue ({bound_context})."
-                                if context_unset and isinstance(bound_context, str) and bound_context in choices["context"]
+                                if context_selectable
                                 else f"Context: {current.get('context', 'non disponibile')} (dato della checkout; per cambiarlo seleziona un'altra checkout e rivaluta la 02).")
+                mode_line = (f"Modalità: da definire; seleziona quella registrata nella 03 ({recorded_mode})."
+                             if mode_selectable else
+                             f"Modalità: {current.get('execution_mode', 'non disponibile')} (dato della 03; per cambiarla revisiona la scomposizione 03).")
                 lines = [f"Issue #{binding.issue}; SHA-256 corrente: {digest}",
                          context_line,
-                         f"Modalità: {current.get('execution_mode', 'non disponibile')} (dato della 03; per cambiarla revisiona la scomposizione 03).",
+                         mode_line,
                          "Completa le impostazioni mancanti scegliendo un campo:"]
-                labels = ({"context": "Context"} if context_unset and isinstance(bound_context, str)
-                          and bound_context in choices["context"] else {})
+                labels = ({"context": "Context"} if context_selectable else {})
+                if mode_selectable:
+                    labels["execution_mode"] = "Modalità"
                 labels.update({"workspace_mode": "Modalità workspace", "base_branch": "Branch base"})
                 for key in labels:
                     values = choices[key]
@@ -1293,15 +1305,15 @@ class ConversationService:
                 if value not in choices[key]:
                     raise ConversationError(f"Valore non disponibile per {key}: {value}")
                 if key in {"context", "execution_mode"} and value != current.get(key) and not (
-                        key == "context" and context_unset and value == bound_context):
+                        key == "context" and context_selectable and value == bound_context
+                        or key == "execution_mode" and mode_selectable and value == recorded_mode):
                     instruction = ("seleziona la checkout corretta e rivaluta la 02" if key == "context"
                                    else "revisiona la scomposizione 03")
                     raise ConversationError(f"{key} è un dato verificato: per cambiarlo {instruction}.")
-            if not any(key in inputs for key in ("context", "workspace_mode", "base_branch")):
-                raise ConversationError("Seleziona context, workspace_mode o base_branch da completare.")
+            if not any(key in inputs for key in ("context", "execution_mode", "workspace_mode", "base_branch")):
+                raise ConversationError("Seleziona un metadato del piano da completare.")
             if not confirm:
-                summary = "\n".join(f"{key}: {inputs.get(key, bound_context if key == 'context' and context_unset
-                                                       and isinstance(bound_context, str) else current.get(key, 'invariato (vedi plan-info)'))}"
+                summary = "\n".join(f"{key}: {inputs.get(key, current.get(key, 'da scegliere'))}"
                                     for key in choices)
                 confirmation = (f"{prefix}revise-plan confirm" if picked else
                                 f"{prefix}revise-plan confirm {command.argument}")

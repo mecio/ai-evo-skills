@@ -118,25 +118,14 @@ def revision_choices(project: Path, coordinator: Path, issue: int) -> dict[str, 
 
 
 def revision_current(report: dict[str, Any]) -> dict[str, str]:
-    """Extract the four metadata values displayed in the canonical plan report."""
-    markdown = report.get("markdown", "")
-    labels = {"context": "Context", "execution_mode": "Modalità",
-              "workspace_mode": "Modalità workspace", "base_branch": "Branch base"}
-    current = {}
-    for key, label in labels.items():
-        match = re.search(rf"^- {re.escape(label)}: `([^`\n]+)`$", markdown, re.MULTILINE)
-        if match:
-            current[key] = match.group(1)
+    """Read planning metadata from the canonical technical plan, never its Markdown view."""
     plan = report.get("plan")
+    current: dict[str, str] = {}
     if isinstance(plan, dict):
-        for key in labels:
+        for key in ("context", "execution_mode", "workspace_mode", "base_branch"):
             value = plan.get(key)
-            if key not in current and isinstance(value, str) and value:
+            if isinstance(value, str) and value:
                 current[key] = value
-    if "execution_mode" not in current:
-        legacy_mode = re.search(r"^Modalità: (single|stacked|epic)\.$", markdown, re.MULTILINE)
-        if legacy_mode:
-            current["execution_mode"] = legacy_mode.group(1)
     for key in ("workspace_mode", "base_branch"):
         current.setdefault(key, "da definire")
     return current
