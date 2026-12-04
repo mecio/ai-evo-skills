@@ -85,7 +85,7 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     timeout = float(request.get("timeout", 900))
     extra = request.get("inputs", {})
-    if (not isinstance(extra, dict) or set(extra) - {"expected_sha256", "context", "execution_mode", "worktree", "branch"}
+    if (not isinstance(extra, dict) or set(extra) - {"expected_sha256", "context", "execution_mode", "workspace_mode", "base_branch"}
             or any(not isinstance(value, str) for value in extra.values())):
         raise RuntimeError("invalid project skill inputs")
     inputs = {"issue": str(issue), **extra}

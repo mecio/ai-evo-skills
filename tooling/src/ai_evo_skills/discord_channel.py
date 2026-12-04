@@ -124,7 +124,7 @@ class DiscordConversationSink:
                             re.fullmatch(
                                 r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
                                 command) or re.fullmatch(
-                                r"!revise-plan(?: (?:confirm|choices (?:context|execution_mode|worktree|branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|worktree|branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?",
+                                r"!revise-plan(?: (?:confirm|choices (?:workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?",
                                 command) or command in PROJECT_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")
                 buttons.append({"type": 2, "style": 2 if command.startswith("!discuss-choice") else 1,

@@ -23,31 +23,55 @@ class PlanRevisionRoutingTests(unittest.TestCase):
         self.assertEqual(parse_command("/revise-plan").name, "revise-plan")
         self.assertEqual(parse_command(f"/revise-plan {digest} context=php83").name, "revise-plan")
         self.assertEqual(parse_command(
-            f"/revise-plan confirm {digest} context=php83 branch=main").name, "revise-plan")
-        self.assertEqual(parse_command("/revise-plan choices branch 2").argument, "choices branch 2")
+            f"/revise-plan confirm {digest} workspace_mode=current base_branch=main").name, "revise-plan")
+        self.assertEqual(parse_command("/revise-plan choices base_branch 2").argument, "choices base_branch 2")
         self.assertEqual(parse_command("/revise-plan confirm").argument, "confirm")
-        self.assertEqual(parse_command("/revise-plan pick " + digest[:16] + " branch 1 " + "b" * 12).name,
+        self.assertEqual(parse_command("/revise-plan pick " + digest[:16] + " base_branch 1 " + "b" * 12).name,
                          "revise-plan")
 
     def test_rejects_duplicate_field_and_free_text_issue(self):
         digest = "a" * 64
-        for value in (f"/revise-plan {digest} context=a context=b",
+        for value in (f"/revise-plan {digest} workspace_mode=a workspace_mode=b",
                       f"/revise-plan {digest} issue=12907",
+                      f"/revise-plan {digest} worktree=/tmp/repo",
+                      f"/revise-plan {digest} branch=main",
                       f"/revise-plan {'A' * 64} context=a"):
             with self.subTest(value=value), self.assertRaises(ConversationError):
                 parse_command(value)
 
     def test_many_local_branches_are_accepted(self):
         options = {"context": ["php83"], "execution_mode": ["single"],
-                   "worktree": ["/repo"], "branch": [f"branch-{n}" for n in range(150)]}
+                   "workspace_mode": ["current", "isolated"], "base_branch": [f"branch-{n}" for n in range(150)]}
         with patch("ai_evo_skills.conversation_plan_validation.local_handoff_script", return_value=Path("/script")), patch(
                 "ai_evo_skills.conversation_plan_validation._call", return_value={"issue": 12907, "choices": options}):
-            self.assertEqual(len(revision_choices(Path("/project"), Path("/repo"), 12907)["branch"]), 150)
+            self.assertEqual(len(revision_choices(Path("/project"), Path("/repo"), 12907)["base_branch"]), 150)
 
     def test_current_values_from_canonical_report(self):
-        report = {"markdown": "- Context: `php83`\n- Modalità: `single`\n- Worktree: `/repo`\n- Branch: `main`\n"}
+        report = {"markdown": "- Context: `php83`\n- Modalità: `single`\n- Modalità workspace: `da definire`\n- Branch base: `main`\n"}
         self.assertEqual(revision_current(report), {"context": "php83", "execution_mode": "single",
-                                                    "worktree": "/repo", "branch": "main"})
+                                                    "workspace_mode": "da definire", "base_branch": "main"})
+        legacy = {"markdown": "- Context: `php83`\n- Modalità: `single`\n- Worktree: `/repo`\n- Branch: `main`\n"}
+        self.assertEqual(revision_current(legacy)["workspace_mode"], "da definire")
+        self.assertEqual(revision_current(legacy)["base_branch"], "da definire")
+
+    def test_plan_info_shows_dynamic_implementation_outside_canonical_markdown(self):
+        message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1", "/plan-info",
+                                 datetime.now(timezone.utc).isoformat(), language="it")
+        report = {"issue": 12907, "attempt": 1, "plan_sha256": "a" * 64,
+                  "markdown": "# Piano\n- Modalità workspace: `da definire`\n- Branch base: `da definire`\n",
+                  "validation": {"status": "required", "message": "Completare il piano"},
+                  "implementation": {"worktree": "non ancora assegnata", "branch": "non ancora creato"}}
+        before = ConversationService._format_plan_info(message, 12907, report)
+        self.assertIn("worktree: non ancora assegnata; branch: non ancora creato", before)
+        self.assertNotIn("approve-plan", before)
+        report["implementation"] = {"worktree": "/repo/issue-12907", "branch": "feature/12907"}
+        after = ConversationService._format_plan_info(message, 12907, report)
+        self.assertIn("worktree: /repo/issue-12907; branch: feature/12907", after)
+        self.assertEqual(report["plan_sha256"], "a" * 64)
+        report["markdown"] = "# Piano legacy\n- Context: `php83`\n- Modalità: `single`\n- Worktree: `/repo`\n- Branch: `main`\n"
+        legacy = ConversationService._format_plan_info(message, 12907, report)
+        self.assertIn("# Piano legacy", legacy)
+        self.assertNotIn("approve-plan", legacy)
 
     def test_discord_buttons_show_values_and_confirm_selected_branch(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -61,7 +85,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             agent = Mock()
             digest = "a" * 64
             report = {"issue": 12907, "attempt": 1, "plan_sha256": digest,
-                      "markdown": "- Context: `php83`\n- Modalità: `single`\n- Worktree: `/repo`\n- Branch: `main`\n",
+                      "markdown": "- Context: `php83`\n- Modalità: `single`\n- Modalità workspace: `da definire`\n- Branch base: `da definire`\n",
                       "validation": {"status": "required", "message": "Approval needed"}}
             agent.invoke_skill.return_value = {"output": json.dumps(report)}
             service = ConversationService(root, root / "identities.json",
@@ -71,7 +95,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             identities = Mock()
             identities.assignee.return_value = True
             choices = {"context": ["php72", "php83"], "execution_mode": ["single", "stacked"],
-                       "worktree": ["/repo"], "branch": ["main", "feature/foo"]}
+                       "workspace_mode": ["current", "isolated"], "base_branch": ["main", "feature/foo"]}
             def send(command, number):
                 message = InboundMessage(channel, str(number), "user-1", command,
                                          datetime.now(timezone.utc).isoformat())
@@ -83,22 +107,36 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                     "ai_evo_skills.conversation_service.project_handoff_skill", return_value=("recipe", "revision-recipe")), patch(
                     "ai_evo_skills.conversation_service.project_skill_names", return_value=["revision-recipe"]):
                 first = send("/revise-plan", 1)
-                self.assertEqual(4, len(first.actions))
-                page = send("/revise-plan choices branch 1", 2)
+                self.assertEqual(2, len(first.actions))
+                self.assertIn("rivaluta la 02", first.text)
+                self.assertIn("revisiona la scomposizione 03", first.text)
+                with self.assertRaisesRegex(ConversationError, "dato verificato"):
+                    send(f"/revise-plan {digest} context=php72 workspace_mode=current", 10)
+                with self.assertRaisesRegex(ConversationError, "dato verificato"):
+                    send(f"/revise-plan {digest} execution_mode=stacked workspace_mode=current", 11)
+                with self.assertRaisesRegex(ConversationError, "Valore non disponibile"):
+                    send(f"/revise-plan {digest} workspace_mode=unknown", 12)
+                with self.assertRaisesRegex(ConversationError, "digest del piano è cambiato"):
+                    send(f"/revise-plan {'b' * 64} workspace_mode=current", 13)
+                with self.assertRaisesRegex(ConversationError, "Completa modalità workspace"):
+                    send(f"/approve-plan {digest}", 14)
+                with self.assertRaisesRegex(ConversationError, "impostazioni mancanti"):
+                    send("/run", 15)
+                page = send("/revise-plan choices base_branch 1", 2)
                 self.assertIn("feature/foo", page.text)
                 self.assertEqual("feature/foo", page.actions[1]["label"])
                 self.assertEqual("!revise-plan", page.actions[-1]["command"])
                 picked = send(page.actions[1]["command"].replace("!", "/", 1), 3)
-                self.assertIn("branch: feature/foo", picked.text)
+                self.assertIn("base_branch: feature/foo", picked.text)
                 self.assertEqual("Modifica altro campo", picked.actions[0]["label"])
                 menu = send("/revise-plan", 4)
                 self.assertIn("selezionato: feature/foo", menu.text)
-                context_page = send("/revise-plan choices context 1", 5)
+                context_page = send("/revise-plan choices workspace_mode 1", 5)
                 picked_context = send(context_page.actions[0]["command"].replace("!", "/", 1), 6)
-                self.assertIn("context: php72", picked_context.text)
-                self.assertIn("branch: feature/foo", picked_context.text)
+                self.assertIn("workspace_mode: current", picked_context.text)
+                self.assertIn("base_branch: feature/foo", picked_context.text)
                 send(picked_context.actions[1]["command"].replace("!", "/", 1), 7)
-                self.assertEqual({"expected_sha256": digest, "context": "php72", "branch": "feature/foo"},
+                self.assertEqual({"expected_sha256": digest, "workspace_mode": "current", "base_branch": "feature/foo"},
                                  agent.invoke_skill.call_args.kwargs["inputs"])
 
 

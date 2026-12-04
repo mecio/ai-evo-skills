@@ -150,6 +150,20 @@ class ConversationService:
         default, revision = project_ai_selection(self.worklog_root, self.config.ai_adapter)
         return store.ai_adapter(message.channel, default, revision=revision), revision
 
+    def _plan_completion_required(self, issue: int, coordinator: Path) -> bool:
+        """Guard projects using the plan revision contract before approval or stage 04."""
+        if self.contexts is None:
+            return False
+        try:
+            project_handoff_skill(self.contexts.project, "plan_revision")
+            report = report_plan(self.contexts.project, coordinator, issue)
+        except ConversationError:
+            return False  # No canonical plan yet; the catalog controls earlier stages.
+        markdown = report["markdown"]
+        current = revision_current(report)
+        return ("- Modalità workspace:" not in markdown or "- Branch base:" not in markdown
+                or any(current[key] == "da definire" for key in ("workspace_mode", "base_branch")))
+
     @staticmethod
     def _reply(message: InboundMessage, kind: str, text: str,
                *, actions: tuple[dict[str, Any], ...] = ()) -> OutboundMessage:
@@ -1120,6 +1134,8 @@ class ConversationService:
             selected = self.contexts.bound_issue(binding.issue)
             if selected is None:
                 raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+            if self._plan_completion_required(binding.issue, Path(selected["coordinator_root"])):
+                raise ConversationError("Completa modalità workspace e branch base verificato con /revise-plan prima di validare il piano.")
             if store.get_pending() is not None:
                 raise ConversationError("Rispondi alla domanda pendente del supervisor prima di validare il piano.")
             if store.cancel_request() is not None:
@@ -1180,18 +1196,20 @@ class ConversationService:
             prefix = "!" if message.channel.adapter == "discord" else "/"
             if command.argument is None:
                 lines = [f"Issue #{binding.issue}; SHA-256 corrente: {digest}",
-                         "Scegli un campo. I pulsanti aprono i valori disponibili:"]
-                labels = {"context": "Context", "execution_mode": "Modalità",
-                          "worktree": "Worktree", "branch": "Branch"}
-                for key, values in choices.items():
-                    available = ", ".join(values) if len(values) <= 5 and key != "worktree" else f"{len(values)} scelte"
+                         f"Context: {current.get('context', 'non disponibile')} (dato della checkout; per cambiarlo seleziona un'altra checkout e rivaluta la 02).",
+                         f"Modalità: {current.get('execution_mode', 'non disponibile')} (dato della 03; per cambiarla revisiona la scomposizione 03).",
+                         "Completa le impostazioni mancanti scegliendo un campo:"]
+                labels = {"workspace_mode": "Modalità workspace", "base_branch": "Branch base"}
+                for key in labels:
+                    values = choices[key]
+                    available = ", ".join(values) if len(values) <= 5 else f"{len(values)} scelte"
                     selected_value = f"; selezionato: {draft[key]}" if key in draft else ""
                     lines.append(f"- {labels[key]} (attuale: {current.get(key, 'non disponibile')}{selected_value}): {available}. "
                                  f"{prefix}revise-plan choices {key} 1")
-                lines.append("Scegli uno o più valori, poi conferma il riepilogo. "
-                             f"Puoi anche scrivere {prefix}revise-plan {digest} context=<valore> branch=<valore>.")
+                lines.append("Il branch base deve prima essere dichiarato e verificato in issue-base.json con enabu-cmd-record-github-issue-base; la scelta qui non registra la dichiarazione.")
+                lines.append(f"Scegli i valori e conferma, oppure scrivi {prefix}revise-plan {digest} workspace_mode=<valore> base_branch=<valore>.")
                 actions = [{"label": labels[key], "command": f"!revise-plan choices {key} 1"}
-                           for key in choices]
+                           for key in labels]
                 if draft:
                     actions.append({"label": "Conferma scelte", "command": "!revise-plan confirm"})
                 return self._reply(message, "command_result", "\n".join(lines),
@@ -1206,6 +1224,8 @@ class ConversationService:
                 lines = [f"{field}: scegli un valore (pagina {page} di {(len(values) + 4) // 5}).",
                          f"Valore attuale: {current.get(field, 'non disponibile')}; "
                          f"selezionato: {draft.get(field, 'nessuno')}; SHA-256: {digest}"]
+                if field == "base_branch":
+                    lines.append("Se manca issue-base.json, registra e verifica prima il branch base con enabu-cmd-record-github-issue-base. Questa scelta non lo dichiara.")
                 actions = []
                 for index in range(start, min(start + 5, len(values))):
                     value = values[index]
@@ -1252,6 +1272,12 @@ class ConversationService:
             for key, value in inputs.items():
                 if value not in choices[key]:
                     raise ConversationError(f"Valore non disponibile per {key}: {value}")
+                if key in {"context", "execution_mode"} and value != current.get(key):
+                    instruction = ("seleziona la checkout corretta e rivaluta la 02" if key == "context"
+                                   else "revisiona la scomposizione 03")
+                    raise ConversationError(f"{key} è un dato verificato: per cambiarlo {instruction}.")
+            if not any(key in inputs for key in ("workspace_mode", "base_branch")):
+                raise ConversationError("Seleziona workspace_mode o base_branch da completare.")
             if not confirm:
                 summary = "\n".join(f"{key}: {inputs.get(key, current.get(key, 'invariato (vedi plan-info)'))}"
                                     for key in choices)
@@ -1273,6 +1299,11 @@ class ConversationService:
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               command.argument or "")
         if command and command.name == "run":
+            if self.contexts is not None:
+                selected = self.contexts.bound_issue(binding.issue)
+                if selected is not None and self._plan_completion_required(
+                        binding.issue, Path(selected["coordinator_root"])):
+                    raise ConversationError("Il piano ha impostazioni mancanti: completa modalità workspace e branch base con /revise-plan prima della 04.")
             return self._supervise(store, binding, message, developer.developer_id,
                                    command.argument or "supervised-local")
         if command and command.name == "resume":
@@ -1366,12 +1397,26 @@ class ConversationService:
                     + "\n") if isinstance(report_status, str) else ""
         heading = (f"Issue #{issue}, attempt {report['attempt']}\n"
                    f"{progress}{validation_label}: {status} — {detail}\n"
-                   f"SHA-256: {digest if isinstance(digest, str) else 'unavailable'}\n\n")
+                   f"SHA-256: {digest if isinstance(digest, str) else 'unavailable'}\n")
+        implementation = report.get("implementation")
+        if isinstance(implementation, dict):
+            worktree, branch = implementation.get("worktree"), implementation.get("branch")
+            if isinstance(worktree, str) and isinstance(branch, str):
+                label = "Stato implementazione (dinamico, fuori dal piano canonico)" if message.language == "it" else "Implementation state (dynamic, outside the canonical plan)"
+                heading += f"{label}: worktree: {worktree}; branch: {branch}\n"
+        heading += "\n"
         markdown = report["markdown"]
         complete = len(heading) + len(markdown) <= 60_000
         output = heading + (markdown if complete else markdown[:max(0, 60_000 - len(heading))]
                             + "\n[Plan truncated; read the canonical artifact before approval.]")
-        if (complete and status == "required" and isinstance(digest, str)
+        settings = revision_current(report)
+        new_contract = (isinstance(implementation, dict) or "- Modalità workspace:" in markdown
+                        or "- Branch base:" in markdown)
+        incomplete = new_contract and ("- Modalità workspace:" not in markdown
+                                       or "- Branch base:" not in markdown
+                                       or any(settings[key] == "da definire"
+                                              for key in ("workspace_mode", "base_branch")))
+        if (complete and status == "required" and not incomplete and isinstance(digest, str)
                 and re.fullmatch(r"[0-9a-f]{64}", digest)):
             prefix = "!" if message.channel.adapter == "discord" else "/"
             prompt = "Per validare questo piano" if message.language == "it" else "To validate this plan"

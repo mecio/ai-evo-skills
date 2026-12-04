@@ -903,7 +903,7 @@ class ConversationCoreTest(unittest.TestCase):
         client.send_message.side_effect = ["3"]
         choice = OutboundMessage(ChannelRef("discord", "12345678901234567"), "command_result",
                                  "Select branch", "turn-branch", "branch-buttons", actions=(
-                                     {"label": "feature/foo", "command": "!revise-plan pick " + "a" * 16 + " branch 2 " + "b" * 12},))
+                                     {"label": "feature/foo", "command": "!revise-plan pick " + "a" * 16 + " base_branch 2 " + "b" * 12},))
         sink.send(choice)
         self.assertIn("!revise-plan pick", client.send_message.call_args.kwargs["components"][0]["components"][0]["custom_id"])
 
@@ -931,8 +931,8 @@ class ConversationCoreTest(unittest.TestCase):
         interaction.data = {"custom_id": "ai-evo:command:!switch-ai claude"}
         self.assertEqual("!switch-ai claude", _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
-        interaction.data = {"custom_id": "ai-evo:command:!revise-plan choices branch 1"}
-        self.assertEqual("!revise-plan choices branch 1", _decision_interaction_raw(
+        interaction.data = {"custom_id": "ai-evo:command:!revise-plan choices base_branch 1"}
+        self.assertEqual("!revise-plan choices base_branch 1", _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!approve invalid"}
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="900"))

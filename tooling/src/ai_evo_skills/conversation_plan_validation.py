@@ -59,11 +59,15 @@ def report_plan(project: Path, coordinator: Path, issue: int) -> dict[str, Any]:
     script = local_handoff_script(project, coordinator, "implementation_plan")
     value = _call(script, coordinator, ["--issue", str(issue), "--local-only"], max_output=512 * 1024)
     validation = value.get("validation")
+    implementation = value.get("implementation")
     if (value.get("schema_version") != 1 or type(value.get("issue")) is not int
             or value["issue"] != issue or type(value.get("attempt")) is not int
             or value["attempt"] < 1 or not isinstance(value.get("markdown"), str)
             or not isinstance(validation, dict) or not isinstance(validation.get("status"), str)
-            or not isinstance(validation.get("message"), str)):
+            or not isinstance(validation.get("message"), str)
+            or (implementation is not None and (not isinstance(implementation, dict)
+                or set(implementation) != {"worktree", "branch"}
+                or any(not isinstance(implementation[key], str) for key in ("worktree", "branch"))))):
         raise ConversationError("plan report helper returned an invalid schema")
     return value
 
@@ -73,7 +77,7 @@ def revision_choices(project: Path, coordinator: Path, issue: int) -> dict[str, 
     value = _call(script, coordinator, ["choices", "--issue", str(issue)], max_output=512 * 1024)
     choices = value.get("choices")
     if (value.get("issue") != issue or not isinstance(choices, dict)
-            or set(choices) != {"context", "execution_mode", "worktree", "branch"}
+            or set(choices) != {"context", "execution_mode", "workspace_mode", "base_branch"}
             or any(not isinstance(options, list) or not options or len(options) > 10000
                    or any(not isinstance(item, str) or not item or len(item) > 256 for item in options)
                    for options in choices.values())):
@@ -85,12 +89,14 @@ def revision_current(report: dict[str, Any]) -> dict[str, str]:
     """Extract the four metadata values displayed in the canonical plan report."""
     markdown = report.get("markdown", "")
     labels = {"context": "Context", "execution_mode": "Modalità",
-              "worktree": "Worktree", "branch": "Branch"}
+              "workspace_mode": "Modalità workspace", "base_branch": "Branch base"}
     current = {}
     for key, label in labels.items():
         match = re.search(rf"^- {re.escape(label)}: `([^`\n]+)`$", markdown, re.MULTILINE)
         if match:
             current[key] = match.group(1)
+    for key in ("workspace_mode", "base_branch"):
+        current.setdefault(key, "da definire")
     return current
 
 
