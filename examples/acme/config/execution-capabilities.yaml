@@ -4,6 +4,9 @@ skill_roles:
   push_stacked_branch: acme-cmd-push-git-stacked-branch
   push_stacked_stack: acme-cmd-push-git-stacked-stack
   submit_stack_prs: acme-cmd-submit-github-stack-prs
+  recover_interrupted_implementation: acme-cmd-recover-interrupted-implementation
+script_roles:
+  gated_github_effect: acme-gated-github-effect
 capability_roles:
   git_prepare_branch: acme.git-prepare-branch
   git_commit: acme.git-commit

@@ -11,4 +11,4 @@ context_probe_script: scripts/acme-conversation-context
 
 handoffs:
   implementation_plan: {kind: cmd, name: acme-cmd-report-github-issue-implementation-plan}
-  # issue_base_record: {kind: cmd, name: <project-command-for-verified-issue-base>}
+  issue_base_record: {kind: cmd, name: acme-cmd-record-github-issue-base}

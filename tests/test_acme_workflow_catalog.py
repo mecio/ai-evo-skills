@@ -49,6 +49,23 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
         handoff = index["handoffs"]["implementation_plan"]
         self.assertEqual("cmd", handoff["kind"])
         self.assertTrue((CATALOG / "commands" / handoff["name"] / "SKILL.md").is_file())
+        base = index["handoffs"]["issue_base_record"]
+        self.assertEqual("cmd", base["kind"])
+        self.assertTrue((CATALOG / "commands" / base["name"] / "SKILL.md").is_file())
+
+    def test_codex_role_targets_exist_and_remote_example_fails_closed(self) -> None:
+        config = yaml.safe_load((EXAMPLE / "config/execution-capabilities.yaml").read_text())
+        recovery = config["skill_roles"]["recover_interrupted_implementation"]
+        self.assertTrue((CATALOG / "commands" / recovery / "SKILL.md").is_file())
+        script = SCRIPTS / config["script_roles"]["gated_github_effect"]
+        self.assertTrue(script.is_file())
+        self.assertTrue(os.access(script, os.X_OK))
+        for operation in ("push-branch", "push-stack-branch", "pr-create", "pr-update", "pr-draft"):
+            with self.subTest(operation=operation):
+                result = subprocess.run((str(script), operation, '{"issue":42}'),
+                                        text=True, capture_output=True, check=False)
+                self.assertEqual(2, result.returncode)
+                self.assertIn("before publication", result.stderr)
 
     def test_conversation_probe_requires_primary_configured_trunk_and_explicit_issue_choice(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -79,6 +96,8 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
                              _catalog_commands(project))
             self.assertEqual(("cmd", "acme-cmd-report-github-issue-implementation-plan"),
                              project_handoff_skill(project, "implementation_plan"))
+            self.assertEqual(("cmd", "acme-cmd-record-github-issue-base"),
+                             project_handoff_skill(project, "issue_base_record"))
             contexts = ConversationContexts(project, worklog)
             self.assertEqual([{"context_id": "primary", "trunk_ref": "refs/heads/main",
                                "coordinator_root": str(project)}], contexts.candidates())

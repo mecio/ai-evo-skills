@@ -25,6 +25,8 @@ cp .ai-evo/examples/acme/post-workflow-publishers.md .ai-evo-prj/skills/post-wor
 Before running a recipe, replace every placeholder in `acme-worktrees.yaml` and `acme-git-branches.yaml` with the
 project's worktree roots, runtime and lint commands, branch strategy and stack tool. The helpers are copied as a starting
 implementation; validate their behavior against the repository before allowing commits, pushes or pull requests.
+The Codex broker maps remote publication to `acme-gated-github-effect`. This example helper rejects every
+remote effect until the adopting project implements and reviews its own guarded push and PR operations.
 The catalog requires the Claude adapter for the fixed, capability-scoped local scripts; Codex can run the AI and
 GitHub steps through the default executor or `command_executor=codex`.
 For machine-specific worktree roots, copy `acme-worktrees.local.tpl.yaml` to
@@ -33,7 +35,7 @@ values that differ locally. `acme-worktree-context` merges this ignored file ove
 
 ## Workflow
 
-The catalog contains 47 direct commands and 14 recipes. Recipe steps call specific operations and record immutable
+The catalog contains 49 direct commands and 14 recipes. Recipe steps call specific operations and record immutable
 worklog checkpoints; there is no generic workflow-phase command.
 
 | Phase | Recipe | Outcome |
@@ -117,6 +119,10 @@ the corresponding `kind: cmd` or `kind: recipe`. `!<catalog-skill-name>` needs n
 mapping: it resolves the exact name from `catalog/commands`, `catalog/recipes`, or `custom/recipes`. Other bridge
 requests use `commands.issue_discussion`, `commands.issue_supervision`, and the optional
 `commands.project_discussion` roles. See [catalog skill routing](../../docs/conversation-channels.md#catalog-skill-routing).
+
+The `issue_base_record` handoff points to `acme-cmd-record-github-issue-base`, which verifies an explicitly
+chosen local branch before recording `issue-base.json`. The recovery role points to
+`acme-cmd-recover-interrupted-implementation`; it reconciles the recorded checkpoint before resuming a step.
 
 After setting the project trunk and configuring the Discord publisher, validate the
 catalog and run `work conversations setup --no-start`. For later changes to a `commands` role, stop
