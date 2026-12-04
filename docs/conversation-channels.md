@@ -108,7 +108,7 @@ The bridge owns the public command names and the authorization checks. The appli
 
 The `commands` roles point to commands in `skills/catalog/commands/`. The `implementation_plan` handoff may point to a local script in `scripts/`, a command in `skills/catalog/commands/`, or a recipe in `skills/catalog/recipes/` or `skills/custom/recipes/`. Setup rejects a configured handoff whose target file is missing; invocation checks the catalog entry and its declared kind. If the handoff is absent, `!plan-info` reports that it is not configured. Direct `!<catalog-skill-name>` requests search the catalog by exact name and require a unique match. Built-in bridge commands take precedence over direct names.
 
-The core contains no Enabu skill names. Projects that use Enabu recipes put their own names in the index above; projects with different catalogs use their names. `!progressbar` reads station receipts and recognizes numbered recipe names such as `<namespace>-recipe-04-...` without depending on a particular namespace.
+Projects put their own recipe names in the index above. `!progressbar` reads station receipts and recognizes numbered recipe names such as `<namespace>-recipe-04-...` without depending on a particular namespace.
 
 ## CLI
 

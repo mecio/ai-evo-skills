@@ -225,7 +225,7 @@ class ConversationCoreTest(unittest.TestCase):
         (run / "001-event.json").write_text(json.dumps({
             "schema_version": 1, "recorded_at": NOW.isoformat(), "event": {
                 "type": "decision", "decision": {
-                    "recipe": "enabu-recipe-04-recover-interrupted-implementation"}}}))
+                    "recipe": "acme-recipe-04-recover-interrupted-implementation"}}}))
         attempt = issue / "attempt-01"
         attempt.mkdir()
         (attempt / "04-implementation-recovery.json").write_text(json.dumps({
@@ -235,7 +235,7 @@ class ConversationCoreTest(unittest.TestCase):
             "previous_assignment_id": "run-004"}))
         detail = detailed_progress(issue, 42, None, "it")
         self.assertIn("run-005 attivo", detail)
-        self.assertIn("enabu-recipe-04-recover-interrupted-implementation", detail)
+        self.assertIn("acme-recipe-04-recover-interrupted-implementation", detail)
         self.assertIn("pre-tests-completed", detail)
         self.assertIn("prossima implementation-applied", detail)
         self.assertIn("nessun turno attivo registrato", detail)

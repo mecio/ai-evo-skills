@@ -1,144 +1,112 @@
-# Riprendere una recipe da Claude nel terminale
+# Resume a recipe from Claude in the terminal
 
-Questa procedura serve quando una recipe avviata dalla conversazione Discord si è fermata su una domanda,
-un errore o un guard di contesto e vuoi continuare dalla sessione Claude Code nel terminale o nell'integrazione
-JetBrains. La recipe deve essere ripresa dal catalogo e dal suo worklog: non modificare a mano `events.jsonl`,
-`current.json`, il journal della recipe o `conversations/control.json`.
+Use this procedure when a recipe started from a Discord conversation pauses for a question, error or context guard and you want to continue from Claude Code in a terminal or JetBrains. Resume the recipe through its catalog and worklog. Do not edit `events.jsonl`, `current.json`, the recipe journal or `conversations/control.json` by hand.
 
-## 1. Verifica lo stato condiviso
+## 1. Check shared state
 
-Dal worktree applicativo che contiene `.ai-evo` e punta allo stesso `.ai-evo-work`, controlla conversazione,
-workflow e delega:
+From the application worktree containing `.ai-evo` and pointing to the same `.ai-evo-work`, check the conversation, workflow and delegation:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work conversations status --adapter discord
 .ai-evo/bin/ai-evo-skills work autopilot status --issue 12905
 ```
 
-`conversations status` descrive il turno Discord e il relativo owner; `autopilot status` descrive la delega
-dell'attuale tentativo. Nessuno dei due comandi prova che un processo Claude sia ancora vivo. Per lo stato del
-workflow usa le activity note mostrate da `!status` oppure leggi il worklog locale. Un evento `started` senza
-un esito indica un passo registrato come aperto, non una prova di processo attivo.
+`conversations status` describes the Discord turn and its owner; `autopilot status` describes delegation for the current attempt. Neither command proves that a Claude process is still alive. For workflow state, use the activity notes shown by `!status` or read the local worklog. A `started` event without an outcome marks a recorded open step, not proof of a running process.
 
-Questa ripresa lascia l'ownership della conversazione a Discord. Non usare `!take`, `/take` o
-`work conversations cli --issue` e non modificare `conversations/control.json`: qui Claude esegue la recipe dal
-worktree coordinatore e scrive nello stesso worklog, mentre Discord resta il canale proprietario per le risposte,
-le approvazioni e le decisioni. `autopilot enable` modifica solo la delega dell'attuale tentativo e non trasferisce
-l'ownership.
+Discord retains conversation ownership during this resume. Do not use `!take`, `/take` or `work conversations cli --issue`, and do not edit `conversations/control.json`. Claude runs the recipe from the coordinator worktree and writes to the same worklog, while Discord remains the owning channel for answers, approvals and decisions. `autopilot enable` changes delegation only for the current attempt; it does not transfer ownership.
 
-Se il tentativo non ha ancora un obiettivo di autopilot, scegline uno esplicitamente. Per una recipe che può
-arrivare alla pubblicazione di una bozza PR:
+If the attempt does not yet have an autopilot goal, choose one explicitly. For a recipe that may publish a draft PR:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work autopilot enable \
   --issue 12905 --goal draft-pr --source cli
 ```
 
-Per il solo push del branch usa `--goal branch-only`. Se il record è storico e manca il goal, usa invece:
+For branch push only, use `--goal branch-only`. If this is a historical record without a goal, use:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work autopilot migrate-goal \
   --issue 12905 --goal draft-pr
 ```
 
-Il comando rifiuta un tentativo non più attivo o un obiettivo conflittuale.
-L'abilitazione registra il consenso e non avvia da sola la recipe.
+The command rejects an attempt that is no longer active or has a conflicting goal. Enabling autopilot records consent; it does not start the recipe.
 
-## 2. Prepara Claude nel worktree corretto
+## 2. Prepare Claude in the correct worktree
 
-Installa gli hook una volta in ogni worktree nel quale Claude lavora:
+Install the hooks once in each worktree where Claude runs:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work activity install-claude-hooks
 ```
 
-Apri Claude dalla checkout coordinatrice selezionata dalla conversazione. Se esiste un binding di contesto,
-verificalo prima di eseguire una nuova transizione. La verifica richiede i valori del binding e del worklog:
+Open Claude from the coordinator checkout selected by the conversation. If a context binding exists, verify it before another transition. Verification requires values from the binding and worklog:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work conversations context verify \
   --repository-root "$PWD" \
   --issue 12905 \
-  --worklog-session-name '<sessione>' \
-  --expected-coordinator-root '<checkout-coordinatrice>' \
+  --worklog-session-name '<session>' \
+  --expected-coordinator-root '<coordinator-checkout>' \
   --expected-context-id '<context-id>' \
   --expected-trunk-ref '<trunk-ref>'
 ```
 
-La risposta `verified` consente la gestione della conversazione senza cambiare il suo owner; `unbound` o `mismatch`
-richiede di risolvere il binding attraverso il canale proprietario prima di riprendere. Il percorso dal quale hai
-lanciato Claude non seleziona da solo il worktree e un errore di ownership non va aggirato con un take locale.
+A `verified` response permits conversation management without changing its owner. An `unbound` or `mismatch` response requires resolving the binding through the owning channel before resuming. Claude's launch directory alone does not select the worktree. Do not bypass an ownership error with a local take.
 
-## 3. Chiedi a Claude di riprendere il prefisso verificato
+## 3. Ask Claude to resume the verified prefix
 
-Nel terminale di Claude usa una richiesta esplicita, indicando issue, recipe e motivo della pausa. Per esempio:
+Give Claude an explicit request in the terminal, naming the issue, recipe and reason for the pause. For example:
 
 ```text
-Riprendi la recipe acme-recipe-04-implement-github-issue per issue 12905 dal worklog e dal journal esistenti.
-Rileggi l'ultimo risultato verificato, non ricominciare i passi completati e non inventare un nuovo tentativo.
-Prima di ogni transizione usa runtime recipe advance; esegui solo lo step ready e conserva il suo output completo.
-Se il guard di contesto o un effetto remoto fallisce, registra una waiting/failed activity note con il motivo e fermati.
+Resume acme-recipe-04-implement-github-issue for issue 12905 from the existing worklog and journal.
+Reread the last verified result. Do not repeat completed steps or invent a new attempt.
+Before each transition, use runtime recipe advance. Run only the ready step and retain its full output.
+If a context guard or remote effect fails, record a waiting/failed activity note with the reason and stop.
 ```
 
-Claude deve pianificare la recipe con l'adapter corrente e usare `runtime recipe advance` per ottenere il prossimo
-step. Non usare `runtime command execute` su un piano non risolto e non copiare manualmente un token di activity
-da un altro tentativo. Se il piano restituisce `activity.note_context`, gli hook associano automaticamente la
-sessione Claude; in caso contrario esegui dalla Bash tool di Claude:
+Claude must plan the recipe with the current adapter and use `runtime recipe advance` to get the next step. Do not use `runtime command execute` on an unresolved plan or copy an activity token manually from another attempt. If the plan returns `activity.note_context`, the hooks associate the Claude session automatically. Otherwise, run this from Claude's Bash tool:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work activity bind-claude --context '<note_context>'
 ```
 
-## 4. Scrivi activity note durante la ripresa
+## 4. Write activity notes during the resume
 
-Per note legate allo step usa il contesto ricevuto dal piano e un ID logico stabile. Le note sono locali; il
-publisher Discord le consegna in un processo separato:
+For notes tied to a step, use the context returned by the plan and a stable logical ID. Notes are local; the Discord publisher delivers them in a separate process:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work activity note \
   --context '<note_context>' \
   --note-id resume-check \
   --status progress \
-  --message 'Ripresa dal terminale Claude dopo verifica del contesto'
+  --message 'Resumed from the Claude terminal after verifying the context'
 ```
 
-Usa `waiting` per una decisione necessaria, `failed` per un problema osservato e `completed` solo dopo aver
-verificato l'esito. Mantieni lo stesso `--note-id` e lo stesso testo quando ritenti la stessa osservazione:
-la scrittura è idempotente e un conflitto viene segnalato senza modificare il worklog. Non inserire output grezzi,
-segreti o credenziali nel messaggio.
+Use `waiting` for a required decision, `failed` for an observed problem and `completed` only after verifying the outcome. Keep the same `--note-id` and message when retrying the same observation. Writes are idempotent, and a conflict is reported without changing the worklog. Do not include raw output, secrets or credentials in the message.
 
-Dopo la scrittura locale, verifica eventualmente la consegna dell'evento specifico:
+After the local write, you may check delivery of the specific event:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work activity delivery \
-  --issue 12905 --event-id '<event-id>' --session '<sessione>'
+  --issue 12905 --event-id '<event-id>' --session '<session>'
 ```
 
-`confirmed` prova la registrazione locale dell'ID Discord; `local_only` o `pending_confirmation` non provano
-che il messaggio sia già visibile. Tieni attivo un solo publisher per ogni `.ai-evo-work` condiviso:
+`confirmed` proves local recording of the Discord ID. `local_only` and `pending_confirmation` do not prove that the message is visible yet. Keep only one publisher active for each shared `.ai-evo-work`:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work discord start
 ```
 
-## 5. Quando fermarsi e quando consegnare
+## 5. When to stop and hand off
 
-Se Claude incontra una richiesta di approvazione o una decisione fuori perimetro, lascia una nota `waiting` e
-attendi la risposta prevista dal canale proprietario. Non aggirare il guard cambiando owner, manifesti o file di
-controllo. Se il wrapper Discord è morto ma potrebbe avere figli ancora attivi, verifica il process tree prima di
-usare il comando di recovery, che richiede l'issue:
+If Claude encounters an approval request or a decision outside the scope of the recipe, leave a `waiting` note and await the expected answer from the owning channel. Do not bypass the guard by changing the owner, manifests or control files. If the Discord wrapper has died but child processes may still be active, verify the process tree before using the issue-specific recovery command:
 
 ```sh
 .ai-evo/bin/ai-evo-skills work conversations recover --issue 12905
 ```
 
-Passa `--process-tree-verified-dead` solo dopo aver verificato manualmente che tutti i processi nativi figli siano
-terminati. L'opzione non sostituisce la verifica dell'owner o dell'assegnazione.
+Pass `--process-tree-verified-dead` only after manually verifying that all native child processes have exited. This option does not replace owner or assignment verification.
 
-Quando la recipe termina, il catalogo deve registrare la transizione `completed` e l'eventuale PR verificata.
-Solo dopo la chiusura del workflow usa `work autopilot complete --issue 12905`; così il tentativo non può essere
-riabilitato accidentalmente.
+When the recipe finishes, the catalog must record the `completed` transition and any verified PR. Only after the workflow closes should you run `work autopilot complete --issue 12905`, preventing accidental re-enablement of the attempt.
 
-Per il contratto dettagliato di pianificazione e journal consulta [Recipe runtime](recipe-runtime.md), per gli
-hook consulta [Claude human-input activity](claude-permission-activity.md), e per i guard di delega
-[Issue autopilot](autopilot-core.md).
+For the detailed planning and journal contract, see [Recipe runtime](recipe-runtime.md). For hooks, see [Claude human-input activity](claude-permission-activity.md). For delegation guards, see [Issue autopilot](autopilot-core.md).
