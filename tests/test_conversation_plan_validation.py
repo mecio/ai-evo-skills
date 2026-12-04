@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from ai_evo_skills.conversation_models import ConversationError
 from ai_evo_skills.conversation_plan_validation import (inspect_plan_validation, plan_validation_script,
-                                                        report_plan, validate_plan)
+                                                        report_plan, validate_plan, preflight_plan_revision)
 from ai_evo_skills.conversation_progress import current_plan_validation
 
 
@@ -68,6 +68,20 @@ class ConversationPlanValidationTest(unittest.TestCase):
                 self.assertEqual(status, inspect_plan_validation(
                     self.project, self.project, 42)["validation"]["status"])
                 self.assertEqual("inspect", run.call_args.args[0][1])
+
+    def test_revision_preflight_validates_project_json(self) -> None:
+        config = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        config.write_text(config.read_text() +
+                          "  plan_revision_preflight: {kind: local-script, "
+                          "path: scripts/demo-plan-validation, protocol: 1}\n")
+        response = {"issue": 42, "status": "clarification-required", "reason": "Different base",
+                    "response": "Select the recorded base."}
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(response))) as run:
+            self.assertEqual(response, preflight_plan_revision(
+                self.project, self.project, 42, HASH, {"base_branch": "main"}))
+        self.assertEqual(["check", "--issue", "42", "--expected-sha256", HASH,
+                          "--base-branch", "main"], run.call_args.args[0][1:])
 
     def test_progress_uses_verified_issue_context_and_drops_unavailable_validation(self) -> None:
         contexts = Mock(project=self.project)

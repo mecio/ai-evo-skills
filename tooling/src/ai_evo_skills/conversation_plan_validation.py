@@ -20,7 +20,8 @@ SCRIPT = re.compile(r"scripts/[A-Za-z0-9_.-]+\Z")
 
 def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     """Resolve a configured local script in the bound coordinator checkout."""
-    if role not in {"plan_validation", "implementation_plan", "plan_revision_choices"}:
+    if role not in {"plan_validation", "implementation_plan", "plan_revision_choices",
+                    "plan_revision_preflight"}:
         raise ConversationError("unknown local handoff")
     index = project / ".ai-evo-prj/skills/config/conversations.yaml"
     try:
@@ -121,6 +122,33 @@ def revision_choices(project: Path, coordinator: Path, issue: int) -> dict[str, 
                    for options in choices.values())):
         raise ConversationError("plan revision choices have an invalid schema")
     return choices
+
+
+def preflight_plan_revision(project: Path, coordinator: Path, issue: int, digest: str,
+                            selections: dict[str, str]) -> dict[str, Any] | None:
+    """Check project-specific revision blockers before starting a mutating recipe."""
+    try:
+        script = local_handoff_script(project, coordinator, "plan_revision_preflight")
+    except ConversationError as exc:
+        if str(exc) == "project handoff is not configured: plan_revision_preflight":
+            return None
+        raise
+    if not SHA.fullmatch(digest) or set(selections) - {
+            "context", "execution_mode", "workspace_mode", "base_branch"}:
+        raise ConversationError("invalid plan revision preflight request")
+    args = ["check", "--issue", str(issue), "--expected-sha256", digest]
+    for key, value in selections.items():
+        if not isinstance(value, str) or not value or len(value) > 256:
+            raise ConversationError("invalid plan revision preflight value")
+        args.extend(("--" + key.replace("_", "-"), value))
+    result = _call(script, coordinator, args)
+    if result.get("issue") != issue or result.get("status") not in {"ready", "clarification-required"}:
+        raise ConversationError("plan revision preflight has an invalid schema")
+    if result["status"] == "clarification-required" and (
+            not isinstance(result.get("reason"), str) or not result["reason"]
+            or not isinstance(result.get("response"), str) or not result["response"]):
+        raise ConversationError("plan revision preflight clarification has an invalid schema")
+    return result
 
 
 def revision_current(report: dict[str, Any]) -> dict[str, str]:

@@ -28,7 +28,8 @@ from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
-from .conversation_plan_validation import report_plan, validate_plan, revision_choices, revision_current
+from .conversation_plan_validation import (report_plan, validate_plan, revision_choices, revision_current,
+                                           preflight_plan_revision)
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
@@ -1251,7 +1252,12 @@ class ConversationService:
             else:
                 state = "already approved" if result["already_approved"] else "approved"
                 summary = f"Plan #{binding.issue} {state}. Continue with {run}. Details: {prefix}plan-info"
-            return self._reply(message, "command_result", summary)
+            actions = ({"label": "Avvia implementazione" if message.language == "it" else "Start implementation",
+                        "command": "!run"},
+                       {"label": "Dettagli piano" if message.language == "it" else "Plan details",
+                        "command": "!plan-info"})
+            return self._reply(message, "command_result", summary,
+                               actions=actions if message.channel.adapter == "discord" else ())
         if command and command.name == "plan-info":
             if self.contexts is None:
                 raise ConversationError("Il catalogo delle skill non è configurato.")
@@ -1266,7 +1272,10 @@ class ConversationService:
                     report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
                 finally:
                     store.finish_work(turn_id)
-                return self._reply(message, "workflow_result", self._format_plan_info(message, binding.issue, report))
+                next_step, actions = self._plan_next_step(store, message, report)
+                body = self._format_plan_info(message, binding.issue, report)
+                return self._reply(message, "workflow_result", body + ("\n\n" + next_step if next_step else ""),
+                                   actions=actions if message.channel.adapter == "discord" else ())
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               name, kind=kind)
         if command and command.name == "revise-plan":
@@ -1411,14 +1420,25 @@ class ConversationService:
                             *([{"label": "Conferma revisione", "command": "!revise-plan confirm"}]
                               if not context_selectable or "context" in inputs else []))
                            if picked else ())
-                return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{summary}\nPuoi modificare un altro campo oppure confermare con {confirmation}",
+                draft_label = ("Scelte in bozza; il piano canonico non è ancora stato aggiornato."
+                               if message.language == "it" else
+                               "Draft choices; the canonical plan has not been updated yet.")
+                return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{draft_label}\n{summary}\nPuoi modificare un altro campo oppure confermare con {confirmation}",
                                    actions=actions if message.channel.adapter == "discord" else ())
             kind, name = project_handoff_skill(self.contexts.project, "plan_revision")
             if kind != "recipe":
                 raise ConversationError("plan_revision must map to a recipe")
+            preflight = preflight_plan_revision(self.contexts.project, coordinator, binding.issue, digest, inputs)
+            if preflight is not None and preflight["status"] == "clarification-required":
+                lead = (f"Revisione del piano #{binding.issue} in pausa. " if message.language == "it"
+                        else f"Plan revision #{binding.issue} paused. ")
+                hint = ("Le scelte restano in bozza." if message.language == "it" else
+                        "Your choices remain in the draft.")
+                return self._reply(message, "input_request", lead + preflight["response"] + "\n" + hint)
             result = self._invoke_project_skill(store, binding, message, developer.developer_id,
                                                 name, kind=kind, inputs={"expected_sha256": digest, **inputs})
-            store.clear_plan_revision_draft()
+            if result.kind != "input_request":
+                store.clear_plan_revision_draft()
             return result
         if command and command.name == "project-skill":
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
@@ -1583,6 +1603,64 @@ class ConversationService:
             output += f"\n\n{prompt}: {prefix}approve-plan {digest}"
         return output
 
+    @staticmethod
+    def _plan_metadata_missing(report: dict[str, Any]) -> bool:
+        markdown = report.get("markdown", "")
+        current = revision_current(report)
+        return (any(current.get(key) in (None, "da definire")
+                    for key in ("context", "execution_mode", "workspace_mode", "base_branch"))
+                or "- Modalità workspace:" not in markdown or "- Branch base:" not in markdown)
+
+    def _plan_next_step(self, store: IssueConversationStore, message: InboundMessage,
+                        report: dict[str, Any]) -> tuple[str, tuple[dict[str, str], ...]]:
+        """Recommend only the next action supported by the current local evidence."""
+        prefix = "!" if message.channel.adapter == "discord" else "/"
+        if report.get("status") not in (None, "ready"):
+            return "", ()
+        attempt = report.get("attempt")
+        if type(attempt) is int and attempt > 0:
+            root = store.issue_root / f"attempt-{attempt:02d}"
+            try:
+                started = (not root.is_symlink() and any(
+                    path.is_dir() and not path.is_symlink()
+                    and re.fullmatch(r"[0-9]{2}-.*", path.name)
+                    and int(path.name[:2]) >= 4 for path in root.iterdir()))
+            except OSError:
+                started = False
+            if started:
+                state = store.snapshot()
+                supervisor_state, _ = _supervisor_status(self.worklog_root, store.issue, message.language)
+                if (state["active_work"] is None and supervisor_state in {"interrupted", "released"}
+                        and store.get_pending() is None and store.cancel_request() is None):
+                    try:
+                        self._resumable_supervisor_profile(store)
+                    except ConversationError:
+                        try:
+                            self._released_preparation_profile(store)
+                        except ConversationError:
+                            return "", ()
+                    label = "Riprendi" if message.language == "it" else "Resume"
+                    prompt = "Prossimo passo" if message.language == "it" else "Next step"
+                    return f"{prompt}: {prefix}resume", ({"label": label, "command": "!resume"},)
+                return "", ()
+        if self._plan_metadata_missing(report):
+            label = "Completa il piano" if message.language == "it" else "Complete plan"
+            prompt = "Prossimo passo" if message.language == "it" else "Next step"
+            return f"{prompt}: {prefix}revise-plan", ({"label": label, "command": "!revise-plan"},)
+        status = report.get("validation", {}).get("status")
+        if status == "required":
+            digest = report.get("plan_json_sha256", report.get("plan_sha256"))
+            if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                return "", ()
+            label = "Approva piano" if message.language == "it" else "Approve plan"
+            prompt = "Prossimo passo" if message.language == "it" else "Next step"
+            return f"{prompt}: {prefix}approve-plan", ({"label": label, "command": "!approve-plan"},)
+        if status == "approved":
+            label = "Avvia implementazione" if message.language == "it" else "Start implementation"
+            prompt = "Prossimo passo" if message.language == "it" else "Next step"
+            return f"{prompt}: {prefix}run", ({"label": label, "command": "!run"},)
+        return "", ()
+
     def _invoke_project_skill(self, store: IssueConversationStore, binding: IssueBinding,
                               message: InboundMessage, actor: str, name: str,
                               *, kind: str | None = None, inputs: dict[str, str] | None = None) -> OutboundMessage:
@@ -1635,12 +1713,15 @@ class ConversationService:
             self.recover_issue(binding.issue)
         output = value["output"].strip() or ("Skill completata senza output." if message.language == "it"
                                               else "Skill completed without output.")
+        revision_paused = False
+        action_report: dict[str, Any] | None = None
         if inputs is not None and "expected_sha256" in inputs:
             try:
                 revision = json.loads(output)
             except ValueError:
                 revision = None
             if isinstance(revision, dict) and revision.get("status") == "paused":
+                revision_paused = True
                 detail = revision.get("output")
                 if isinstance(detail, dict):
                     detail = detail.get("response") or detail.get("reason")
@@ -1652,6 +1733,7 @@ class ConversationService:
                 output = lead + (f" {detail}" if detail else "")
             elif isinstance(revision, dict) and revision.get("issue") == binding.issue and isinstance(revision.get("validation"), dict) and isinstance(revision.get("markdown"), str):
                 status = revision["validation"].get("status", "unknown")
+                action_report = revision
                 output = (f"Piano #{binding.issue} revisionato. Validazione: {status}." if message.language == "it"
                           else f"Plan #{binding.issue} revised. Validation: {status}.")
             elif (isinstance(revision, dict) and revision.get("issue") == binding.issue
@@ -1660,11 +1742,11 @@ class ConversationService:
                 if report.get("plan_json_sha256") != revision["plan_json_sha256"]:
                     raise ConversationError("Il report del piano non corrisponde alla revisione appena registrata.")
                 status = report.get("validation", {}).get("status", "unknown")
+                action_report = report
                 output = (f"Piano #{binding.issue} revisionato. Validazione: {status}." if message.language == "it"
                           else f"Plan #{binding.issue} revised. Validation: {status}.")
             else:
-                output = (f"Revisione del piano #{binding.issue}: esito non riconosciuto."
-                          if message.language == "it" else f"Plan revision #{binding.issue}: unrecognized result.")
+                raise ConversationError("La revisione del piano ha restituito un esito non riconosciuto.")
             hint = "Per i dettagli: !plan-info" if message.channel.adapter == "discord" else "Per i dettagli: /plan-info"
             if message.language != "it":
                 hint = "Details: !plan-info" if message.channel.adapter == "discord" else "Details: /plan-info"
@@ -1681,13 +1763,19 @@ class ConversationService:
                 validation = report["validation"]
                 if isinstance(validation.get("status"), str) and isinstance(validation.get("message"), str):
                     output = self._format_plan_info(message, binding.issue, report)
+                    action_report = report
+        actions: tuple[dict[str, str], ...] = ()
+        if action_report is not None and not revision_paused:
+            next_step, actions = self._plan_next_step(store, message, action_report)
+            if next_step:
+                output += "\n\n" + next_step
         if len(output) > 64_000:
             suffix = ("\n[Output troncato; risultato completo negli artifact privati.]"
                       if message.language == "it" else
                       "\n[Output truncated; full result is in the private artifacts.]")
             output = output[:64_000] + suffix
-        return self._reply(message, "workflow_result", output if inputs is not None and "expected_sha256" in inputs
-                           else f"{name}:\n{output}")
+        return self._reply(message, "input_request" if revision_paused else "workflow_result", output if inputs is not None and "expected_sha256" in inputs
+                           else f"{name}:\n{output}", actions=actions if message.channel.adapter == "discord" else ())
 
     def _supervise(self, store: IssueConversationStore, binding: IssueBinding,
                    message: InboundMessage, actor: str, profile: str,
