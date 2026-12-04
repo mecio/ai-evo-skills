@@ -226,9 +226,10 @@ def validate_plan(project: Path, coordinator: Path, issue: int, digest: str, act
     if before[digest_key] != digest:
         raise ConversationError("plan digest does not match the current canonical plan")
     status = before["validation"]["status"]
-    if status not in {"required", "approved"}:
+    replace_approved_v2 = status == "stale" and before["schema_version"] == 2
+    if status not in {"required", "approved"} and not replace_approved_v2:
         raise ConversationError(f"plan validation is {status}: {before['validation']['message']}")
-    if status == "required":
+    if status == "required" or replace_approved_v2:
         receipt = _call(script, coordinator, ["approve", "--issue", str(issue),
                                               "--attempt", str(before["attempt"]),
                                               "--plan-json-sha256" if before["schema_version"] == 2 else "--plan-sha256",

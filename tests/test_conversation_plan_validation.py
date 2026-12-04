@@ -117,6 +117,26 @@ class ConversationPlanValidationTest(unittest.TestCase):
             with self.assertRaisesRegex(ConversationError, "digest"):
                 validate_plan(self.project, self.project, 42, HASH, "alice")
 
+    def test_v2_stale_approval_can_be_replaced_for_current_digest(self) -> None:
+        json_digest = "d" * 64
+        before = {"schema_version": 2, "issue": 42, "attempt": 2,
+                  "markdown_sha256": HASH, "plan_json_sha256": json_digest,
+                  "analysis_sha256": ANALYSIS, "breakdown_sha256": BREAKDOWN,
+                  "validation": {"status": "stale", "message": "previous approval"}}
+        receipt = {key: before[key] for key in ("schema_version", "issue", "attempt",
+                   "markdown_sha256", "plan_json_sha256", "analysis_sha256", "breakdown_sha256")}
+        receipt.update(status="approved", actor="alice", approved_at="now",
+                       plan_json_path="/work/implementation-plan.json")
+        after = {**before, "validation": {"status": "approved", "message": "approved"}}
+        responses = [before, receipt, after]
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   side_effect=[SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(item))
+                                for item in responses]) as run:
+            result = validate_plan(self.project, self.project, 42, json_digest, "alice")
+        self.assertFalse(result["already_approved"])
+        self.assertEqual(["inspect", "approve", "inspect"],
+                         [call.args[0][1] for call in run.call_args_list])
+
     def test_stale_and_digest_mismatch_never_approve(self) -> None:
         for status, digest in (("stale", HASH), ("required", "d" * 64)):
             with self.subTest(status=status, digest=digest):

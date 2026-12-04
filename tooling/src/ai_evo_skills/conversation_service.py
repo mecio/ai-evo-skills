@@ -1740,7 +1740,7 @@ class ConversationService:
                                        or "- Branch base:" not in markdown
                                        or any(settings[key] == "da definire"
                                               for key in ("workspace_mode", "base_branch")))
-        if (complete and status == "required" and not incomplete and isinstance(digest, str)
+        if (complete and status in {"required", "stale"} and not incomplete and isinstance(digest, str)
                 and re.fullmatch(r"[0-9a-f]{64}", digest)):
             prefix = "!" if message.channel.adapter == "discord" else "/"
             prompt = "Per validare questo piano" if message.language == "it" else "To validate this plan"
@@ -1826,7 +1826,7 @@ class ConversationService:
             prompt = "Prossimo passo" if message.language == "it" else "Next step"
             return f"{prompt}: {prefix}revise-plan", ({"label": label, "command": "!revise-plan"},)
         status = report.get("validation", {}).get("status")
-        if status == "required":
+        if status in {"required", "stale"}:
             digest = report.get("plan_json_sha256", report.get("plan_sha256"))
             if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
                 return "", ()
