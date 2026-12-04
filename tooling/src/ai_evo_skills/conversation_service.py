@@ -1246,7 +1246,7 @@ class ConversationService:
                 lines.append(f"Scegli i valori e conferma, oppure scrivi {prefix}revise-plan {digest} workspace_mode=<valore> base_branch=<valore>.")
                 actions = [{"label": labels[key], "command": f"!revise-plan choices {key} 1"}
                            for key in labels]
-                if draft:
+                if draft and (not context_selectable or "context" in draft):
                     actions.append({"label": "Conferma scelte", "command": "!revise-plan confirm"})
                 return self._reply(message, "command_result", "\n".join(lines),
                                    actions=tuple(actions) if message.channel.adapter == "discord" else ())
@@ -1316,13 +1316,16 @@ class ConversationService:
                     raise ConversationError(f"{key} è un dato verificato: per cambiarlo {instruction}.")
             if not any(key in inputs for key in ("context", "execution_mode", "workspace_mode", "base_branch")):
                 raise ConversationError("Seleziona un metadato del piano da completare.")
+            if confirm and context_selectable and inputs.get("context") != bound_context:
+                raise ConversationError("Scegli Context dalla checkout della issue prima di confermare la revisione.")
             if not confirm:
                 summary = "\n".join(f"{key}: {inputs.get(key, current.get(key, 'da scegliere'))}"
                                     for key in choices)
                 confirmation = (f"{prefix}revise-plan confirm" if picked else
                                 f"{prefix}revise-plan confirm {command.argument}")
                 actions = (({"label": "Modifica altro campo", "command": "!revise-plan"},
-                            {"label": "Conferma revisione", "command": "!revise-plan confirm"})
+                            *([{"label": "Conferma revisione", "command": "!revise-plan confirm"}]
+                              if not context_selectable or "context" in inputs else []))
                            if picked else ())
                 return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{summary}\nPuoi modificare un altro campo oppure confermare con {confirmation}",
                                    actions=actions if message.channel.adapter == "discord" else ())

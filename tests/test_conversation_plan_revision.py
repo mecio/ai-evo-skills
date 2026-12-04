@@ -203,7 +203,9 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 self.assertIn("Le scelte selezionate sono ancora una bozza", menu.text)
                 self.assertIn("Scegli anche Context prima di confermare", menu.text)
                 self.assertIn("Modalità: single (dato della 03", menu.text)
-                self.assertEqual(4, len(menu.actions))
+                self.assertEqual(3, len(menu.actions))
+                with self.assertRaisesRegex(ConversationError, "Scegli Context"):
+                    send("/revise-plan confirm", 17)
                 store.clear_plan_revision_draft()
                 page = send("/revise-plan choices context 1", 9)
                 self.assertIn("- php83", page.text)
@@ -217,11 +219,12 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 self.assertEqual({"expected_sha256": digest, "context": "php83"},
                                  agent.invoke_skill.call_args.kwargs["inputs"])
 
+                report["plan"]["context"] = "php83"
                 report["plan"]["execution_mode"] = "da definire"
                 report["mode"] = "single"
                 menu = send("/revise-plan", 13)
                 self.assertIn("Modalità: da definire; seleziona", menu.text)
-                self.assertEqual(4, len(menu.actions))
+                self.assertEqual(3, len(menu.actions))
                 page = send("/revise-plan choices execution_mode 1", 14)
                 self.assertIn("- single", page.text)
                 self.assertNotIn("- stacked", page.text)
