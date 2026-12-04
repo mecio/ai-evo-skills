@@ -53,6 +53,11 @@ class PlanRevisionRoutingTests(unittest.TestCase):
         legacy = {"markdown": "- Context: `php83`\n- Modalità: `single`\n- Worktree: `/repo`\n- Branch: `main`\n"}
         self.assertEqual(revision_current(legacy)["workspace_mode"], "da definire")
         self.assertEqual(revision_current(legacy)["base_branch"], "da definire")
+        historic = {"markdown": "# Piano legacy\n\nModalità: single.\n",
+                    "plan": {"context": "da definire", "execution_mode": "single",
+                             "workspace_mode": "da definire", "base_branch": "da definire"}}
+        self.assertEqual(revision_current(historic)["execution_mode"], "single")
+        self.assertEqual(revision_current({"markdown": "Modalità: stacked.\n"})["execution_mode"], "stacked")
 
     def test_plan_info_shows_dynamic_implementation_outside_canonical_markdown(self):
         message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1", "/plan-info",
@@ -188,12 +193,14 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 service.contexts.bound_issue = lambda issue: {"coordinator_root": str(root), "context_id": "php83"}
                 menu = send("/revise-plan", 8)
                 self.assertIn("Context: da definire; seleziona", menu.text)
+                self.assertIn("Modalità: single (dato della 03", menu.text)
                 self.assertEqual(3, len(menu.actions))
                 page = send("/revise-plan choices context 1", 9)
                 self.assertIn("- php83", page.text)
                 self.assertNotIn("- php72", page.text)
                 picked = send(page.actions[0]["command"].replace("!", "/", 1), 10)
                 self.assertIn("context: php83", picked.text)
+                self.assertIn("execution_mode: single", picked.text)
                 with self.assertRaisesRegex(ConversationError, "Valore non disponibile"):
                     send(f"/revise-plan {digest} context=php72", 11)
                 send("/revise-plan confirm", 12)

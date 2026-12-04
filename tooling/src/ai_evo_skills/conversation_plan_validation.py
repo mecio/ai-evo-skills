@@ -127,6 +127,16 @@ def revision_current(report: dict[str, Any]) -> dict[str, str]:
         match = re.search(rf"^- {re.escape(label)}: `([^`\n]+)`$", markdown, re.MULTILINE)
         if match:
             current[key] = match.group(1)
+    plan = report.get("plan")
+    if isinstance(plan, dict):
+        for key in labels:
+            value = plan.get(key)
+            if key not in current and isinstance(value, str) and value:
+                current[key] = value
+    if "execution_mode" not in current:
+        legacy_mode = re.search(r"^Modalità: (single|stacked|epic)\.$", markdown, re.MULTILINE)
+        if legacy_mode:
+            current["execution_mode"] = legacy_mode.group(1)
     for key in ("workspace_mode", "base_branch"):
         current.setdefault(key, "da definire")
     return current
