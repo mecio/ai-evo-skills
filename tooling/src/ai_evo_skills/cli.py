@@ -1877,7 +1877,9 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         capability_roots = {}
         if extra_worktree is not None:
             for name in ((context.capability_roles or {}).get("git_prepare_branch"),
-                         (context.capability_roles or {}).get("git_commit"), "git.remote-write",
+                         (context.capability_roles or {}).get("git_commit"),
+                         (context.capability_roles or {}).get("git_remote_branch_inspect"),
+                         "git.remote-write",
                          "github.remote-write"):
                 if name in allowed:
                     capability_roots[name] = {extra_worktree}
