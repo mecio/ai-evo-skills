@@ -711,7 +711,7 @@ class IssueConversationStore:
             selected = value.get("selected")
             if (value.get("schema_version") != 1 or value.get("issue") != self.issue
                     or not isinstance(selected, dict)
-                    or set(selected) - {"workspace_mode", "base_branch"}
+                    or set(selected) - {"context", "workspace_mode", "base_branch"}
                     or any(not isinstance(item, str) or not item or len(item) > 256
                            for item in selected.values())):
                 raise ConversationError("invalid plan revision draft")
@@ -719,7 +719,7 @@ class IssueConversationStore:
 
     def select_plan_revision_value(self, digest: str, field: str, selection: str) -> dict[str, str]:
         if (not re.fullmatch(r"[0-9a-f]{64}", digest)
-                or field not in {"workspace_mode", "base_branch"}
+                or field not in {"context", "workspace_mode", "base_branch"}
                 or not isinstance(selection, str) or not 1 <= len(selection) <= 256):
             raise ConversationError("invalid plan revision selection")
         with self.locked():
@@ -728,7 +728,7 @@ class IssueConversationStore:
                 previous = value.get("selected")
                 if (value.get("schema_version") != 1 or value.get("issue") != self.issue
                         or not isinstance(previous, dict)
-                        or set(previous) - {"workspace_mode", "base_branch"}
+                        or set(previous) - {"context", "workspace_mode", "base_branch"}
                         or any(not isinstance(item, str) or not item or len(item) > 256
                                for item in previous.values())):
                     raise ConversationError("invalid plan revision draft")

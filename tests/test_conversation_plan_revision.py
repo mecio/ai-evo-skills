@@ -183,6 +183,23 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 self.assertEqual({"expected_sha256": digest, "workspace_mode": "current", "base_branch": "feature/foo"},
                                  agent.invoke_skill.call_args.kwargs["inputs"])
 
+                # A legacy plan can fill its missing context from the bound checkout during planning.
+                report["markdown"] = "# Piano legacy\n\nModalità: single.\n"
+                service.contexts.bound_issue = lambda issue: {"coordinator_root": str(root), "context_id": "php83"}
+                menu = send("/revise-plan", 8)
+                self.assertIn("Context: da definire; seleziona", menu.text)
+                self.assertEqual(3, len(menu.actions))
+                page = send("/revise-plan choices context 1", 9)
+                self.assertIn("- php83", page.text)
+                self.assertNotIn("- php72", page.text)
+                picked = send(page.actions[0]["command"].replace("!", "/", 1), 10)
+                self.assertIn("context: php83", picked.text)
+                with self.assertRaisesRegex(ConversationError, "Valore non disponibile"):
+                    send(f"/revise-plan {digest} context=php72", 11)
+                send("/revise-plan confirm", 12)
+                self.assertEqual({"expected_sha256": digest, "context": "php83"},
+                                 agent.invoke_skill.call_args.kwargs["inputs"])
+
 
 if __name__ == "__main__":
     unittest.main()

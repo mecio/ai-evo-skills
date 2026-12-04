@@ -1200,17 +1200,26 @@ class ConversationService:
                 raise ConversationError("Il piano canonico non ha un digest valido.")
             choices = revision_choices(self.contexts.project, coordinator, binding.issue)
             current = revision_current(report)
+            bound_context = selected.get("context_id")
+            context_unset = current.get("context") in (None, "da definire")
+            if context_unset and isinstance(bound_context, str) and bound_context in choices["context"]:
+                choices = {**choices, "context": [bound_context]}
             base_kind, base_command = project_handoff_skill(self.contexts.project, "issue_base_record")
             if base_kind != "cmd":
                 raise ConversationError("project handoff issue_base_record must map to a command")
             draft = store.plan_revision_draft(digest)
             prefix = "!" if message.channel.adapter == "discord" else "/"
             if command.argument is None:
+                context_line = (f"Context: da definire; seleziona quello della checkout della issue ({bound_context})."
+                                if context_unset and isinstance(bound_context, str) and bound_context in choices["context"]
+                                else f"Context: {current.get('context', 'non disponibile')} (dato della checkout; per cambiarlo seleziona un'altra checkout e rivaluta la 02).")
                 lines = [f"Issue #{binding.issue}; SHA-256 corrente: {digest}",
-                         f"Context: {current.get('context', 'non disponibile')} (dato della checkout; per cambiarlo seleziona un'altra checkout e rivaluta la 02).",
+                         context_line,
                          f"Modalità: {current.get('execution_mode', 'non disponibile')} (dato della 03; per cambiarla revisiona la scomposizione 03).",
                          "Completa le impostazioni mancanti scegliendo un campo:"]
-                labels = {"workspace_mode": "Modalità workspace", "base_branch": "Branch base"}
+                labels = ({"context": "Context"} if context_unset and isinstance(bound_context, str)
+                          and bound_context in choices["context"] else {})
+                labels.update({"workspace_mode": "Modalità workspace", "base_branch": "Branch base"})
                 for key in labels:
                     values = choices[key]
                     available = ", ".join(values) if len(values) <= 5 else f"{len(values)} scelte"
@@ -1283,14 +1292,16 @@ class ConversationService:
             for key, value in inputs.items():
                 if value not in choices[key]:
                     raise ConversationError(f"Valore non disponibile per {key}: {value}")
-                if key in {"context", "execution_mode"} and value != current.get(key):
+                if key in {"context", "execution_mode"} and value != current.get(key) and not (
+                        key == "context" and context_unset and value == bound_context):
                     instruction = ("seleziona la checkout corretta e rivaluta la 02" if key == "context"
                                    else "revisiona la scomposizione 03")
                     raise ConversationError(f"{key} è un dato verificato: per cambiarlo {instruction}.")
-            if not any(key in inputs for key in ("workspace_mode", "base_branch")):
-                raise ConversationError("Seleziona workspace_mode o base_branch da completare.")
+            if not any(key in inputs for key in ("context", "workspace_mode", "base_branch")):
+                raise ConversationError("Seleziona context, workspace_mode o base_branch da completare.")
             if not confirm:
-                summary = "\n".join(f"{key}: {inputs.get(key, current.get(key, 'invariato (vedi plan-info)'))}"
+                summary = "\n".join(f"{key}: {inputs.get(key, bound_context if key == 'context' and context_unset
+                                                       and isinstance(bound_context, str) else current.get(key, 'invariato (vedi plan-info)'))}"
                                     for key in choices)
                 confirmation = (f"{prefix}revise-plan confirm" if picked else
                                 f"{prefix}revise-plan confirm {command.argument}")
