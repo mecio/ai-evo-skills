@@ -1142,6 +1142,19 @@ class ConversationService:
             selected = self.contexts.bound_issue(binding.issue)
             if selected is None:
                 raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+            if not command.argument:
+                turn_id = uuid.uuid4().hex
+                store.start_work(message.channel.channel_key, developer.developer_id, turn_id)
+                try:
+                    report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
+                finally:
+                    store.finish_work(turn_id)
+                summary = self._format_plan_info(message, binding.issue, report)
+                digest = report.get("plan_json_sha256") or report.get("plan_sha256")
+                actions = ({"label": "Conferma approvazione", "command": f"!approve-plan {digest}"},) if (
+                    message.channel.adapter == "discord" and isinstance(digest, str)
+                    and f"!approve-plan {digest}" in summary) else ()
+                return self._reply(message, "workflow_result", summary, actions=actions)
             if self._plan_completion_required(binding.issue, Path(selected["coordinator_root"])):
                 raise ConversationError("Completa modalità workspace e branch base verificato con /revise-plan prima di validare il piano.")
             if store.get_pending() is not None:

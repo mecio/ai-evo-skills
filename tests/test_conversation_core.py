@@ -916,6 +916,14 @@ class ConversationCoreTest(unittest.TestCase):
         buttons = client.send_message.call_args.kwargs["components"][0]["components"]
         self.assertEqual("ai-evo:command:!revise-plan choices context 1", buttons[0]["custom_id"])
         self.assertIn(" context 1 ", buttons[1]["custom_id"])
+        client.send_message.reset_mock()
+        client.send_message.side_effect = ["5"]
+        approval = OutboundMessage(ChannelRef("discord", "12345678901234567"), "workflow_result",
+                                   "Review plan", "turn-approval", "plan-approval", actions=(
+                                       {"label": "Conferma approvazione", "command": "!approve-plan " + "a" * 64},))
+        sink.send(approval)
+        self.assertEqual("ai-evo:command:!approve-plan " + "a" * 64,
+                         client.send_message.call_args.kwargs["components"][0]["components"][0]["custom_id"])
 
     def test_guided_actions_survive_outbound_replay(self):
         actions = ({"label": "Proceed", "command": "!choose 0123456789abcdef proceed"},)
@@ -952,6 +960,9 @@ class ConversationCoreTest(unittest.TestCase):
             interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!approve invalid"}
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="900"))
+        interaction.data = {"custom_id": "ai-evo:command:!approve-plan " + "a" * 64}
+        self.assertEqual("!approve-plan " + "a" * 64, _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
 
     def test_decision_interaction_acknowledges_before_queuing(self):
         from types import SimpleNamespace
@@ -1082,8 +1093,9 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertTrue(explicit_opposition("Mi oppongo al cambio"))
         self.assertFalse(explicit_opposition("non so se oppormi"))
         self.assertEqual("a" * 64, parse_command("/approve-plan " + "a" * 64).argument)
+        self.assertEqual("approve-plan", parse_command("/approve-plan").name)
         for text in ("/take please", "/run anything", "/rebase-branch now", "/approve", "/approve ",
-                     "/approve-plan", "/approve-plan " + "A" * 64):
+                     "/approve-plan " + "A" * 64):
             with self.subTest(text=text), self.assertRaises(ConversationError):
                 parse_command(text)
 

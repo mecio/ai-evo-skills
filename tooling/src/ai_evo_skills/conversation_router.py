@@ -69,6 +69,8 @@ def parse_command(text: str) -> LocalCommand | None:
         if not REFERENCE.fullmatch(reference):
             raise ConversationError("invalid /approve reference")
         return LocalCommand("approve", reference)
+    if text == "/approve-plan":
+        return LocalCommand("approve-plan")
     if text.startswith("/approve-plan"):
         digest = text[len("/approve-plan "):] if text.startswith("/approve-plan ") else ""
         if not PLAN_SHA.fullmatch(digest):

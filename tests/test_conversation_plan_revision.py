@@ -18,6 +18,44 @@ from pathlib import Path
 
 
 class PlanRevisionRoutingTests(unittest.TestCase):
+    def test_toolbar_approval_opens_current_plan_with_digest_button(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "issue-12907").mkdir()
+            store = IssueConversationStore(root, 12907)
+            store.initialize_owner("discord")
+            binding = IssueBinding(12907, root / "issue-12907", "discord", "thread-12907")
+            service = ConversationService(root, root / "identities.json",
+                                          ConversationConfig("chat", "supervise", "codex"), Mock(),
+                                          SimpleNamespace(project=root, bound_issue=lambda issue: {
+                                              "coordinator_root": str(root)}))
+            identities = Mock()
+            identities.assignee.return_value = True
+            digest = "b" * 64
+            report = {"issue": 12907, "attempt": 1, "schema_version": 2,
+                      "plan_json_sha256": digest, "markdown_sha256": "a" * 64,
+                      "markdown": ("# Piano\n\n## Contesto di attuazione\n\n"
+                                   "- Context: `php83`\n- Modalità: `single`\n"
+                                   "- Modalità workspace: `isolated`\n- Branch base: `main`\n\n## Obiettivo\n"),
+                      "plan": {"context": "php83", "execution_mode": "single",
+                               "workspace_mode": "isolated", "base_branch": "main"},
+                      "validation": {"status": "required", "message": "Approval needed"}}
+            message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1",
+                                     "/approve-plan", datetime.now(timezone.utc).isoformat(), language="it")
+            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report):
+                result = service._handle_authorized(store, binding, message,
+                                                    {"repository": "owner/repo", "assignees": ["alice"]},
+                                                    identities, SimpleNamespace(developer_id="alice"))
+            self.assertIn("## Contesto di attuazione", result.text)
+            self.assertEqual(({"label": "Conferma approvazione", "command": "!approve-plan " + digest},),
+                             result.actions)
+            report["validation"]["status"] = "approved"
+            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report):
+                approved = service._handle_authorized(store, binding, message,
+                                                      {"repository": "owner/repo", "assignees": ["alice"]},
+                                                      identities, SimpleNamespace(developer_id="alice"))
+            self.assertFalse(approved.actions)
+
     def test_one_and_multiple_fields(self):
         digest = "a" * 64
         self.assertEqual(parse_command("/revise-plan").name, "revise-plan")
