@@ -68,7 +68,7 @@ class ConversationCoreTest(unittest.TestCase):
         (run_root / "run.json").write_text(json.dumps({
             "schema_version": 1, "assignment_id": "run-003", "status": "released", "events": 2}))
         (run_root / "001-event.json").write_text(json.dumps({
-            "schema_version": 1, "sequence": 1, "event": {"type": "report-and-decision",
+            "schema_version": 1, "sequence": 1, "event": {"type": "decision",
             "report": {"status": "implementation-recovery-required"},
             "decision": {"action": "execute-recipe", "issue": 42,
                          "profile": "supervised-draft-prs"}}}))

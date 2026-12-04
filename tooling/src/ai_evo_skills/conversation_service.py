@@ -567,7 +567,7 @@ class ConversationService:
             report = body.get("report") if isinstance(body, dict) else None
             outcome = final.get("event")
             if (first.get("sequence") != 1 or final.get("sequence") != count
-                    or body.get("type") not in {None, "report-and-decision"}
+                    or body.get("type") not in {None, "report-and-decision", "decision"}
                     or not isinstance(decision, dict) or decision.get("action") != "execute-recipe"
                     or decision.get("issue") != store.issue or decision.get("profile") != profile
                     or not isinstance(report, dict)
