@@ -1217,6 +1217,8 @@ class ConversationService:
                 raise ConversationError("project handoff issue_base_record must map to a command")
             draft = store.plan_revision_draft(digest)
             prefix = "!" if message.channel.adapter == "discord" else "/"
+            def marker(key: str) -> str:
+                return "🟣" if current.get(key) in (None, "da definire") else "🟢"
             if command.argument is None:
                 context_line = (f"Context: da definire; seleziona quello della checkout della issue ({bound_context})."
                                 if context_selectable
@@ -1225,8 +1227,8 @@ class ConversationService:
                              if mode_selectable else
                              f"Modalità: {current.get('execution_mode', 'non disponibile')} (dato della 03; per cambiarla revisiona la scomposizione 03).")
                 lines = [f"Issue #{binding.issue}; SHA-256 corrente: {digest}",
-                         context_line,
-                         mode_line,
+                         f"{marker('context')} {context_line}",
+                         f"{marker('execution_mode')} {mode_line}",
                          "Completa le impostazioni mancanti scegliendo un campo:"]
                 labels = ({"context": "Context"} if context_selectable else {})
                 if mode_selectable:
@@ -1236,7 +1238,7 @@ class ConversationService:
                     values = choices[key]
                     available = ", ".join(values) if len(values) <= 5 else f"{len(values)} scelte"
                     selected_value = f"; selezionato: {draft[key]}" if key in draft else ""
-                    lines.append(f"- {labels[key]} (attuale: {current.get(key, 'non disponibile')}{selected_value}): {available}. "
+                    lines.append(f"- {marker(key)} {labels[key]} (attuale: {current.get(key, 'non disponibile')}{selected_value}): {available}. "
                                  f"{prefix}revise-plan choices {key} 1")
                 if draft:
                     lines.append("Le scelte selezionate sono ancora una bozza: il piano non è stato modificato.")
@@ -1244,7 +1246,7 @@ class ConversationService:
                         lines.append("Scegli anche Context prima di confermare la revisione.")
                 lines.append(f"Il branch base deve prima essere dichiarato e verificato in issue-base.json con {base_command}; la scelta qui non registra la dichiarazione.")
                 lines.append(f"Scegli i valori e conferma, oppure scrivi {prefix}revise-plan {digest} workspace_mode=<valore> base_branch=<valore>.")
-                actions = [{"label": labels[key], "command": f"!revise-plan choices {key} 1"}
+                actions = [{"label": f"{marker(key)} {labels[key]}", "command": f"!revise-plan choices {key} 1"}
                            for key in labels]
                 if draft and (not context_selectable or "context" in draft):
                     actions.append({"label": "Conferma scelte", "command": "!revise-plan confirm"})
@@ -1257,7 +1259,7 @@ class ConversationService:
                 start = (page - 1) * 5
                 if start >= len(values):
                     raise ConversationError("Pagina delle opzioni non disponibile.")
-                lines = [f"{field}: scegli un valore (pagina {page} di {(len(values) + 4) // 5}).",
+                lines = [f"{marker(field)} {field}: scegli un valore (pagina {page} di {(len(values) + 4) // 5}).",
                          f"Valore attuale: {current.get(field, 'non disponibile')}; "
                          f"selezionato: {draft.get(field, 'nessuno')}; SHA-256: {digest}"]
                 if field == "base_branch":

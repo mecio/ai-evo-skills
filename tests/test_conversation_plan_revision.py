@@ -162,6 +162,11 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                     "ai_evo_skills.conversation_service.project_skill_names", return_value=["revision-recipe"]):
                 first = send("/revise-plan", 1)
                 self.assertEqual(2, len(first.actions))
+                self.assertIn("🟢 Context: php83", first.text)
+                self.assertIn("🟢 Modalità: single", first.text)
+                self.assertIn("🟣 Modalità workspace (attuale: da definire)", first.text)
+                self.assertIn("🟣 Branch base (attuale: da definire)", first.text)
+                self.assertEqual("🟣 Modalità workspace", first.actions[0]["label"])
                 self.assertIn("rivaluta la 02", first.text)
                 self.assertIn("revisiona la scomposizione 03", first.text)
                 with self.assertRaisesRegex(ConversationError, "dato verificato"):
@@ -199,7 +204,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 service.contexts.bound_issue = lambda issue: {"coordinator_root": str(root), "context_id": "php83"}
                 store.select_plan_revision_value(digest, "workspace_mode", "isolated")
                 menu = send("/revise-plan", 8)
-                self.assertIn("Context: da definire; seleziona", menu.text)
+                self.assertIn("🟣 Context: da definire; seleziona", menu.text)
+                self.assertIn("🟢 Modalità: single", menu.text)
                 self.assertIn("Le scelte selezionate sono ancora una bozza", menu.text)
                 self.assertIn("Scegli anche Context prima di confermare", menu.text)
                 self.assertIn("Modalità: single (dato della 03", menu.text)
@@ -208,6 +214,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                     send("/revise-plan confirm", 17)
                 store.clear_plan_revision_draft()
                 page = send("/revise-plan choices context 1", 9)
+                self.assertIn("🟣 context: scegli un valore", page.text)
                 self.assertIn("- php83", page.text)
                 self.assertNotIn("- php72", page.text)
                 picked = send(page.actions[0]["command"].replace("!", "/", 1), 10)
@@ -223,7 +230,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 report["plan"]["execution_mode"] = "da definire"
                 report["mode"] = "single"
                 menu = send("/revise-plan", 13)
-                self.assertIn("Modalità: da definire; seleziona", menu.text)
+                self.assertIn("🟣 Modalità: da definire; seleziona", menu.text)
                 self.assertEqual(3, len(menu.actions))
                 page = send("/revise-plan choices execution_mode 1", 14)
                 self.assertIn("- single", page.text)
