@@ -346,6 +346,30 @@ class ProjectConversationTest(unittest.TestCase):
         self.contexts.candidates.assert_not_called()
         self.agent.run.assert_not_called()
 
+    def test_issue_toolbar_buttons_render_and_route(self):
+        from ai_evo_skills.discord_channel import ISSUE_TOOLBAR_COMMANDS, DiscordConversationSink
+        from ai_evo_skills.discord_gateway import _decision_interaction_raw
+        from ai_evo_skills.conversation_models import OutboundMessage
+        client = Mock()
+        client.find_message.return_value = None
+        client.send_message.return_value = "500"
+        actions = tuple({"label": command, "command": command} for command in ISSUE_TOOLBAR_COMMANDS)
+        reply = OutboundMessage(ChannelRef("discord", "123"), "command_result",
+                                "Choose a command", "toolbar", "toolbar", actions=actions)
+        DiscordConversationSink(client).send(reply)
+        rows = client.send_message.call_args.kwargs["components"]
+        self.assertEqual(len(actions), sum(len(row["components"]) for row in rows))
+        for command in ISSUE_TOOLBAR_COMMANDS:
+            interaction = SimpleNamespace(
+                data={"custom_id": "ai-evo:command:" + command},
+                message=SimpleNamespace(author=SimpleNamespace(id=999)),
+                channel=SimpleNamespace(id=123, parent_id=456), guild=SimpleNamespace(id=789),
+                id=600, user=SimpleNamespace(id=111, bot=False),
+                created_at=SimpleNamespace(isoformat=lambda: "2026-12-02T12:00:00+00:00"))
+            raw = _decision_interaction_raw(interaction, parent_id="456",
+                                            bot_user_id="999", project_thread_id="124")
+            self.assertEqual(command, raw["content"])
+
     def test_project_toolbar_buttons_route_only_in_project_thread_and_replay(self):
         from dataclasses import replace
         from unittest.mock import AsyncMock
@@ -362,18 +386,19 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual(12, len(reply.actions))
         self.assertEqual("!issues", reply.actions[0]["command"])
         self.assertIn("!usage", [action["command"] for action in reply.actions])
-        self.assertIn({"label": "Codex ✓", "command": "!switch-ai codex"}, reply.actions)
+        self.assertTrue(all(action["label"] == action["command"] for action in reply.actions))
+        self.assertIn({"label": "!switch-ai codex", "command": "!switch-ai codex"}, reply.actions)
         self.assertIn("!issue <number>", reply.text)
         self.assertEqual(reply.actions, self.service.handle(binding, message)[0].actions)
         switched = self.service.handle(binding, InboundMessage(
             channel, "switch-1", "user-1", "/switch-ai claude",
             "2026-12-02T12:00:01+00:00"))[0]
-        self.assertIn({"label": "Claude ✓", "command": "!switch-ai claude"}, switched.actions)
+        self.assertIn({"label": "!switch-ai claude", "command": "!switch-ai claude"}, switched.actions)
         self.assertIn("AI: claude", self.send("/status").text)
         updated = self.service.handle(binding, InboundMessage(
             channel, "toolbar-2", "user-1", "/toolbar",
             "2026-12-02T12:00:02+00:00"))[0]
-        self.assertIn({"label": "Claude ✓", "command": "!switch-ai claude"}, updated.actions)
+        self.assertIn({"label": "!switch-ai claude", "command": "!switch-ai claude"}, updated.actions)
 
         client = Mock()
         client.find_message.return_value = None

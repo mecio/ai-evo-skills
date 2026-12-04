@@ -14,7 +14,7 @@ from .conversation_service import ConversationService
 from .conversation_skill_catalog import project_skill_names
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory, _read_json, _write_json
-from .discord_channel import (DiscordConversationSink, PROJECT_TOOLBAR_COMMANDS,
+from .discord_channel import (DiscordConversationSink, PROJECT_TOOLBAR_COMMANDS, ISSUE_TOOLBAR_COMMANDS,
                               discord_command_text, normalize_discord_message)
 from .discord_client import DiscordClientError, DiscordRestClient
 from .discord_publisher import PublisherError, StateError, load_state
@@ -52,7 +52,8 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
     command = custom_id[len("ai-evo:command:"):]
     if not (re.fullmatch(
             r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai (?:codex|claude)|revise-plan(?: (?:confirm|choices (?:workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
-            command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id):
+            command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id
+            or command in ISSUE_TOOLBAR_COMMANDS and str(channel.id) != project_thread_id):
         return None
     return {"_interaction": True,
             "guild_id": str(getattr(interaction.guild, "id", "")),
@@ -457,7 +458,7 @@ class DiscordGatewayBridge:
                                             "project_thread_id", None))
         if raw is None:
             return
-        toolbar = raw["content"] in PROJECT_TOOLBAR_COMMANDS
+        toolbar = raw["content"] in PROJECT_TOOLBAR_COMMANDS | frozenset(ISSUE_TOOLBAR_COMMANDS)
         receipt = ("Comando ricevuto. Lo elaboro in ordine di arrivo; l'esito comparirà in questo thread."
                    if toolbar else
                    "Scelta ricevuta. La elaboro in ordine di arrivo; l'esito comparirà in questo thread. "
@@ -665,7 +666,7 @@ class DiscordGatewayBridge:
                                             queue_snapshot=self.queue_snapshot(raw["channel_id"]))
                 except (ConversationError, DiscordClientError, OSError):
                     pass  # The ordered worker retries without skipping older messages.
-            elif (command_text in {"/status", "/progress", "/progressbar", "/oppose", "/help", "/context",
+            elif (command_text in {"/status", "/progress", "/progressbar", "/oppose", "/help", "/toolbar", "/context",
                                    "/language en", "/language it"}
                   or command_text.startswith("/context ")
                   or command_text.startswith("/autopilot")

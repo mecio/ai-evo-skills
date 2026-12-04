@@ -708,7 +708,7 @@ class ConversationService:
         try:
             if inquiry_only and message.text not in {"/status", "/progress", "/progressbar", "/queue"} and parse_command(message.text) is not None:
                 result = self._reply(message, "error", "Questo turno risponde solo a domande sul lavoro in corso.")
-            elif (message.text not in {"/status", "/progress", "/progressbar", "/queue", "/stop", "/oppose", "/help"}
+            elif (message.text not in {"/status", "/progress", "/progressbar", "/queue", "/stop", "/oppose", "/help", "/toolbar"}
                     and not message.text.endswith(" --help")
                     and not message.text.startswith("/autopilot")
                     and not message.text.startswith("/language")
@@ -794,6 +794,14 @@ class ConversationService:
             if evidence["status"] == "conflict":
                 return self._discuss(store, binding, message, developer.developer_id,
                                      metadata["repository"], may_operate=False, diagnostics=evidence)
+        if command and command.name == "toolbar":
+            from .discord_channel import ISSUE_TOOLBAR_COMMANDS
+            text = ("Scegli un comando. I comandi che richiedono un riferimento si scrivono nel thread."
+                    if message.language == "it" else
+                    "Choose a command. Type commands that require a reference in the thread.")
+            actions = tuple({"label": value, "command": value} for value in ISSUE_TOOLBAR_COMMANDS)
+            return self._reply(message, "command_result", text,
+                               actions=actions if message.channel.adapter == "discord" else ())
         if command and command.name == "help":
             prefix = "!" if message.channel.adapter == "discord" else "/"
             text = command_list(language=message.language, prefix=prefix)

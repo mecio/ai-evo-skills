@@ -5,7 +5,7 @@ from difflib import get_close_matches
 
 # Syntax, Italian description, English description, example arguments.
 COMMAND_HELP = {
-    "toolbar": ("", "Mostra i comandi di issue-project come pulsanti Discord. I comandi che richiedono un numero o un ID si scrivono nel thread.", "Show issue-project commands as Discord buttons. Type commands that require a number or ID in the thread.", ""),
+    "toolbar": ("", "Mostra i comandi della conversazione come pulsanti Discord. I comandi che richiedono un numero o un ID si scrivono nel thread.", "Show conversation commands as Discord buttons. Type commands that require a number or ID in the thread.", ""),
     "issues": ("[tag ...]", "Elenca le issue aperte assegnate a te. Ogni tag deve comparire nel titolo o nella milestone; usa le virgolette per una frase. Disponibile in issue-project senza selezionare un checkout.", "List open issues assigned to you. Every tag must appear in the title or milestone; quote a phrase to keep it together. Available in issue-project without selecting a checkout.", "parser login"),
     "overview": ("", "Nel thread issue-project elenca le issue locali del repository con stato del supervisor salvato, percentuale delle stazioni completate e verifica attuale del PID IA. Non richiede un checkout.", "In issue-project list local repository issues with saved supervisor status, completed station percentage and a current AI PID check. No checkout required.", ""),
     "usage": ("", "Nel thread issue-project mostra la percentuale di utilizzo IA rimanente, se disponibile dal provider. Non richiede un checkout né avvia un turno IA.", "In issue-project show the remaining AI usage percentage when the provider exposes it. No checkout or AI turn is needed.", ""),

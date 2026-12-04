@@ -246,7 +246,7 @@ def handle_project(service, binding, message):
                         if message.language == "it" else
                         f"Project and all issue AIs: {selected}. Transcripts remain available.")
             if binding.adapter == "discord":
-                actions = tuple({"label": f"{name.title()}{' ✓' if name == selected else ''}",
+                actions = tuple({"label": f"!switch-ai {name}",
                                  "command": f"!switch-ai {name}"} for name in ("codex", "claude"))
         elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
@@ -257,24 +257,14 @@ def handle_project(service, binding, message):
                         "Read-only discussion. Use /help for commands.")
         elif text == "/toolbar" and binding.adapter == "discord":
             italian = message.language == "it"
-            selected_ai, _ = project_ai_selection(service.worklog_root, config.ai_adapter)
-            buttons = (
-                ("Issue assegnate" if italian else "Assigned issues", "!issues"),
-                ("Panoramica" if italian else "Overview", "!overview"),
-                ("Utilizzo IA" if italian else "AI usage", "!usage"),
-                (f"Codex{' ✓' if selected_ai == 'codex' else ''}", "!switch-ai codex"),
-                (f"Claude{' ✓' if selected_ai == 'claude' else ''}", "!switch-ai claude"),
-                ("Contesti" if italian else "Contexts", "!context"),
-                ("Recipe", "!skill recipe"),
-                ("Comandi" if italian else "Commands", "!skill cmd"),
-                ("Stato" if italian else "Status", "!status"),
-                ("Guida" if italian else "Help", "!help"),
-                ("Italiano", "!language it"),
-                ("English", "!language en"),
+            commands = (
+                "!issues", "!overview", "!usage", "!switch-ai codex", "!switch-ai claude",
+                "!context", "!skill recipe", "!skill cmd", "!status", "!help",
+                "!language it", "!language en",
             )
             if config.creation_step_command and config.creation_repository == config.project_repository:
-                buttons += (("Nuova issue" if italian else "New issue", "!new-issue"),)
-            actions = tuple({"label": label, "command": command} for label, command in buttons)
+                commands += ("!new-issue",)
+            actions = tuple({"label": command, "command": command} for command in commands)
             response = ("Scegli un comando. Per cercare o importare una issue specifica, scrivi "
                         "`!issue <numero>` o `!import-issue <numero>` nel thread."
                         if italian else
