@@ -36,6 +36,28 @@ class CodexCapabilityBrokerTest(unittest.TestCase):
             self.assertEqual(0, accepted["returncode"])
             self.assertEqual("check", accepted["stdout"])
 
+    def test_project_capability_requires_bound_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            program = root / "project-tool"
+            program.write_text("#!/bin/sh\nprintf '%s' \"$2\"\n")
+            program.chmod(0o755)
+            with CodexCapabilityBroker(
+                allowed={"demo.project-tool": (program, "check", True)},
+                roots=[root], bound_issue="42",
+                capability_issue_options={"demo.project-tool": "--issue"},
+            ) as broker:
+                missing = broker._invoke({"capability": "demo.project-tool",
+                                          "arguments": [], "cwd": str(root)})
+                other = broker._invoke({"capability": "demo.project-tool",
+                                        "arguments": ["--issue", "43"], "cwd": str(root)})
+                accepted = broker._invoke({"capability": "demo.project-tool",
+                                           "arguments": ["--issue", "42"], "cwd": str(root)})
+            self.assertEqual(2, missing["returncode"])
+            self.assertEqual(2, other["returncode"])
+            self.assertEqual(0, accepted["returncode"])
+            self.assertEqual("--issue", accepted["stdout"])
+
     def test_remote_effects_use_guarded_operations_and_bound_issue(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

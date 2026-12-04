@@ -25,6 +25,7 @@ class CodexCapabilityBroker:
     def __init__(self, *, allowed: Mapping[str, tuple[Path, str, bool]],
                  roots: list[Path], capability_roots: Mapping[str, set[Path]] | None = None,
                  capability_timeouts: Mapping[str, int] | None = None,
+                 capability_issue_options: Mapping[str, str] | None = None,
                  recipe_executor: Callable[[str, dict[str, str]], str] | None = None,
                  bound_issue: str | None = None, bound_profile: str | None = None,
                  bound_owner: str | None = None,
@@ -34,6 +35,7 @@ class CodexCapabilityBroker:
         self.capability_roots = {name: {root.resolve(strict=True) for root in paths}
                                  for name, paths in (capability_roots or {}).items()}
         self.capability_timeouts = dict(capability_timeouts or {})
+        self.capability_issue_options = dict(capability_issue_options or {})
         self.recipe_executor = recipe_executor
         self.bound_issue = bound_issue
         self.bound_profile = bound_profile
@@ -98,6 +100,13 @@ class CodexCapabilityBroker:
                 return self._error("capability not granted")
             if name in self.capability_roots and cwd not in self.capability_roots[name]:
                 return self._error("capability cwd differs from its assigned worktree")
+            issue_option = self.capability_issue_options.get(name)
+            if issue_option is not None and self.bound_issue is not None:
+                if arguments.count(issue_option) != 1:
+                    return self._error("capability requires one bound issue option")
+                position = arguments.index(issue_option) + 1
+                if position >= len(arguments) or arguments[position] != self.bound_issue:
+                    return self._error("capability issue differs from the active turn")
             guarded_suffixes = (".workflow-supervisor-decide", ".workflow-supervisor-record",
                                 ".workflow-supervisor-claim", ".workflow-supervisor-release",
                                 ".issue-base-record", ".implementation-readiness-record")

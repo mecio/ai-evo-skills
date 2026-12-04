@@ -1887,9 +1887,14 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             definition = context.capabilities.get(name)
             if definition and definition.get("assigned_worktree_only"):
                 capability_roots[name] = {extra_worktree or roots[0]}
+            if definition and definition.get("coordinator_only"):
+                capability_roots[name] = {roots[0]}
         capability_timeouts = {name: context.capabilities[name]["timeout_seconds"]
                                for name in allowed if name in context.capabilities
                                and "timeout_seconds" in context.capabilities[name]}
+        capability_issue_options = {name: context.capabilities[name]["issue_option"]
+                                    for name in allowed if name in context.capabilities
+                                    and "issue_option" in context.capabilities[name]}
         recipe_counter = 0
         if application.get("broker_recipe_execute") and not args.artifacts_dir:
             raise EvoError("Codex recipe coordinator requires private execution artifacts")
@@ -1905,6 +1910,7 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         with CodexCapabilityBroker(allowed=allowed, roots=roots,
                                    capability_roots=capability_roots,
                                    capability_timeouts=capability_timeouts,
+                                   capability_issue_options=capability_issue_options,
                                    recipe_executor=recipe_executor,
                                    bound_issue=step["with"].get("issue"),
                                    bound_profile=step["with"].get("profile"),

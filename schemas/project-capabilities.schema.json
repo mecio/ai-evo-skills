@@ -29,6 +29,8 @@
           "operation": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
           "arguments": {"type": "boolean"},
           "assigned_worktree_only": {"type": "boolean"},
+          "coordinator_only": {"type": "boolean"},
+          "issue_option": {"type": "string", "pattern": "^--[a-z][a-z0-9-]*$"},
           "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
           "workspaces": {"type": "array", "minItems": 1, "uniqueItems": true,
             "items": {"enum": ["read-only", "read-write"]}}

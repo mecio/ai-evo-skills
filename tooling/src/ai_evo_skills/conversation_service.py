@@ -575,6 +575,10 @@ class ConversationService:
                     or not isinstance(outcome, dict)
                     or not ((outcome.get("type") == "recipe-result"
                              and outcome.get("status") in {"failed", "blocked"})
+                            or (outcome.get("type") is None and outcome.get("status") == "blocked"
+                                and outcome.get("recipe") == decision.get("recipe")
+                                and isinstance(outcome.get("result"), dict)
+                                and outcome["result"].get("status") == "blocked")
                             or (outcome.get("type") == "blocked"
                                 and outcome.get("action") == "stop-and-preserve-state"))):
                 raise ValueError("recovery was not stopped before execution")
