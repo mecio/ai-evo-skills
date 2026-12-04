@@ -75,9 +75,12 @@ def report_plan(project: Path, coordinator: Path, issue: int) -> dict[str, Any]:
             or not isinstance(validation, dict) or not isinstance(validation.get("status"), str)
             or not isinstance(validation.get("message"), str)
             or (implementation is not None and (not isinstance(implementation, dict)
-                or set(implementation) not in ({"worktree", "branch"}, {"worktree", "branch", "parent_branch"})
+                or not {"worktree", "branch"} <= set(implementation)
+                or set(implementation) - {"worktree", "branch", "parent_branch", "base_oid"}
                 or any(not isinstance(implementation[key], str)
-                       for key in implementation)))
+                       for key in implementation)
+                or ("base_oid" in implementation and
+                    re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", implementation["base_oid"]) is None)))
             or (plan is not None and (not _valid_structured_plan(plan)
                 or any(key in plan and plan[key] != value[key]
                        for key in ("issue", "attempt", "markdown_sha256") if key in value)))

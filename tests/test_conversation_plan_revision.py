@@ -66,6 +66,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             report = {"issue": 12907, "attempt": 1, "markdown": "# Piano\n",
                       "plan": {"context": "php83", "execution_mode": "single",
                                "workspace_mode": "da definire", "base_branch": "da definire"},
+                      "implementation": {"worktree": "/repo/issue-12907", "branch": "feature/12907",
+                                         "base_oid": "f0ab01088a17db985ee3a125e65da0c3b49f00ff"},
                       "validation": {"status": "required", "message": "Complete metadata"}}
             with patch("ai_evo_skills.conversation_service.project_handoff_skill",
                        return_value=("local-script", "scripts/report")), patch(
@@ -87,6 +89,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             self.assertIn("# Issue #12907 — Test del carrello", short.text)
             self.assertIn("## Metadati del piano strutturato", short.text)
             self.assertIn("- Branch base: `da definire`", short.text)
+            self.assertIn("- Commit base della worktree: `f0ab01088a17`", short.text)
             self.assertIn("## Prossimo passo", short.text)
             self.assertIn("Completa i metadati del piano con !revise-plan.", short.text)
             self.assertNotIn("# Piano", short.text)

@@ -1625,6 +1625,11 @@ class ConversationService:
         for key, label in labels:
             value = plan.get(key) if isinstance(plan, dict) else settings.get(key)
             lines.append(f"- {label}: `{value if isinstance(value, str) and value else 'da definire'}`")
+        implementation = report.get("implementation")
+        base_oid = implementation.get("base_oid") if isinstance(implementation, dict) else None
+        if isinstance(base_oid, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base_oid):
+            label = "Commit base della worktree" if message.language == "it" else "Worktree base commit"
+            lines.append(f"- {label}: `{base_oid[:12]}`")
         lines.extend(("", "## Prossimo passo" if message.language == "it" else "## Next step", ""))
         command = actions[0]["command"] if actions else None
         advice = {
