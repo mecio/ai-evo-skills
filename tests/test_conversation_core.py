@@ -899,6 +899,13 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual(2, len(components[0]["components"]))
         self.assertEqual("ai-evo:command:!choose 0123456789abcdef proceed",
                          components[0]["components"][0]["custom_id"])
+        client.send_message.reset_mock()
+        client.send_message.side_effect = ["3"]
+        choice = OutboundMessage(ChannelRef("discord", "12345678901234567"), "command_result",
+                                 "Select branch", "turn-branch", "branch-buttons", actions=(
+                                     {"label": "feature/foo", "command": "!revise-plan pick " + "a" * 16 + " branch 2 " + "b" * 12},))
+        sink.send(choice)
+        self.assertIn("!revise-plan pick", client.send_message.call_args.kwargs["components"][0]["components"][0]["custom_id"])
 
     def test_guided_actions_survive_outbound_replay(self):
         actions = ({"label": "Proceed", "command": "!choose 0123456789abcdef proceed"},)
@@ -923,6 +930,9 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="901"))
         interaction.data = {"custom_id": "ai-evo:command:!switch-ai claude"}
         self.assertEqual("!switch-ai claude", _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
+        interaction.data = {"custom_id": "ai-evo:command:!revise-plan choices branch 1"}
+        self.assertEqual("!revise-plan choices branch 1", _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!approve invalid"}
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="900"))
@@ -1189,15 +1199,18 @@ class ConversationCoreTest(unittest.TestCase):
             parse_command("/autopilot enable draft-pr")
         self.assertIn("awaiting-goal", send("enable", "!autopilot enable")[0].text)
         self.assertFalse(status(project, 42)["enabled"])
+        self.assertIn("language: English (en); autopilot: off", send("status-before-goal", "!status")[0].text)
         self.assertFalse(agent.calls)
         self.assertIn("awaiting-goal", send("check", "!autopilot status")[0].text)
         self.assertEqual("workflow_result", send("run", "/run supervised-draft-prs")[0].kind)
         self.assertTrue(status(project, 42)["enabled"])
         self.assertEqual("draft-pr", status(project, 42)["goal"])
+        self.assertIn("language: English (en); autopilot: on", send("status-enabled", "!status")[0].text)
         self.assertIn("goal_conflict", send("other-goal", "/run supervised-branch-only")[0].text)
         self.assertEqual(1, len(agent.calls))
         self.assertIn("disabled", send("disable", "!autopilot disable")[0].text)
         self.assertFalse(status(project, 42)["enabled"])
+        self.assertIn("autopilot: off", send("status-disabled", "!status")[0].text)
         metadata = worklog / "issue-metadata.json"
         data = json.loads(metadata.read_text())
         data["assignees"] = []
@@ -1314,13 +1327,17 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("`!queue` — Mostra messaggi Discord in attesa", italian_help)
         self.assertIn("`!progress` — Mostra run", italian_help)
         self.assertIn("`!progressbar` — Stima le stazioni", italian_help)
-        self.assertIn("IA del dialogo: codex", send("msg-status-it", "/status")[0].text)
+        italian_status = send("msg-status-it", "/status")[0].text
+        self.assertIn("IA del dialogo: codex", italian_status)
+        self.assertIn("lingua: italiano (it)", italian_status)
         self.assertEqual("Usa /language en oppure /language it.",
                          send("msg-language-invalid", "/language fr")[0].text)
         self.assertEqual("Risposta sulla issue.", send("msg-chat-it", "Come siamo messi?")[0].text)
         self.assertEqual("Language set to en for this conversation.",
                          send("msg-language-en", "/language en")[0].text)
-        self.assertIn("Owner channel: discord", send("msg-status-en", "/status")[0].text)
+        english_status = send("msg-status-en", "/status")[0].text
+        self.assertIn("Owner channel: discord", english_status)
+        self.assertIn("language: English (en)", english_status)
         self.assertEqual("Reply about the issue.", send("msg-1", "How is it going?")[0].text)
         self.assertEqual("Reply about the issue.", send("msg-1", "How is it going?")[0].text)
         self.assertEqual("Work completed.", send("msg-2", "/run")[0].text)

@@ -51,7 +51,7 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
         return None
     command = custom_id[len("ai-evo:command:"):]
     if not (re.fullmatch(
-            r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai (?:codex|claude))",
+            r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai (?:codex|claude)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|worktree|branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|worktree|branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
             command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id):
         return None
     return {"_interaction": True,

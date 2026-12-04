@@ -76,10 +76,17 @@ def parse_command(text: str) -> LocalCommand | None:
         return LocalCommand("approve-plan", digest)
     if text == "/revise-plan":
         return LocalCommand("revise-plan")
+    if text == "/revise-plan confirm":
+        return LocalCommand("revise-plan", "confirm")
     if text.startswith("/revise-plan choices "):
         argument = text[len("/revise-plan "):]
         if not re.fullmatch(r"choices (?:context|execution_mode|worktree|branch) [1-9][0-9]{0,3}", argument):
             raise ConversationError("use /revise-plan choices <field> <page>")
+        return LocalCommand("revise-plan", argument)
+    if text.startswith(("/revise-plan pick ", "/revise-plan confirm-pick ")):
+        argument = text[len("/revise-plan "):]
+        if not re.fullmatch(r"(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|worktree|branch) (?:[1-9][0-9]{0,4}) [0-9a-f]{12}", argument):
+            raise ConversationError("invalid plan revision choice")
         return LocalCommand("revise-plan", argument)
     if text.startswith("/revise-plan "):
         argument = text[len("/revise-plan "):]

@@ -899,6 +899,14 @@ class ConversationService:
             state = store.snapshot()
             active = ("sì" if message.language == "it" else "yes") if state["active_work"] else "no"
             pending = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, binding.issue).status()
+            try:
+                autopilot = autopilot_status(self.contexts.project if self.contexts is not None
+                                             else self.worklog_root.parent, binding.issue)
+                autopilot_label = (("attivo" if message.language == "it" else "on")
+                                   if autopilot["enabled"] else
+                                   ("spento" if message.language == "it" else "off"))
+            except (ValueError, OSError, AutopilotDenied):
+                autopilot_label = "non disponibile" if message.language == "it" else "unavailable"
             if message.language == "it":
                 remote = (f" Conferma {pending['status']}: {pending['effect']} su {pending['target']} per {pending['attempt']} "
                           f"({pending['request_id']})." if pending else "")
@@ -913,11 +921,13 @@ class ConversationService:
             if message.language == "it":
                 summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "
                            f"turno attivo: {active}; richieste in coda: {len(state['queue'])}; "
-                           f"IA del dialogo: {self._ai_selection(store, message)[0]}.")
+                           f"IA del dialogo: {self._ai_selection(store, message)[0]}; "
+                           f"lingua: italiano (it); autopilot: {autopilot_label}.")
             else:
                 summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversation: Owner channel: {state['owner_channel'] or 'none'}; "
                            f"active turn: {active}; queued requests: {len(state['queue'])}; "
-                           f"Conversation AI: {self._ai_selection(store, message)[0]}.")
+                           f"Conversation AI: {self._ai_selection(store, message)[0]}; "
+                           f"language: English (en); autopilot: {autopilot_label}.")
             summary += f"{remote}{missing_assignees}\n{workflow_status(self.worklog_root, binding.issue, message.language)}"
             recovery_hint = self._status_recovery_hint(store, state, message, is_assignee=is_assignee)
             if recovery_hint:
@@ -1166,13 +1176,26 @@ class ConversationService:
                 raise ConversationError("Il piano canonico non ha un digest valido.")
             choices = revision_choices(self.contexts.project, coordinator, binding.issue)
             current = revision_current(report)
+            draft = store.plan_revision_draft(digest)
             prefix = "!" if message.channel.adapter == "discord" else "/"
             if command.argument is None:
-                lines = [f"Issue #{binding.issue}; SHA-256 corrente: {digest}", "Opzioni disponibili:"]
+                lines = [f"Issue #{binding.issue}; SHA-256 corrente: {digest}",
+                         "Scegli un campo. I pulsanti aprono i valori disponibili:"]
+                labels = {"context": "Context", "execution_mode": "Modalità",
+                          "worktree": "Worktree", "branch": "Branch"}
                 for key, values in choices.items():
-                    lines.append(f"{key}: {len(values)} valori. {prefix}revise-plan choices {key} 1")
-                lines.append(f"Prepara: {prefix}revise-plan {digest} context=<valore> [execution_mode=... worktree=... branch=...]")
-                return self._reply(message, "command_result", "\n".join(lines))
+                    available = ", ".join(values) if len(values) <= 5 and key != "worktree" else f"{len(values)} scelte"
+                    selected_value = f"; selezionato: {draft[key]}" if key in draft else ""
+                    lines.append(f"- {labels[key]} (attuale: {current.get(key, 'non disponibile')}{selected_value}): {available}. "
+                                 f"{prefix}revise-plan choices {key} 1")
+                lines.append("Scegli uno o più valori, poi conferma il riepilogo. "
+                             f"Puoi anche scrivere {prefix}revise-plan {digest} context=<valore> branch=<valore>.")
+                actions = [{"label": labels[key], "command": f"!revise-plan choices {key} 1"}
+                           for key in choices]
+                if draft:
+                    actions.append({"label": "Conferma scelte", "command": "!revise-plan confirm"})
+                return self._reply(message, "command_result", "\n".join(lines),
+                                   actions=tuple(actions) if message.channel.adapter == "discord" else ())
             if command.argument.startswith("choices "):
                 _, field, raw_page = command.argument.split()
                 page = int(raw_page)
@@ -1180,30 +1203,72 @@ class ConversationService:
                 start = (page - 1) * 5
                 if start >= len(values):
                     raise ConversationError("Pagina delle opzioni non disponibile.")
-                lines = [f"{field}, pagina {page} di {(len(values) + 4) // 5}; SHA-256: {digest}"]
-                lines.extend(values[start:start + 5])
+                lines = [f"{field}: scegli un valore (pagina {page} di {(len(values) + 4) // 5}).",
+                         f"Valore attuale: {current.get(field, 'non disponibile')}; "
+                         f"selezionato: {draft.get(field, 'nessuno')}; SHA-256: {digest}"]
+                actions = []
+                for index in range(start, min(start + 5, len(values))):
+                    value = values[index]
+                    lines.append(f"- {value}{' ✓' if draft.get(field) == value else ''}")
+                    fingerprint = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+                    actions.append({"label": value[:77] + "..." if len(value) > 80 else value,
+                                    "command": f"!revise-plan pick {digest[:16]} {field} {index + 1} {fingerprint}"})
+                if page > 1:
+                    actions.append({"label": "← Precedenti", "command": f"!revise-plan choices {field} {page - 1}"})
                 if start + 5 < len(values):
                     lines.append(f"Altre opzioni: {prefix}revise-plan choices {field} {page + 1}")
-                return self._reply(message, "command_result", "\n".join(lines))
-            parts = command.argument.split()
-            confirm = parts[0] == "confirm"
-            if confirm:
-                parts.pop(0)
-            if parts.pop(0) != digest:
-                raise ConversationError("Il digest del piano è cambiato. Usa /revise-plan per rileggere le opzioni.")
-            inputs = dict(part.split("=", 1) for part in parts)
+                    actions.append({"label": "Successivi →", "command": f"!revise-plan choices {field} {page + 1}"})
+                actions.append({"label": "← Torna al menu", "command": "!revise-plan"})
+                return self._reply(message, "command_result", "\n".join(lines),
+                                   actions=tuple(actions) if message.channel.adapter == "discord" else ())
+            picked = command.argument.startswith(("pick ", "confirm-pick "))
+            if picked:
+                operation, expected, field, raw_index, fingerprint = command.argument.split()
+                if expected != digest[:16]:
+                    raise ConversationError("Il digest del piano è cambiato. Usa /revise-plan per rileggere le opzioni.")
+                index = int(raw_index) - 1
+                values = choices[field]
+                if index >= len(values):
+                    raise ConversationError("La scelta non è più disponibile.")
+                value = values[index]
+                if hashlib.sha256(value.encode("utf-8")).hexdigest()[:12] != fingerprint:
+                    raise ConversationError("La scelta è cambiata. Riapri le opzioni del campo.")
+                confirm = operation == "confirm-pick"
+                inputs = ({field: value} if confirm else
+                          store.select_plan_revision_value(digest, field, value))
+            elif command.argument == "confirm":
+                confirm = True
+                inputs = draft
+                if not inputs:
+                    raise ConversationError("Nessuna scelta da confermare. Usa /revise-plan per iniziare.")
+            else:
+                parts = command.argument.split()
+                confirm = parts[0] == "confirm"
+                if confirm:
+                    parts.pop(0)
+                if parts.pop(0) != digest:
+                    raise ConversationError("Il digest del piano è cambiato. Usa /revise-plan per rileggere le opzioni.")
+                inputs = dict(part.split("=", 1) for part in parts)
             for key, value in inputs.items():
                 if value not in choices[key]:
                     raise ConversationError(f"Valore non disponibile per {key}: {value}")
             if not confirm:
                 summary = "\n".join(f"{key}: {inputs.get(key, current.get(key, 'invariato (vedi plan-info)'))}"
                                     for key in choices)
-                return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{summary}\nConferma con {prefix}revise-plan confirm {command.argument}")
+                confirmation = (f"{prefix}revise-plan confirm" if picked else
+                                f"{prefix}revise-plan confirm {command.argument}")
+                actions = (({"label": "Modifica altro campo", "command": "!revise-plan"},
+                            {"label": "Conferma revisione", "command": "!revise-plan confirm"})
+                           if picked else ())
+                return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{summary}\nPuoi modificare un altro campo oppure confermare con {confirmation}",
+                                   actions=actions if message.channel.adapter == "discord" else ())
             kind, name = project_handoff_skill(self.contexts.project, "plan_revision")
             if kind != "recipe":
                 raise ConversationError("plan_revision must map to a recipe")
-            return self._invoke_project_skill(store, binding, message, developer.developer_id,
-                                              name, kind=kind, inputs={"expected_sha256": digest, **inputs})
+            result = self._invoke_project_skill(store, binding, message, developer.developer_id,
+                                                name, kind=kind, inputs={"expected_sha256": digest, **inputs})
+            store.clear_plan_revision_draft()
+            return result
         if command and command.name == "project-skill":
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               command.argument or "")

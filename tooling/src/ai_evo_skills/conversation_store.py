@@ -702,6 +702,49 @@ class IssueConversationStore:
         with self.locked():
             return _read_json(self.state_dir / "pending.json")
 
+    def plan_revision_draft(self, digest: str) -> dict[str, str]:
+        """Return selections for the current canonical plan only."""
+        with self.locked():
+            value = _read_json(self.state_dir / "plan-revision-draft.json")
+            if value is None or value.get("plan_sha256") != digest:
+                return {}
+            selected = value.get("selected")
+            if (value.get("schema_version") != 1 or value.get("issue") != self.issue
+                    or not isinstance(selected, dict)
+                    or set(selected) - {"context", "execution_mode", "worktree", "branch"}
+                    or any(not isinstance(item, str) or not item or len(item) > 256
+                           for item in selected.values())):
+                raise ConversationError("invalid plan revision draft")
+            return dict(selected)
+
+    def select_plan_revision_value(self, digest: str, field: str, selection: str) -> dict[str, str]:
+        if (not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or field not in {"context", "execution_mode", "worktree", "branch"}
+                or not isinstance(selection, str) or not 1 <= len(selection) <= 256):
+            raise ConversationError("invalid plan revision selection")
+        with self.locked():
+            value = _read_json(self.state_dir / "plan-revision-draft.json")
+            if isinstance(value, dict) and value.get("plan_sha256") == digest:
+                previous = value.get("selected")
+                if (value.get("schema_version") != 1 or value.get("issue") != self.issue
+                        or not isinstance(previous, dict)
+                        or set(previous) - {"context", "execution_mode", "worktree", "branch"}
+                        or any(not isinstance(item, str) or not item or len(item) > 256
+                               for item in previous.values())):
+                    raise ConversationError("invalid plan revision draft")
+                selected = dict(previous)
+            else:
+                selected = {}
+            selected[field] = selection
+            _private_directory(self.state_dir)
+            _write_json(self.state_dir / "plan-revision-draft.json", {
+                "schema_version": 1, "issue": self.issue, "plan_sha256": digest, "selected": selected})
+            return selected
+
+    def clear_plan_revision_draft(self) -> None:
+        with self.locked():
+            (self.state_dir / "plan-revision-draft.json").unlink(missing_ok=True)
+
     def set_pending(self, value: dict[str, Any] | None) -> None:
         with self.locked():
             _private_directory(self.state_dir)
