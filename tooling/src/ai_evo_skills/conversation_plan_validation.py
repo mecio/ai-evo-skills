@@ -20,7 +20,7 @@ SCRIPT = re.compile(r"scripts/[A-Za-z0-9_.-]+\Z")
 
 def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     """Resolve a configured local script in the bound coordinator checkout."""
-    if role not in {"plan_validation", "implementation_plan"}:
+    if role not in {"plan_validation", "implementation_plan", "plan_revision_choices"}:
         raise ConversationError("unknown local handoff")
     index = project / ".ai-evo-prj/skills/config/conversations.yaml"
     try:
@@ -66,6 +66,32 @@ def report_plan(project: Path, coordinator: Path, issue: int) -> dict[str, Any]:
             or not isinstance(validation.get("message"), str)):
         raise ConversationError("plan report helper returned an invalid schema")
     return value
+
+
+def revision_choices(project: Path, coordinator: Path, issue: int) -> dict[str, list[str]]:
+    script = local_handoff_script(project, coordinator, "plan_revision_choices")
+    value = _call(script, coordinator, ["choices", "--issue", str(issue)], max_output=512 * 1024)
+    choices = value.get("choices")
+    if (value.get("issue") != issue or not isinstance(choices, dict)
+            or set(choices) != {"context", "execution_mode", "worktree", "branch"}
+            or any(not isinstance(options, list) or not options or len(options) > 10000
+                   or any(not isinstance(item, str) or not item or len(item) > 256 for item in options)
+                   for options in choices.values())):
+        raise ConversationError("plan revision choices have an invalid schema")
+    return choices
+
+
+def revision_current(report: dict[str, Any]) -> dict[str, str]:
+    """Extract the four metadata values displayed in the canonical plan report."""
+    markdown = report.get("markdown", "")
+    labels = {"context": "Context", "execution_mode": "Modalità",
+              "worktree": "Worktree", "branch": "Branch"}
+    current = {}
+    for key, label in labels.items():
+        match = re.search(rf"^- {re.escape(label)}: `([^`\n]+)`$", markdown, re.MULTILINE)
+        if match:
+            current[key] = match.group(1)
+    return current
 
 
 def _call(script: Path, coordinator: Path, arguments: list[str], *, max_output: int = 64 * 1024) -> dict[str, Any]:

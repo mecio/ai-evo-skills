@@ -74,6 +74,21 @@ def parse_command(text: str) -> LocalCommand | None:
         if not PLAN_SHA.fullmatch(digest):
             raise ConversationError("use /approve-plan <sha256>")
         return LocalCommand("approve-plan", digest)
+    if text == "/revise-plan":
+        return LocalCommand("revise-plan")
+    if text.startswith("/revise-plan choices "):
+        argument = text[len("/revise-plan "):]
+        if not re.fullmatch(r"choices (?:context|execution_mode|worktree|branch) [1-9][0-9]{0,3}", argument):
+            raise ConversationError("use /revise-plan choices <field> <page>")
+        return LocalCommand("revise-plan", argument)
+    if text.startswith("/revise-plan "):
+        argument = text[len("/revise-plan "):]
+        if not re.fullmatch(r"(?:confirm )?[0-9a-f]{64}(?: (?:context|execution_mode|worktree|branch)=[^\s=]{1,256}){1,4}", argument):
+            raise ConversationError("use /revise-plan [confirm] <sha256> field=value [field=value ...]")
+        fields = [part.partition("=")[0] for part in argument.split() if "=" in part]
+        if len(fields) != len(set(fields)):
+            raise ConversationError("duplicate plan metadata field")
+        return LocalCommand("revise-plan", argument)
     if text.startswith("/choose "):
         value = text[8:]
         if not re.fullmatch(r"[0-9a-f]{16} [a-z][a-z0-9_-]{0,31}", value):

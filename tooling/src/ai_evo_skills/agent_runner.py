@@ -213,6 +213,7 @@ class CatalogAgentRunner:
 
     def invoke_skill(self, turn_id: str, name: str, kind: str, issue: int, adapter: str,
                      artifacts: Path, *, project_root: Path,
+                     inputs: dict[str, str] | None = None,
                      on_start: Callable[[int, int], None] | None = None,
                      on_finish: Callable[[int], None] | None = None) -> CommandResult:
         """Run a named catalog entrypoint with the bound issue as its only input."""
@@ -231,6 +232,7 @@ class CatalogAgentRunner:
         environment["AI_EVO_CONVERSATION_REQUIRED"] = "1"
         environment.pop("AI_EVO_CONVERSATION_DRAFT_ID", None)
         request = {"name": name, "kind": kind, "issue": issue, "adapter": adapter,
+                   "inputs": inputs or {},
                    "artifacts": str(artifacts), "timeout": self.timeout}
         artifacts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self._lock:

@@ -84,11 +84,16 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
     directory = Path(request["artifacts"])
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     timeout = float(request.get("timeout", 900))
+    extra = request.get("inputs", {})
+    if (not isinstance(extra, dict) or set(extra) - {"expected_sha256", "context", "execution_mode", "worktree", "branch"}
+            or any(not isinstance(value, str) for value in extra.values())):
+        raise RuntimeError("invalid project skill inputs")
+    inputs = {"issue": str(issue), **extra}
     if kind == "cmd":
         arguments = ("runtime", "command", "plan", name, "--adapter", adapter,
                      "--conversation-origin", "--inputs-json-stdin")
         try:
-            planned = _call(arguments, supplied={"issue": str(issue)})
+            planned = _call(arguments, supplied=inputs)
         except RuntimeError as exc:
             if "unknown input issue" not in str(exc):
                 raise
@@ -98,7 +103,7 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
         output = _execute_step(plan, directory, 1, timeout)
     elif kind == "recipe":
         try:
-            output = execute_resolved_recipe(name, adapter, {"issue": str(issue)}, directory, timeout)
+            output = execute_resolved_recipe(name, adapter, inputs, directory, timeout)
         except RuntimeError as exc:
             if "unknown input issue" not in str(exc):
                 raise

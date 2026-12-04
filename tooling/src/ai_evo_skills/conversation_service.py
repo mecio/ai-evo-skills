@@ -28,7 +28,7 @@ from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
-from .conversation_plan_validation import report_plan, validate_plan
+from .conversation_plan_validation import report_plan, validate_plan, revision_choices, revision_current
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
@@ -47,6 +47,7 @@ class AgentPort(Protocol):
 
     def invoke_skill(self, turn_id: str, name: str, kind: str, issue: int, adapter: str,
                      artifacts: Path, *, project_root: Path,
+                     inputs: dict[str, str] | None = None,
                      on_start: Any = None, on_finish: Any = None) -> Any: ...
 
 
@@ -1152,6 +1153,57 @@ class ConversationService:
                 return self._reply(message, "workflow_result", self._format_plan_info(message, binding.issue, report))
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               name, kind=kind)
+        if command and command.name == "revise-plan":
+            if self.contexts is None:
+                raise ConversationError("Il catalogo delle skill non è configurato.")
+            selected = self.contexts.bound_issue(binding.issue)
+            if selected is None:
+                raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+            coordinator = Path(selected["coordinator_root"])
+            report = report_plan(self.contexts.project, coordinator, binding.issue)
+            digest = report.get("plan_sha256")
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ConversationError("Il piano canonico non ha un digest valido.")
+            choices = revision_choices(self.contexts.project, coordinator, binding.issue)
+            current = revision_current(report)
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            if command.argument is None:
+                lines = [f"Issue #{binding.issue}; SHA-256 corrente: {digest}", "Opzioni disponibili:"]
+                for key, values in choices.items():
+                    lines.append(f"{key}: {len(values)} valori. {prefix}revise-plan choices {key} 1")
+                lines.append(f"Prepara: {prefix}revise-plan {digest} context=<valore> [execution_mode=... worktree=... branch=...]")
+                return self._reply(message, "command_result", "\n".join(lines))
+            if command.argument.startswith("choices "):
+                _, field, raw_page = command.argument.split()
+                page = int(raw_page)
+                values = choices[field]
+                start = (page - 1) * 5
+                if start >= len(values):
+                    raise ConversationError("Pagina delle opzioni non disponibile.")
+                lines = [f"{field}, pagina {page} di {(len(values) + 4) // 5}; SHA-256: {digest}"]
+                lines.extend(values[start:start + 5])
+                if start + 5 < len(values):
+                    lines.append(f"Altre opzioni: {prefix}revise-plan choices {field} {page + 1}")
+                return self._reply(message, "command_result", "\n".join(lines))
+            parts = command.argument.split()
+            confirm = parts[0] == "confirm"
+            if confirm:
+                parts.pop(0)
+            if parts.pop(0) != digest:
+                raise ConversationError("Il digest del piano è cambiato. Usa /revise-plan per rileggere le opzioni.")
+            inputs = dict(part.split("=", 1) for part in parts)
+            for key, value in inputs.items():
+                if value not in choices[key]:
+                    raise ConversationError(f"Valore non disponibile per {key}: {value}")
+            if not confirm:
+                summary = "\n".join(f"{key}: {inputs.get(key, current.get(key, 'invariato (vedi plan-info)'))}"
+                                    for key in choices)
+                return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{summary}\nConferma con {prefix}revise-plan confirm {command.argument}")
+            kind, name = project_handoff_skill(self.contexts.project, "plan_revision")
+            if kind != "recipe":
+                raise ConversationError("plan_revision must map to a recipe")
+            return self._invoke_project_skill(store, binding, message, developer.developer_id,
+                                              name, kind=kind, inputs={"expected_sha256": digest, **inputs})
         if command and command.name == "project-skill":
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               command.argument or "")
@@ -1263,7 +1315,7 @@ class ConversationService:
 
     def _invoke_project_skill(self, store: IssueConversationStore, binding: IssueBinding,
                               message: InboundMessage, actor: str, name: str,
-                              *, kind: str | None = None) -> OutboundMessage:
+                              *, kind: str | None = None, inputs: dict[str, str] | None = None) -> OutboundMessage:
         if self.contexts is None:
             suggestion = suggested_command(name)
             if suggestion is not None:
@@ -1296,6 +1348,7 @@ class ConversationService:
                 self._ai_selection(store, message)[0],
                 store.state_dir / "artifacts" / turn_id,
                 project_root=Path(selected["coordinator_root"]),
+                **({"inputs": inputs} if inputs is not None else {}),
                 on_start=lambda pid, ticks: store.attach_process(turn_id, pid, ticks),
                 on_finish=lambda code: store.mark_execution_finished(turn_id, code))
             value = result.value if hasattr(result, "value") else result
@@ -1312,6 +1365,22 @@ class ConversationService:
             self.recover_issue(binding.issue)
         output = value["output"].strip() or ("Skill completata senza output." if message.language == "it"
                                               else "Skill completed without output.")
+        if inputs is not None and "expected_sha256" in inputs:
+            try:
+                revision = json.loads(output)
+            except ValueError:
+                revision = None
+            if isinstance(revision, dict) and revision.get("status") == "paused":
+                report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
+                stale = report.get("plan_sha256") != inputs["expected_sha256"]
+                output += ("\n\nPiano locale dopo la revisione; "
+                           + ("la precedente validazione è stale. " if stale else "")
+                           + "La pubblicazione GitHub richiede autorizzazione separata:\n"
+                           + self._format_plan_info(message, binding.issue, report))
+            elif isinstance(revision, dict) and revision.get("issue") == binding.issue and isinstance(revision.get("validation"), dict) and isinstance(revision.get("markdown"), str):
+                stale = revision.get("plan_sha256") != inputs["expected_sha256"]
+                output = (("La precedente validazione è stale; valida il nuovo digest esplicitamente.\n\n"
+                           if stale else "") + self._format_plan_info(message, binding.issue, revision))
         if parse_command(message.text) == parse_command("/plan-info"):
             try:
                 report = json.loads(output)
