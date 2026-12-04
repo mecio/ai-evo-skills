@@ -421,7 +421,7 @@ class ProjectConversationTest(unittest.TestCase):
         bridge.bot_user_id = "999"
         bridge._enqueue = AsyncMock()
         asyncio.run(bridge.handle_decision_interaction(interaction))
-        self.assertIn("Comando ricevuto", interaction.response.send_message.call_args.args[0])
+        self.assertIn("Comando ricevuto: `!issues`", interaction.response.send_message.call_args.args[0])
         self.assertEqual("!issues", bridge._enqueue.call_args.args[0]["content"])
         self.agent.run.assert_not_called()
 

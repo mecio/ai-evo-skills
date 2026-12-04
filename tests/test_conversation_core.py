@@ -924,6 +924,17 @@ class ConversationCoreTest(unittest.TestCase):
         sink.send(approval)
         self.assertEqual("ai-evo:command:!approve-plan " + "a" * 64,
                          client.send_message.call_args.kwargs["components"][0]["components"][0]["custom_id"])
+        client.send_message.reset_mock()
+        client.send_message.side_effect = ["6"]
+        run_choices = OutboundMessage(ChannelRef("discord", "12345678901234567"), "command_result",
+                                      "Choose implementation mode", "turn-run", "run-menu", actions=(
+                                          {"label": "Solo branch", "command": "!run supervised-branch-only"},
+                                          {"label": "PR draft", "command": "!run supervised-draft-prs"}))
+        sink.send(run_choices)
+        self.assertEqual(["ai-evo:command:!run supervised-branch-only",
+                          "ai-evo:command:!run supervised-draft-prs"],
+                         [button["custom_id"] for button in
+                          client.send_message.call_args.kwargs["components"][0]["components"]])
 
     def test_guided_actions_survive_outbound_replay(self):
         actions = ({"label": "Proceed", "command": "!choose 0123456789abcdef proceed"},)
@@ -963,6 +974,9 @@ class ConversationCoreTest(unittest.TestCase):
         interaction.data = {"custom_id": "ai-evo:command:!approve-plan " + "a" * 64}
         self.assertEqual("!approve-plan " + "a" * 64, _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
+        interaction.data = {"custom_id": "ai-evo:command:!run supervised-draft-prs"}
+        self.assertEqual("!run supervised-draft-prs", _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
 
     def test_decision_interaction_acknowledges_before_queuing(self):
         from types import SimpleNamespace
@@ -987,6 +1001,8 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual(["ack", "enqueue"], order)
         self.assertFalse(response.send_message.call_args.kwargs["ephemeral"])
         self.assertIn("!queue", response.send_message.call_args.args[0])
+        self.assertIn("Scelta ricevuta: `!choose 0123456789abcdef proceed`",
+                      response.send_message.call_args.args[0])
         self.assertEqual("!choose 0123456789abcdef proceed",
                          bridge._enqueue.call_args.args[0]["content"])
 
@@ -1334,7 +1350,7 @@ class ConversationCoreTest(unittest.TestCase):
         help_text = help_reply.text
         self.assertGreaterEqual(len(render_parts(help_reply)), 1)
         self.assertIn("`!language en|it` — Set this conversation's language", help_text)
-        self.assertIn("`!run [supervised-local|supervised-branch-only|supervised-draft-prs]` — Start or resume", help_text)
+        self.assertIn("`!run [supervised-local|supervised-branch-only|supervised-draft-prs]` — Without a profile, shows the available modes", help_text)
         self.assertIn("`!rebase-branch` — Resume", help_text)
         self.assertIn("`!resume` — Resume", help_text)
         self.assertIn("`!progress` — Show the run", help_text)
@@ -1368,7 +1384,16 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("language: English (en)", english_status)
         self.assertEqual("Reply about the issue.", send("msg-1", "How is it going?")[0].text)
         self.assertEqual("Reply about the issue.", send("msg-1", "How is it going?")[0].text)
-        self.assertEqual("Work completed.", send("msg-2", "/run")[0].text)
+        calls_before_run_menu = len(agent.calls)
+        run_menu = send("msg-2", "/run")[0]
+        self.assertEqual("command_result", run_menu.kind)
+        self.assertIn("Choose the implementation mode", run_menu.text)
+        self.assertEqual(["!run supervised-local", "!run supervised-branch-only",
+                          "!run supervised-draft-prs"],
+                         [action["command"] for action in run_menu.actions])
+        self.assertEqual(calls_before_run_menu, len(agent.calls))
+        self.assertEqual("Work completed.", send("msg-2-choice", discord_command_text(
+            run_menu.actions[0]["command"]))[0].text)
         self.assertEqual("Work completed.", send("msg-3", "/run supervised-draft-prs")[0].text)
         self.assertEqual("Work completed.", send("msg-4", "/run supervised-branch-only")[0].text)
         self.assertEqual("supervised-branch-only", agent.calls[-1][1]["profile"])

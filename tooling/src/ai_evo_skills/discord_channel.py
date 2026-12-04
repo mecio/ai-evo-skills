@@ -133,6 +133,7 @@ class DiscordConversationSink:
                                 command) or re.fullmatch(
                                 r"!revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?",
                                 command) or re.fullmatch(r"!approve-plan [0-9a-f]{64}", command)
+                                or re.fullmatch(r"!run supervised-(?:local|branch-only|draft-prs)", command)
                                 or command in PROJECT_TOOLBAR_COMMANDS or command in ISSUE_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")
                 buttons.append({"type": 2, "style": 2 if command.startswith("!discuss-choice") else 1,

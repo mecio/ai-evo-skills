@@ -58,7 +58,7 @@ def parse_command(text: str) -> LocalCommand | None:
             return LocalCommand("language", text[10:])
         raise ConversationError("use /language en or /language it")
     if text == "/run":
-        return LocalCommand("run", "supervised-local")
+        return LocalCommand("run")
     if text.startswith("/run "):
         profile = text[5:]
         if not PROFILE.fullmatch(profile):

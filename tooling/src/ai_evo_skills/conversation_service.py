@@ -1360,8 +1360,26 @@ class ConversationService:
                 if selected is not None and self._plan_completion_required(
                         binding.issue, Path(selected["coordinator_root"])):
                     raise ConversationError("Il piano ha impostazioni mancanti: completa modalità workspace e branch base con /revise-plan prima della 04.")
+            if not command.argument:
+                if message.language == "it":
+                    text = ("Scegli la modalità di implementazione:\n"
+                            "- Locale: implementazione e review senza pubblicazione.\n"
+                            "- Solo branch: include il push del branch.\n"
+                            "- PR draft: include la creazione della PR draft.")
+                    labels = ("Locale", "Solo branch", "PR draft")
+                else:
+                    text = ("Choose the implementation mode:\n"
+                            "- Local: implementation and review without publication.\n"
+                            "- Branch only: includes pushing the branch.\n"
+                            "- Draft PR: includes creating a draft PR.")
+                    labels = ("Local", "Branch only", "Draft PR")
+                profiles = ("supervised-local", "supervised-branch-only", "supervised-draft-prs")
+                actions = tuple({"label": label, "command": f"!run {profile}"}
+                                for label, profile in zip(labels, profiles))
+                return self._reply(message, "command_result", text,
+                                   actions=actions if message.channel.adapter == "discord" else ())
             return self._supervise(store, binding, message, developer.developer_id,
-                                   command.argument or "supervised-local")
+                                   command.argument)
         if command and command.name == "resume":
             if store.snapshot()["active_work"] is not None:
                 return self._reply(message, "error", "Un turno della issue è ancora attivo; usa /status.")
