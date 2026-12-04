@@ -522,6 +522,29 @@ class ConversationService:
                 return cls._unstarted_recovery_profile(store)
 
     @staticmethod
+    def _recovery_phase(store: IssueConversationStore) -> tuple[str, str] | None:
+        """Read only the phase marker; full lineage is checked before resuming."""
+        try:
+            attempt_root = store.issue_root / _attempt(store.issue_root)
+            path = attempt_root / "04-implementation-recovery.json"
+            if attempt_root.is_symlink():
+                return None
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+                return None
+            value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+            if (not isinstance(value, dict) or value.get("schema_version") != 1
+                    or value.get("kind") != "implementation-recovery"
+                    or value.get("issue") != store.issue or value.get("status") != "incomplete"):
+                return None
+            completed, remaining = value.get("completed_phase"), value.get("remaining_phase")
+            if isinstance(completed, str) and completed and isinstance(remaining, str) and remaining:
+                return completed, remaining
+        except (OSError, ValueError, UnicodeError, ConversationError):
+            pass
+        return None
+
+    @staticmethod
     def _unstarted_recovery_profile(store: IssueConversationStore) -> str:
         """Retry a released recovery whose recipe never reached its begin receipt."""
         root = store.issue_root / "supervisor"
@@ -1936,7 +1959,8 @@ class ConversationService:
                    message: InboundMessage, actor: str, profile: str,
                    overrides: dict[str, str] | None = None,
                    requested_action: str | None = None,
-                   developer_instructions: str | None = None) -> OutboundMessage:
+                   developer_instructions: str | None = None,
+                   _continued_segments: int = 0) -> OutboundMessage:
         if self.contexts is not None:
             selected = self.contexts.bound_issue(binding.issue)
             if selected is None:
@@ -1961,6 +1985,8 @@ class ConversationService:
             inputs["input_overrides"] = json.dumps(overrides, ensure_ascii=False)
         if requested_action is not None:
             inputs["requested_action"] = requested_action
+        phase_before = (self._recovery_phase(store)
+                        if requested_action == "resume-interrupted-implementation" else None)
         value = self._run(store, message, actor, self.config.supervisor_command, inputs)
         if value.get("issue") != binding.issue or value.get("profile") != profile:
             raise ConversationError("supervisor returned another issue or profile")
@@ -2020,6 +2046,19 @@ class ConversationService:
                     raise ConversationError("invalid supervisor decision option")
                 ids.add(option["id"])
             decision = {**decision, "id": uuid.uuid4().hex[:16]}
+        if (requested_action == "resume-interrupted-implementation"
+                and status == "incomplete" and missing in (None, []) and decision is None
+                and _continued_segments < 8 and store.cancel_request() is None):
+            phase_after = self._recovery_phase(store)
+            if phase_after is not None and phase_after != phase_before:
+                try:
+                    resumable_profile = self._checkpoint_supervisor_profile(store)
+                except ConversationError:
+                    resumable_profile = None
+                if resumable_profile == profile:
+                    return self._supervise(store, binding, message, actor, profile,
+                                           requested_action=requested_action,
+                                           _continued_segments=_continued_segments + 1)
         store.set_pending(None)
         waiting = status == "handoff-required" or bool(missing)
         store.set_supervisor_notice(reason, waiting=waiting, profile=profile,

@@ -53,6 +53,75 @@ class ConversationCoreTest(unittest.TestCase):
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
 
+    def test_resume_continues_verified_recovery_segments_without_another_command(self) -> None:
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), None)
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
+        message = InboundMessage(ChannelRef("discord", "thread-1"), "resume", "user-1",
+                                 "!resume", NOW.isoformat(), language="it")
+        attempt = self.root / "issue-42/attempt-01"
+        attempt.mkdir()
+        checkpoint = attempt / "04-implementation-recovery.json"
+
+        def write_phase(completed: str, remaining: str) -> None:
+            checkpoint.write_text(json.dumps({
+                "schema_version": 1, "kind": "implementation-recovery", "issue": 42,
+                "status": "incomplete", "completed_phase": completed,
+                "remaining_phase": remaining}))
+
+        write_phase("pre-tests-completed", "implementation-applied")
+        calls = []
+
+        def run(*args):
+            calls.append(args[-1])
+            if len(calls) == 1:
+                write_phase("implementation-applied", "consolidation-tests-completed")
+                return {"issue": 42, "profile": "supervised-draft-prs", "status": "incomplete",
+                        "reason": "Segmento completato.", "missing_inputs": []}
+            return {"issue": 42, "profile": "supervised-draft-prs", "status": "completed-draft-prs",
+                    "reason": "PR in bozza creata.", "missing_inputs": []}
+
+        with patch.object(service, "_run", side_effect=run), patch.object(
+                service, "_checkpoint_supervisor_profile", return_value="supervised-draft-prs") as verify:
+            result = service._supervise(self.store, binding, message, "alice", "supervised-draft-prs",
+                                        requested_action="resume-interrupted-implementation")
+        self.assertEqual("PR in bozza creata.", result.text)
+        self.assertEqual(2, len(calls))
+        self.assertEqual("resume-interrupted-implementation", calls[1]["requested_action"])
+        verify.assert_called_once_with(self.store)
+
+        calls.clear()
+
+        def stalled(*args):
+            calls.append(args[-1])
+            return {"issue": 42, "profile": "supervised-draft-prs", "status": "incomplete",
+                    "reason": "Nessun avanzamento.", "missing_inputs": []}
+
+        with patch.object(service, "_run", side_effect=stalled), patch.object(
+                service, "_checkpoint_supervisor_profile", return_value="supervised-draft-prs") as verify:
+            result = service._supervise(self.store, binding, message, "alice", "supervised-draft-prs",
+                                        requested_action="resume-interrupted-implementation")
+        self.assertEqual("Nessun avanzamento.", result.text)
+        self.assertEqual(1, len(calls))
+        verify.assert_not_called()
+
+        calls.clear()
+
+        def unverified(*args):
+            calls.append(args[-1])
+            write_phase("consolidation-tests-completed", "committed")
+            return {"issue": 42, "profile": "supervised-draft-prs", "status": "incomplete",
+                    "reason": "Checkpoint da verificare.", "missing_inputs": []}
+
+        with patch.object(service, "_run", side_effect=unverified), patch.object(
+                service, "_checkpoint_supervisor_profile",
+                side_effect=ConversationError("invalid lineage")) as verify:
+            result = service._supervise(self.store, binding, message, "alice", "supervised-draft-prs",
+                                        requested_action="resume-interrupted-implementation")
+        self.assertEqual("Checkpoint da verificare.", result.text)
+        self.assertEqual(1, len(calls))
+        verify.assert_called_once_with(self.store)
+
     def test_resume_accepts_recovery_released_before_recipe_begin(self) -> None:
         run_root = self.root / "issue-42/supervisor/runs/run-003"
         run_root.mkdir(parents=True)
