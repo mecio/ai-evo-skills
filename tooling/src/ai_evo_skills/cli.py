@@ -1883,6 +1883,13 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
                          "github.remote-write"):
                 if name in allowed:
                     capability_roots[name] = {extra_worktree}
+        for name in allowed:
+            definition = context.capabilities.get(name)
+            if definition and definition.get("assigned_worktree_only"):
+                capability_roots[name] = {extra_worktree or roots[0]}
+        capability_timeouts = {name: context.capabilities[name]["timeout_seconds"]
+                               for name in allowed if name in context.capabilities
+                               and "timeout_seconds" in context.capabilities[name]}
         recipe_counter = 0
         if application.get("broker_recipe_execute") and not args.artifacts_dir:
             raise EvoError("Codex recipe coordinator requires private execution artifacts")
@@ -1897,6 +1904,7 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         recipe_executor = execute_recipe if application.get("broker_recipe_execute") else None
         with CodexCapabilityBroker(allowed=allowed, roots=roots,
                                    capability_roots=capability_roots,
+                                   capability_timeouts=capability_timeouts,
                                    recipe_executor=recipe_executor,
                                    bound_issue=step["with"].get("issue"),
                                    bound_profile=step["with"].get("profile"),

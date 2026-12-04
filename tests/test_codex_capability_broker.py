@@ -14,6 +14,28 @@ CLIENT = Path(__file__).resolve().parents[1] / "bin/ai-evo-capability"
 
 
 class CodexCapabilityBrokerTest(unittest.TestCase):
+    def test_project_capability_runs_only_in_assigned_worktree(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            worktree = root / "issue-worktree"
+            worktree.mkdir()
+            runner = root / "project-tool"
+            runner.write_text("#!/bin/sh\nprintf '%s' \"$1\"\n")
+            runner.chmod(0o755)
+            with CodexCapabilityBroker(
+                allowed={"demo.project-tool": (runner, "check", True)},
+                roots=[root, worktree],
+                capability_roots={"demo.project-tool": {worktree}},
+                capability_timeouts={"demo.project-tool": 600},
+            ) as broker:
+                denied = broker._invoke({"capability": "demo.project-tool",
+                                         "arguments": [], "cwd": str(root)})
+                accepted = broker._invoke({"capability": "demo.project-tool",
+                                           "arguments": [], "cwd": str(worktree)})
+            self.assertEqual(2, denied["returncode"])
+            self.assertEqual(0, accepted["returncode"])
+            self.assertEqual("check", accepted["stdout"])
+
     def test_remote_effects_use_guarded_operations_and_bound_issue(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

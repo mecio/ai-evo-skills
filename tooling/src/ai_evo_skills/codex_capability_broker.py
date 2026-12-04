@@ -24,6 +24,7 @@ IDENTIFIER = re.compile(r"[0-9a-f]{32}\.json\Z")
 class CodexCapabilityBroker:
     def __init__(self, *, allowed: Mapping[str, tuple[Path, str, bool]],
                  roots: list[Path], capability_roots: Mapping[str, set[Path]] | None = None,
+                 capability_timeouts: Mapping[str, int] | None = None,
                  recipe_executor: Callable[[str, dict[str, str]], str] | None = None,
                  bound_issue: str | None = None, bound_profile: str | None = None,
                  bound_owner: str | None = None,
@@ -32,6 +33,7 @@ class CodexCapabilityBroker:
         self.roots = {root.resolve(strict=True) for root in roots}
         self.capability_roots = {name: {root.resolve(strict=True) for root in paths}
                                  for name, paths in (capability_roots or {}).items()}
+        self.capability_timeouts = dict(capability_timeouts or {})
         self.recipe_executor = recipe_executor
         self.bound_issue = bound_issue
         self.bound_profile = bound_profile
@@ -149,8 +151,9 @@ class CodexCapabilityBroker:
                 return self._error("issue-view requires one positive issue number")
             if name == "github.issue-view" and self.bound_issue is not None and arguments[0] != self.bound_issue:
                 return self._error("issue-view differs from the assigned issue")
+            timeout = self.capability_timeouts.get(name, 150)
             result = subprocess.run([str(program), operation, *arguments], cwd=cwd,
-                                    capture_output=True, text=True, timeout=150, check=False)
+                                    capture_output=True, text=True, timeout=timeout, check=False)
             if result.returncode == 0 and name == self.capability_roles.get("workflow_supervisor_decide"):
                 value = json.loads(result.stdout)
                 self._decision = value if isinstance(value, dict) else None

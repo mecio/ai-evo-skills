@@ -76,6 +76,10 @@ class ConversationCoreTest(unittest.TestCase):
             "schema_version": 1, "sequence": 2, "event": {"type": "recipe-result", "status": "failed"}}))
         self.assertEqual("supervised-draft-prs",
                          ConversationService._unstarted_recovery_profile(self.store))
+        (run_root / "002-event.json").write_text(json.dumps({
+            "schema_version": 1, "sequence": 2, "event": {"type": "recipe-result", "status": "blocked"}}))
+        self.assertEqual("supervised-draft-prs",
+                         ConversationService._unstarted_recovery_profile(self.store))
         (run_root / "implementation-recovery-begin.json").write_text("{}")
         with self.assertRaises(ConversationError):
             ConversationService._unstarted_recovery_profile(self.store)

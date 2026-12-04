@@ -28,6 +28,8 @@
           "script": {"type": "string", "pattern": "^[a-z][a-z0-9-]*(?:\\.py)?$"},
           "operation": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
           "arguments": {"type": "boolean"},
+          "assigned_worktree_only": {"type": "boolean"},
+          "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
           "workspaces": {"type": "array", "minItems": 1, "uniqueItems": true,
             "items": {"enum": ["read-only", "read-write"]}}
         }
