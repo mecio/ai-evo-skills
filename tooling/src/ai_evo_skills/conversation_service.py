@@ -1560,24 +1560,34 @@ class ConversationService:
             except ValueError:
                 revision = None
             if isinstance(revision, dict) and revision.get("status") == "paused":
-                report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
-                stale = report.get("markdown_sha256", report.get("plan_sha256")) != inputs["expected_sha256"]
-                output += ("\n\nPiano locale dopo la revisione; "
-                           + ("la precedente validazione è stale. " if stale else "")
-                           + "La pubblicazione GitHub richiede autorizzazione separata:\n"
-                           + self._format_plan_info(message, binding.issue, report))
+                detail = revision.get("output")
+                if isinstance(detail, dict):
+                    detail = detail.get("response") or detail.get("reason")
+                if not isinstance(detail, str):
+                    detail = ""
+                detail = " ".join(detail.split())[:400]
+                lead = (f"Revisione del piano #{binding.issue} in pausa."
+                        if message.language == "it" else f"Plan revision #{binding.issue} paused.")
+                output = lead + (f" {detail}" if detail else "")
             elif isinstance(revision, dict) and revision.get("issue") == binding.issue and isinstance(revision.get("validation"), dict) and isinstance(revision.get("markdown"), str):
-                stale = revision.get("markdown_sha256", revision.get("plan_sha256")) != inputs["expected_sha256"]
-                output = (("La precedente validazione è stale; valida il nuovo digest esplicitamente.\n\n"
-                           if stale else "") + self._format_plan_info(message, binding.issue, revision))
+                status = revision["validation"].get("status", "unknown")
+                output = (f"Piano #{binding.issue} revisionato. Validazione: {status}." if message.language == "it"
+                          else f"Plan #{binding.issue} revised. Validation: {status}.")
             elif (isinstance(revision, dict) and revision.get("issue") == binding.issue
                   and isinstance(revision.get("plan_json_sha256"), str)):
                 report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
                 if report.get("plan_json_sha256") != revision["plan_json_sha256"]:
                     raise ConversationError("Il report del piano non corrisponde alla revisione appena registrata.")
-                stale = report.get("markdown_sha256", report.get("plan_sha256")) != inputs["expected_sha256"]
-                output = (("La precedente validazione è stale; valida il nuovo digest esplicitamente.\n\n"
-                           if stale else "") + self._format_plan_info(message, binding.issue, report))
+                status = report.get("validation", {}).get("status", "unknown")
+                output = (f"Piano #{binding.issue} revisionato. Validazione: {status}." if message.language == "it"
+                          else f"Plan #{binding.issue} revised. Validation: {status}.")
+            else:
+                output = (f"Revisione del piano #{binding.issue}: esito non riconosciuto."
+                          if message.language == "it" else f"Plan revision #{binding.issue}: unrecognized result.")
+            hint = "Per i dettagli: !plan-info" if message.channel.adapter == "discord" else "Per i dettagli: /plan-info"
+            if message.language != "it":
+                hint = "Details: !plan-info" if message.channel.adapter == "discord" else "Details: /plan-info"
+            output += "\n" + hint
         if parse_command(message.text) == parse_command("/plan-info"):
             try:
                 report = json.loads(output)
@@ -1595,7 +1605,8 @@ class ConversationService:
                       if message.language == "it" else
                       "\n[Output truncated; full result is in the private artifacts.]")
             output = output[:64_000] + suffix
-        return self._reply(message, "workflow_result", f"{name}:\n{output}")
+        return self._reply(message, "workflow_result", output if inputs is not None and "expected_sha256" in inputs
+                           else f"{name}:\n{output}")
 
     def _supervise(self, store: IssueConversationStore, binding: IssueBinding,
                    message: InboundMessage, actor: str, profile: str,

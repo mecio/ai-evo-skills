@@ -160,7 +160,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
         self.assertIn("!approve-plan " + "b" * 64, output)
         self.assertNotIn("!approve-plan " + "a" * 64, output)
 
-    def test_revision_receipt_uses_verified_local_report_for_human_response(self):
+    def test_revision_receipt_uses_verified_local_report_for_short_response(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             issue_root = root / "issue-12907"
@@ -188,9 +188,36 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                     "ai_evo_skills.conversation_service.report_plan", return_value=report):
                 result = service._invoke_project_skill(store, binding, message, "alice", "revision-recipe",
                                                        kind="recipe", inputs={"expected_sha256": "a" * 64})
-            self.assertIn("## Contesto di attuazione", result.text)
-            self.assertIn("!approve-plan " + "b" * 64, result.text)
+            self.assertEqual("Piano #12907 revisionato. Validazione: required.\nPer i dettagli: !plan-info",
+                             result.text)
             self.assertNotIn('"plan_json_sha256"', result.text)
+
+    def test_paused_revision_shows_only_clarification_and_plan_info_hint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            issue_root = root / "issue-12907"
+            issue_root.mkdir()
+            store = IssueConversationStore(root, 12907)
+            store.initialize_owner("discord")
+            binding = IssueBinding(12907, issue_root, "discord", "thread-12907")
+            message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1",
+                                     "/revise-plan confirm", datetime.now(timezone.utc).isoformat(), language="it")
+            agent = Mock()
+            agent.invoke_skill.return_value = {"output": json.dumps({
+                "status": "paused", "step": "reviseplan", "output": {
+                    "issue": 12907, "status": "clarification_required",
+                    "reason": "A long internal explanation " * 100,
+                    "response": "Quale branch base vuoi usare?",
+                    "artifacts": ["/private/step-001"]}})}
+            service = ConversationService(root, root / "identities.json",
+                                          ConversationConfig("chat", "supervise", "codex"), agent,
+                                          SimpleNamespace(project=root, bound_issue=lambda issue: {
+                                              "coordinator_root": str(root)}))
+            with patch("ai_evo_skills.conversation_service.project_skill_names", return_value=["revision-recipe"]):
+                result = service._invoke_project_skill(store, binding, message, "alice", "revision-recipe",
+                                                       kind="recipe", inputs={"expected_sha256": "a" * 64})
+            self.assertEqual("Revisione del piano #12907 in pausa. Quale branch base vuoi usare?\n"
+                             "Per i dettagli: !plan-info", result.text)
 
     def test_discord_buttons_show_values_and_confirm_selected_branch(self):
         with tempfile.TemporaryDirectory() as directory:
