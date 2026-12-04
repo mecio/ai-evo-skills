@@ -1198,10 +1198,27 @@ class ConversationService:
                     store.finish_work(turn_id)
                 summary = self._format_plan_info(message, binding.issue, report)
                 digest = report.get("plan_json_sha256") or report.get("plan_sha256")
+                prefix = "!" if message.channel.adapter == "discord" else "/"
+                eligible = (isinstance(digest, str)
+                            and f"{prefix}approve-plan {digest}" in summary)
                 actions = ({"label": "Conferma approvazione", "command": f"!approve-plan {digest}"},) if (
-                    message.channel.adapter == "discord" and isinstance(digest, str)
-                    and f"!approve-plan {digest}" in summary) else ()
-                return self._reply(message, "workflow_result", summary, actions=actions)
+                    message.channel.adapter == "discord" and eligible) else ()
+                status = report["validation"]["status"]
+                if message.language == "it":
+                    lead = f"Piano #{binding.issue}, tentativo {report['attempt']}: validazione {status}."
+                    instruction = ("Il piano è già validato." if status == "approved" else
+                                   "Premi Conferma approvazione." if actions else
+                                   f"Per approvare: {prefix}approve-plan {digest}." if eligible else
+                                   "Il piano non è pronto per l'approvazione.")
+                    detail = f"Dettagli: {prefix}plan-info"
+                else:
+                    lead = f"Plan #{binding.issue}, attempt {report['attempt']}: validation {status}."
+                    instruction = ("The plan is already approved." if status == "approved" else
+                                   "Select Confirm approval." if actions else
+                                   f"To approve: {prefix}approve-plan {digest}." if eligible else
+                                   "The plan is not ready for approval.")
+                    detail = f"Details: {prefix}plan-info"
+                return self._reply(message, "workflow_result", f"{lead}\n{instruction}\n{detail}", actions=actions)
             if self._plan_completion_required(binding.issue, Path(selected["coordinator_root"])):
                 raise ConversationError("Completa modalità workspace e branch base verificato con /revise-plan prima di validare il piano.")
             if store.get_pending() is not None:
@@ -1220,15 +1237,13 @@ class ConversationService:
             profile = pause.get("profile") if pause else None
             run = (f"{prefix}run {profile}" if profile in {"supervised-local", "supervised-branch-only",
                                                           "supervised-draft-prs"}
-                   else f"{prefix}run <profile>")
+                   else f"{prefix}run")
             if message.language == "it":
                 state = "già validato" if result["already_approved"] else "validato"
-                summary = (f"Piano {state}: issue #{binding.issue}, attempt {result['attempt']}, "
-                           f"SHA-256 {result['plan_sha256']}. Prosegui esplicitamente con {run}.")
+                summary = f"Piano #{binding.issue} {state}. Prosegui con {run}. Dettagli: {prefix}plan-info"
             else:
                 state = "already approved" if result["already_approved"] else "approved"
-                summary = (f"Plan {state}: issue #{binding.issue}, attempt {result['attempt']}, "
-                           f"SHA-256 {result['plan_sha256']}. Continue explicitly with {run}.")
+                summary = f"Plan #{binding.issue} {state}. Continue with {run}. Details: {prefix}plan-info"
             return self._reply(message, "command_result", summary)
         if command and command.name == "plan-info":
             if self.contexts is None:

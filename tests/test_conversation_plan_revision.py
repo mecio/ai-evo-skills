@@ -46,7 +46,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 result = service._handle_authorized(store, binding, message,
                                                     {"repository": "owner/repo", "assignees": ["alice"]},
                                                     identities, SimpleNamespace(developer_id="alice"))
-            self.assertIn("## Contesto di attuazione", result.text)
+            self.assertEqual("Piano #12907, tentativo 1: validazione required.\n"
+                             "Premi Conferma approvazione.\nDettagli: !plan-info", result.text)
             self.assertEqual(({"label": "Conferma approvazione", "command": "!approve-plan " + digest},),
                              result.actions)
             report["validation"]["status"] = "approved"
@@ -55,6 +56,20 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                                       {"repository": "owner/repo", "assignees": ["alice"]},
                                                       identities, SimpleNamespace(developer_id="alice"))
             self.assertFalse(approved.actions)
+            self.assertEqual("Piano #12907, tentativo 1: validazione approved.\n"
+                             "Il piano è già validato.\nDettagli: !plan-info", approved.text)
+
+            confirmation = InboundMessage(ChannelRef("discord", "thread-12907"), "confirm", "user-1",
+                                          "/approve-plan " + digest, datetime.now(timezone.utc).isoformat(),
+                                          language="it")
+            receipt = {"attempt": 1, "plan_sha256": digest, "already_approved": False}
+            with patch.object(service, "_plan_completion_required", return_value=False), patch(
+                    "ai_evo_skills.conversation_service.validate_plan", return_value=receipt):
+                confirmed = service._handle_authorized(store, binding, confirmation,
+                                                       {"repository": "owner/repo", "assignees": ["alice"]},
+                                                       identities, SimpleNamespace(developer_id="alice"))
+            self.assertEqual("Piano #12907 validato. Prosegui con !run. Dettagli: !plan-info",
+                             confirmed.text)
 
     def test_one_and_multiple_fields(self):
         digest = "a" * 64
