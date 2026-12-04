@@ -53,6 +53,49 @@ class ConversationCoreTest(unittest.TestCase):
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
 
+    def test_resume_accepts_verified_released_preparation_retry(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        run_root = self.root / "issue-42/supervisor/runs/run-005"
+        run_root.mkdir(parents=True)
+        (run_root / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-005", "status": "released", "events": 1}))
+        event_path = run_root / "001-event.json"
+        event_path.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
+            "type": "recipe-outcome", "status": "failed",
+            "report_status": "workspace-preparation-retry-required"}}))
+        contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {
+            "coordinator_root": str(self.root)})
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex",
+                                                         supervisor_control_script="scripts/supervisor"),
+                                      Mock(), contexts)
+        control = Mock()
+        control.inspect.return_value = {"assignment_id": "run-005", "status": "released",
+                                        "profile": "supervised-draft-prs"}
+        with patch("ai_evo_skills.conversation_service.ProjectSupervisorControl", return_value=control):
+            self.assertEqual("supervised-draft-prs", service._released_preparation_profile(self.store))
+            self.store.initialize_owner("discord")
+            message = InboundMessage(ChannelRef("discord", "thread-42"), "resume", "user-1", "/resume",
+                                     NOW.isoformat())
+            identities = Mock()
+            identities.assignee.return_value = True
+            expected = OutboundMessage(message.channel, "workflow_result", "resumed", "resume", "resume")
+            with patch.object(service, "_resumable_supervisor_profile", side_effect=ConversationError("no checkpoint")), patch.object(
+                    service, "_supervise", return_value=expected) as supervise:
+                result = service._handle_authorized(self.store, IssueBinding(
+                    42, self.root / "issue-42", "discord", "thread-42"), message,
+                    {"repository": "owner/repo", "assignees": ["alice"]}, identities,
+                    SimpleNamespace(developer_id="alice"))
+            self.assertIs(result, expected)
+            self.assertEqual("supervised-draft-prs", supervise.call_args.args[4])
+            self.assertEqual("resume-interrupted-implementation", supervise.call_args.kwargs["requested_action"])
+            event_path.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
+                "type": "recipe-outcome", "status": "failed", "report_status": "blocked"}}))
+            with self.assertRaisesRegex(ConversationError, "preparazione interrotta"):
+                service._released_preparation_profile(self.store)
+
     def test_switch_ai_is_scoped_to_thread_and_owner_and_routes_next_turn(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock

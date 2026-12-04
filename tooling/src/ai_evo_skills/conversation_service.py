@@ -487,6 +487,47 @@ class ConversationService:
         except ConversationError:
             return cls._checkpoint_supervisor_profile(store)
 
+    def _released_preparation_profile(self, store: IssueConversationStore) -> str:
+        """Let the project supervisor verify a released preparation retry on resume."""
+        if self.contexts is None or self.config.supervisor_control_script is None:
+            raise ConversationError("Non risulta un'assegnazione riprendibile per questa issue.")
+        selected = self.contexts.bound_issue(store.issue)
+        if selected is None:
+            raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+        control = ProjectSupervisorControl(Path(selected["coordinator_root"]), self.worklog_root,
+                                           self.config.supervisor_control_script)
+        assignment = control.inspect(store.issue)
+        if (assignment is None or assignment["status"] != "released"
+                or assignment["profile"] not in {"supervised-local", "supervised-branch-only",
+                                                   "supervised-draft-prs"}):
+            raise ConversationError("Non risulta un'assegnazione riprendibile per questa issue.")
+        run_root = store.issue_root / "supervisor" / "runs" / assignment["assignment_id"]
+        try:
+            if run_root.is_symlink():
+                raise ValueError("unsafe run path")
+            run_path = run_root / "run.json"
+            run_info = run_path.lstat()
+            if not stat.S_ISREG(run_info.st_mode) or run_info.st_size > 64 * 1024:
+                raise ValueError("unsafe run record")
+            run = json.loads(run_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+            count = run.get("events")
+            if (run.get("assignment_id") != assignment["assignment_id"]
+                    or run.get("status") != "released" or type(count) is not int or count < 1 or count > 10000):
+                raise ValueError("invalid run record")
+            event_path = run_root / f"{count:03d}-event.json"
+            event_info = event_path.lstat()
+            if not stat.S_ISREG(event_info.st_mode) or event_info.st_size > 64 * 1024:
+                raise ValueError("unsafe run event")
+            recorded = json.loads(event_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+            event = recorded.get("event")
+            if (recorded.get("sequence") != count or not isinstance(event, dict)
+                    or event.get("type") != "recipe-outcome" or event.get("status") != "failed"
+                    or event.get("report_status") != "workspace-preparation-retry-required"):
+                raise ValueError("no preparation retry")
+        except (OSError, ValueError, UnicodeError) as exc:
+            raise ConversationError("Non risulta una preparazione interrotta verificata per questa issue.") from exc
+        return assignment["profile"]
+
     def _status_recovery_hint(self, store: IssueConversationStore, state: dict[str, Any],
                               message: InboundMessage, *, is_assignee: bool) -> str:
         """Recommend a next step only when the recorded state supports it."""
@@ -510,13 +551,18 @@ class ConversationService:
         if store.get_pending() is not None:
             return lead + ("Answer the pending supervisor question before /resume."
                            if english else "Rispondi alla domanda pendente del supervisor prima di /resume.")
+        preparation_retry = False
         try:
             self._resumable_supervisor_profile(store)
         except ConversationError:
-            if supervisor_state == "released" and not unfinished_activity(self.worklog_root, store.issue):
-                return ""
-            return lead + ("The recovery records are inconsistent or missing; inspect the worklog before resuming."
-                           if english else "I record di recovery sono incoerenti o mancanti; controlla il worklog prima di riprendere.")
+            try:
+                self._released_preparation_profile(store)
+                preparation_retry = True
+            except ConversationError:
+                if supervisor_state == "released" and not unfinished_activity(self.worklog_root, store.issue):
+                    return ""
+                return lead + ("The recovery records are inconsistent or missing; inspect the worklog before resuming."
+                               if english else "I record di recovery sono incoerenti o mancanti; controlla il worklog prima di riprendere.")
         if not is_assignee:
             return lead + ("The issue Assignee must request recovery."
                            if english else "La ripresa deve essere richiesta dall'Assignee della issue.")
@@ -1388,7 +1434,10 @@ class ConversationService:
                 return self._reply(message, "error", "La richiesta di stop richiede recovery prima di /resume.")
             if store.get_pending() is not None:
                 return self._reply(message, "error", "Rispondi alla domanda pendente prima di /resume.")
-            profile = self._resumable_supervisor_profile(store)
+            try:
+                profile = self._resumable_supervisor_profile(store)
+            except ConversationError:
+                profile = self._released_preparation_profile(store)
             return self._supervise(store, binding, message, developer.developer_id, profile,
                                    requested_action="resume-interrupted-implementation")
         if command and command.name == "rebase-branch":
