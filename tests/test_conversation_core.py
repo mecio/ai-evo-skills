@@ -906,6 +906,16 @@ class ConversationCoreTest(unittest.TestCase):
                                      {"label": "feature/foo", "command": "!revise-plan pick " + "a" * 16 + " base_branch 2 " + "b" * 12},))
         sink.send(choice)
         self.assertIn("!revise-plan pick", client.send_message.call_args.kwargs["components"][0]["components"][0]["custom_id"])
+        client.send_message.reset_mock()
+        client.send_message.side_effect = ["4"]
+        context = OutboundMessage(ChannelRef("discord", "12345678901234567"), "command_result",
+                                  "Select context", "turn-context", "context-buttons", actions=(
+                                      {"label": "Context", "command": "!revise-plan choices context 1"},
+                                      {"label": "php83", "command": "!revise-plan pick " + "a" * 16 + " context 1 " + "b" * 12}))
+        sink.send(context)
+        buttons = client.send_message.call_args.kwargs["components"][0]["components"]
+        self.assertEqual("ai-evo:command:!revise-plan choices context 1", buttons[0]["custom_id"])
+        self.assertIn(" context 1 ", buttons[1]["custom_id"])
 
     def test_guided_actions_survive_outbound_replay(self):
         actions = ({"label": "Proceed", "command": "!choose 0123456789abcdef proceed"},)
@@ -933,6 +943,12 @@ class ConversationCoreTest(unittest.TestCase):
             interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!revise-plan choices base_branch 1"}
         self.assertEqual("!revise-plan choices base_branch 1", _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
+        interaction.data = {"custom_id": "ai-evo:command:!revise-plan choices context 1"}
+        self.assertEqual("!revise-plan choices context 1", _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
+        interaction.data = {"custom_id": "ai-evo:command:!revise-plan pick " + "a" * 16 + " context 1 " + "b" * 12}
+        self.assertIn(" context 1 ", _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!approve invalid"}
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="900"))
