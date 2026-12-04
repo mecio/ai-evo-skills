@@ -1407,10 +1407,7 @@ class ConversationService:
                     + (f" — {reason}" if isinstance(reason, str) and reason else "")
                     + "\n") if isinstance(report_status, str) else ""
         heading = (f"Issue #{issue}, attempt {report['attempt']}\n"
-                   f"{progress}{validation_label}: {status} — {detail}\n"
-                   f"SHA-256 {'JSON' if 'plan_json_sha256' in report else 'piano'}: {digest if isinstance(digest, str) else 'unavailable'}\n")
-        if isinstance(report.get("markdown_sha256"), str):
-            heading += f"SHA-256 Markdown: {report['markdown_sha256']}\n"
+                   f"{progress}{validation_label}: {status} — {detail}\n")
         implementation = report.get("implementation")
         if isinstance(implementation, dict):
             worktree, branch = implementation.get("worktree"), implementation.get("branch")
@@ -1419,15 +1416,6 @@ class ConversationService:
                 label = "Stato implementazione (dinamico, fuori dal piano canonico)" if message.language == "it" else "Implementation state (dynamic, outside the canonical plan)"
                 heading += f"{label}: worktree: {worktree}; branch: {branch}; parent branch: {parent_branch}\n"
         structured = report.get("plan")
-        if isinstance(structured, dict):
-            label = "Piano strutturato (JSON)" if message.language == "it" else "Structured plan (JSON)"
-            sources = report.get("sources")
-            if isinstance(sources, list):
-                path = next((source for source in sources
-                             if isinstance(source, str) and source.endswith("/implementation-plan.json")), None)
-                if path:
-                    heading += f"File JSON: {path}\n"
-            heading += f"{label}:\n```json\n{json.dumps(structured, ensure_ascii=False, indent=2, sort_keys=True)}\n```\n"
         heading += "\n"
         markdown = report["markdown"]
         complete = len(heading) + len(markdown) <= 60_000

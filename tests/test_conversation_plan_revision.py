@@ -73,7 +73,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
         self.assertIn("# Piano legacy", legacy)
         self.assertNotIn("approve-plan", legacy)
 
-    def test_plan_info_renders_structured_plan_with_implementation_settings(self):
+    def test_plan_info_renders_markdown_without_raw_json(self):
         message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1", "/plan-info",
                                  datetime.now(timezone.utc).isoformat(), language="it")
         structured = {
@@ -89,17 +89,17 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                      "parent_branch": "main"}, "plan": structured,
                   "sources": ["/repo/.ai-evo-work/issue-12907/attempt-01/implementation-plan.json"]}
         output = ConversationService._format_plan_info(message, 12907, report)
-        self.assertIn("Piano strutturato (JSON)", output)
-        self.assertIn('"base_branch": "main"', output)
+        self.assertIn("# Piano", output)
+        self.assertNotIn("```json", output)
+        self.assertNotIn('"base_branch": "main"', output)
         self.assertIn("parent branch: main", output)
-        self.assertIn("File JSON: /repo/.ai-evo-work/issue-12907/attempt-01/implementation-plan.json", output)
+        self.assertNotIn("File JSON:", output)
         report["schema_version"] = 2
         report["markdown_sha256"] = "a" * 64
         report["plan_json_sha256"] = "b" * 64
         report["markdown"] = ("# Piano\n- Context: `php83`\n- Modalità: `single`\n"
                               "- Modalità workspace: `isolated`\n- Branch base: `main`\n")
         output = ConversationService._format_plan_info(message, 12907, report)
-        self.assertIn("SHA-256 JSON: " + "b" * 64, output)
         self.assertIn("!approve-plan " + "b" * 64, output)
         self.assertNotIn("!approve-plan " + "a" * 64, output)
 
