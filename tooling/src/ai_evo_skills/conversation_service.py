@@ -1204,19 +1204,26 @@ class ConversationService:
                 actions = ({"label": "Conferma approvazione", "command": f"!approve-plan {digest}"},) if (
                     message.channel.adapter == "discord" and eligible) else ()
                 status = report["validation"]["status"]
+                settings = revision_current(report)
+                missing = [key for key in ("context", "workspace_mode", "base_branch")
+                           if settings.get(key) in (None, "da definire")]
                 if message.language == "it":
                     lead = f"Piano #{binding.issue}, tentativo {report['attempt']}: validazione {status}."
                     instruction = ("Il piano è già validato." if status == "approved" else
                                    "Premi Conferma approvazione." if actions else
                                    f"Per approvare: {prefix}approve-plan {digest}." if eligible else
-                                   "Il piano non è pronto per l'approvazione.")
+                                   "Il piano non è pronto per l'approvazione: "
+                                   + ("metadati da completare (" + ", ".join(missing) + "). " if missing else "")
+                                   + f"Usa {prefix}revise-plan e verifica il branch base registrato.")
                     detail = f"Dettagli: {prefix}plan-info"
                 else:
                     lead = f"Plan #{binding.issue}, attempt {report['attempt']}: validation {status}."
                     instruction = ("The plan is already approved." if status == "approved" else
                                    "Select Confirm approval." if actions else
                                    f"To approve: {prefix}approve-plan {digest}." if eligible else
-                                   "The plan is not ready for approval.")
+                                   "The plan is not ready for approval: "
+                                   + ("complete metadata (" + ", ".join(missing) + "). " if missing else "")
+                                   + f"Use {prefix}revise-plan and verify the recorded base branch.")
                     detail = f"Details: {prefix}plan-info"
                 return self._reply(message, "workflow_result", f"{lead}\n{instruction}\n{detail}", actions=actions)
             if self._plan_completion_required(binding.issue, Path(selected["coordinator_root"])):
@@ -1546,6 +1553,16 @@ class ConversationService:
         structured = report.get("plan")
         heading += "\n"
         markdown = report["markdown"]
+        if isinstance(structured, dict) and ("- Modalità workspace:" not in markdown
+                                            or "- Branch base:" not in markdown):
+            labels = (("context", "Context"), ("execution_mode", "Modalità di esecuzione"),
+                      ("workspace_mode", "Modalità workspace"), ("base_branch", "Branch base"))
+            metadata = "## Metadati del piano strutturato\n" if message.language == "it" else "## Structured plan metadata\n"
+            for key, label in labels:
+                value = structured.get(key)
+                if isinstance(value, str):
+                    metadata += f"- {label}: `{value}`\n"
+            heading += metadata + "\n"
         complete = len(heading) + len(markdown) <= 60_000
         output = heading + (markdown if complete else markdown[:max(0, 60_000 - len(heading))]
                             + "\n[Plan truncated; read the canonical artifact before approval.]")

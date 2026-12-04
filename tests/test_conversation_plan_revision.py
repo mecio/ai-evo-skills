@@ -56,6 +56,17 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                                       {"repository": "owner/repo", "assignees": ["alice"]},
                                                       identities, SimpleNamespace(developer_id="alice"))
             self.assertFalse(approved.actions)
+            report["validation"]["status"] = "required"
+            report["plan"]["context"] = "da definire"
+            report["plan"]["workspace_mode"] = "da definire"
+            report["plan"]["base_branch"] = "da definire"
+            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report):
+                incomplete = service._handle_authorized(store, binding, message,
+                                                        {"repository": "owner/repo", "assignees": ["alice"]},
+                                                        identities, SimpleNamespace(developer_id="alice"))
+            self.assertFalse(incomplete.actions)
+            self.assertIn("metadati da completare (context, workspace_mode, base_branch)", incomplete.text)
+            self.assertIn("!revise-plan", incomplete.text)
             self.assertEqual("Piano #12907, tentativo 1: validazione approved.\n"
                              "Il piano è già validato.\nDettagli: !plan-info", approved.text)
 
@@ -151,9 +162,15 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                   "sources": ["/repo/.ai-evo-work/issue-12907/attempt-01/implementation-plan.json"]}
         output = ConversationService._format_plan_info(message, 12907, report)
         self.assertIn("# Piano", output)
+        self.assertIn("## Metadati del piano strutturato", output)
+        self.assertIn("- Context: `php83`", output)
+        self.assertIn("- Modalità di esecuzione: `single`", output)
+        self.assertIn("- Modalità workspace: `isolated`", output)
+        self.assertIn("- Branch base: `main`", output)
         self.assertNotIn("```json", output)
         self.assertNotIn('"base_branch": "main"', output)
         self.assertIn("parent branch: main", output)
+        self.assertNotIn("!approve-plan", output)
         self.assertNotIn("File JSON:", output)
         report["validation"]["message"] = "Vista Markdown precedente: usare !revise-plan per ottenere il riepilogo completo dei metadati."
         legacy_output = ConversationService._format_plan_info(message, 12907, report)
@@ -170,6 +187,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                               "- Parent branch: `main`\n\n## Obiettivo\n")
         output = ConversationService._format_plan_info(message, 12907, report)
         self.assertLess(output.index("## Contesto di attuazione"), output.index("## Obiettivo"))
+        self.assertNotIn("## Metadati del piano strutturato", output)
         self.assertNotIn("```json", output)
         self.assertNotIn("File JSON:", output)
         self.assertIn("!approve-plan " + "b" * 64, output)
