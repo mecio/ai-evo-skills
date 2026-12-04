@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from ai_evo_skills.conversation_models import ConversationError
 from ai_evo_skills.conversation_router import parse_command
+from ai_evo_skills.discord_channel import discord_command_text
 from ai_evo_skills.conversation_plan_validation import revision_choices, revision_current
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_models import ChannelRef, InboundMessage
@@ -74,6 +75,22 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                                     Mock(), SimpleNamespace(developer_id="alice"))
             self.assertIn("Prossimo passo: !revise-plan", result.text)
             self.assertEqual(({"label": "Completa il piano", "command": "!revise-plan"},), result.actions)
+            short_message = InboundMessage(message.channel, "short", "user-1", "/plan-progress",
+                                           message.received_at, language="it")
+            with patch("ai_evo_skills.conversation_service.project_handoff_skill",
+                       return_value=("local-script", "scripts/report")), patch(
+                    "ai_evo_skills.conversation_service.report_plan", return_value=report):
+                short = service._handle_authorized(store, binding, short_message,
+                                                   {"repository": "owner/repo", "assignees": ["alice"],
+                                                    "title": "Test del carrello"},
+                                                   Mock(), SimpleNamespace(developer_id="alice"))
+            self.assertIn("# Issue #12907 — Test del carrello", short.text)
+            self.assertIn("## Metadati del piano strutturato", short.text)
+            self.assertIn("- Branch base: `da definire`", short.text)
+            self.assertIn("## Prossimo passo", short.text)
+            self.assertIn("Completa i metadati del piano con !revise-plan.", short.text)
+            self.assertNotIn("# Piano", short.text)
+            self.assertEqual(result.actions, short.actions)
 
     def test_toolbar_approval_opens_current_plan_with_digest_button(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -164,6 +181,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                              confirmed.text)
 
     def test_one_and_multiple_fields(self):
+        self.assertEqual("plan-progress", parse_command(discord_command_text("!plan-progress")).name)
         digest = "a" * 64
         self.assertEqual(parse_command("/revise-plan").name, "revise-plan")
         self.assertEqual(parse_command(f"/revise-plan {digest} context=php83").name, "revise-plan")

@@ -1258,7 +1258,7 @@ class ConversationService:
                         "command": "!plan-info"})
             return self._reply(message, "command_result", summary,
                                actions=actions if message.channel.adapter == "discord" else ())
-        if command and command.name == "plan-info":
+        if command and command.name in {"plan-info", "plan-progress"}:
             if self.contexts is None:
                 raise ConversationError("Il catalogo delle skill non è configurato.")
             kind, name = project_handoff_skill(self.contexts.project, "implementation_plan")
@@ -1273,9 +1273,18 @@ class ConversationService:
                 finally:
                     store.finish_work(turn_id)
                 next_step, actions = self._plan_next_step(store, message, report)
-                body = self._format_plan_info(message, binding.issue, report)
-                return self._reply(message, "workflow_result", body + ("\n\n" + next_step if next_step else ""),
+                if command.name == "plan-progress":
+                    title = metadata.get("title")
+                    if not isinstance(title, str) or not title.strip():
+                        title = report.get("plan", {}).get("title") if isinstance(report.get("plan"), dict) else None
+                    body = self._format_plan_progress(message, binding.issue, title, report, actions)
+                else:
+                    body = self._format_plan_info(message, binding.issue, report)
+                suffix = "\n\n" + next_step if command.name == "plan-info" and next_step else ""
+                return self._reply(message, "workflow_result", body + suffix,
                                    actions=actions if message.channel.adapter == "discord" else ())
+            if command.name == "plan-progress":
+                raise ConversationError("plan-progress richiede un handoff implementation_plan local-script.")
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               name, kind=kind)
         if command and command.name == "revise-plan":
@@ -1602,6 +1611,35 @@ class ConversationService:
             prompt = "Per validare questo piano" if message.language == "it" else "To validate this plan"
             output += f"\n\n{prompt}: {prefix}approve-plan {digest}"
         return output
+
+    @staticmethod
+    def _format_plan_progress(message: InboundMessage, issue: int, title: str | None,
+                              report: dict[str, Any], actions: tuple[dict[str, str], ...]) -> str:
+        heading = f"# Issue #{issue}" + (f" — {title.strip()}" if isinstance(title, str) and title.strip() else "")
+        plan = report.get("plan")
+        settings = revision_current(report)
+        labels = (("context", "Context"), ("execution_mode", "Modalità di esecuzione"),
+                  ("workspace_mode", "Modalità workspace"), ("base_branch", "Branch base"))
+        lines = [heading, "", "## Metadati del piano strutturato" if message.language == "it"
+                 else "## Structured plan metadata", ""]
+        for key, label in labels:
+            value = plan.get(key) if isinstance(plan, dict) else settings.get(key)
+            lines.append(f"- {label}: `{value if isinstance(value, str) and value else 'da definire'}`")
+        lines.extend(("", "## Prossimo passo" if message.language == "it" else "## Next step", ""))
+        command = actions[0]["command"] if actions else None
+        advice = {
+            "!revise-plan": ("Completa i metadati del piano con !revise-plan."
+                             if message.language == "it" else "Complete the plan metadata with !revise-plan."),
+            "!approve-plan": ("Controlla il piano e conferma l'approvazione con !approve-plan."
+                              if message.language == "it" else "Review and approve the plan with !approve-plan."),
+            "!run": ("Scegli la modalità di implementazione con !run."
+                     if message.language == "it" else "Choose an implementation mode with !run."),
+            "!resume": ("Riprendi l'implementazione verificata con !resume."
+                        if message.language == "it" else "Resume the verified implementation with !resume."),
+        }.get(command)
+        lines.append(advice or ("Nessuna azione suggerita." if message.language == "it"
+                                else "No action suggested."))
+        return "\n".join(lines)
 
     @staticmethod
     def _plan_metadata_missing(report: dict[str, Any]) -> bool:

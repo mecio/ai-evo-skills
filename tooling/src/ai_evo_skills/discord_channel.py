@@ -19,7 +19,7 @@ PROJECT_TOOLBAR_COMMANDS = frozenset({
     "!status", "!new-issue", "!help", "!language it", "!language en",
 })
 ISSUE_TOOLBAR_COMMANDS = (
-    "!status", "!progress", "!progressbar", "!plan-info", "!approve-plan", "!revise-plan", "!queue",
+    "!status", "!progress", "!progressbar", "!plan-info", "!plan-progress", "!approve-plan", "!revise-plan", "!queue",
     "!context", "!run", "!resume", "!stop", "!take", "!oppose",
     "!autopilot status", "!autopilot enable", "!autopilot disable",
     "!switch-ai codex", "!switch-ai claude", "!skill recipe", "!skill cmd",

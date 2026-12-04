@@ -177,7 +177,7 @@ class DiscordGatewayBridge:
         try:
             message = normalize_discord_message(raw, parent_id=self.parent_id,
                                                 guild_id=self.guild_id, bot_user_id=self.bot_user_id)
-            if (message is None or message.text not in {"/rebase-branch", "/run", "/resume", "/plan-info"}
+            if (message is None or message.text not in {"/rebase-branch", "/run", "/resume", "/plan-info", "/plan-progress"}
                     and not message.text.startswith("/run ")
                     and not _is_direct_skill_request(message.text)):
                 return None
@@ -631,7 +631,7 @@ class DiscordGatewayBridge:
                     pass
             elif await self._answer_unknown_project_skill(raw, command_text):
                 pass  # Answered now; ordered replay only advances the durable cursor.
-            elif (command_text in {"/run", "/rebase-branch", "/resume", "/plan-info"}
+            elif (command_text in {"/run", "/rebase-branch", "/resume", "/plan-info", "/plan-progress"}
                   or command_text.startswith("/run ")
                   or _is_direct_skill_request(command_text)):
                 try:

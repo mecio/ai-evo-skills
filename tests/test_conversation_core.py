@@ -2148,6 +2148,9 @@ else:
         self.assertIsNotNone(plan_ack)
         self.assertIn("Skill request received", plan_ack.text)
         self.assertNotEqual(acknowledgment.idempotency_key, plan_ack.idempotency_key)
+        short_plan_ack = bridge.run_acknowledgement({**run_raw, "content": "!plan-progress"})
+        self.assertIsNotNone(short_plan_ack)
+        self.assertIn("Skill request received", short_plan_ack.text)
         question = {**run_raw, "content": "spiegami testualmente l'implementazione"}
         message_ack = bridge.message_acknowledgement(question)
         self.assertIsNotNone(message_ack)
