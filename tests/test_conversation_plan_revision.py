@@ -94,12 +94,23 @@ class PlanRevisionRoutingTests(unittest.TestCase):
         self.assertNotIn('"base_branch": "main"', output)
         self.assertIn("parent branch: main", output)
         self.assertNotIn("File JSON:", output)
+        report["validation"]["message"] = "Vista Markdown precedente: usare !revise-plan per ottenere il riepilogo completo dei metadati."
+        legacy_output = ConversationService._format_plan_info(message, 12907, report)
+        self.assertIn("usare !revise-plan per ottenere il riepilogo completo", legacy_output)
+        self.assertNotIn("```json", legacy_output)
         report["schema_version"] = 2
         report["markdown_sha256"] = "a" * 64
         report["plan_json_sha256"] = "b" * 64
-        report["markdown"] = ("# Piano\n- Context: `php83`\n- Modalità: `single`\n"
-                              "- Modalità workspace: `isolated`\n- Branch base: `main`\n")
+        report["markdown"] = ("# Piano\n\n## Contesto di attuazione\n\n"
+                              "- Context: `php83`\n- Modalità: `single`\n"
+                              "- Modalità workspace: `isolated`\n- Branch base: `main`\n"
+                              "- Worktree: `/repo/issue-12907`\n"
+                              "- Branch di implementazione: `feature/12907`\n"
+                              "- Parent branch: `main`\n\n## Obiettivo\n")
         output = ConversationService._format_plan_info(message, 12907, report)
+        self.assertLess(output.index("## Contesto di attuazione"), output.index("## Obiettivo"))
+        self.assertNotIn("```json", output)
+        self.assertNotIn("File JSON:", output)
         self.assertIn("!approve-plan " + "b" * 64, output)
         self.assertNotIn("!approve-plan " + "a" * 64, output)
 
