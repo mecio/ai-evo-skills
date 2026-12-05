@@ -1812,8 +1812,12 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         envelope["instructions"].append(
             "The user receives this result in a Discord issue thread. For a discrete decision supported by the "
             "supervisor output contract, return decision_request with explicit options so the user can choose "
-            "in Discord. Do not direct the user to a local terminal for that decision. Keep terminal commands "
-            "only when the workflow has no supported Discord action, and explain the actual blocker.")
+            "in Discord. Keep decision_request.question to one short question under 1000 characters; put each "
+            "choice and its consequences in its option label and description (at most 80 and 300 characters). "
+            "A recorded selected_option is already the developer's decision: apply it within the authorized "
+            "scope instead of asking the same question again. Do not direct the user to a local terminal for "
+            "that decision. Keep terminal commands only when the workflow has no supported Discord action, "
+            "and explain the actual blocker.")
     elif output_adapter == "cli":
         envelope["instructions"].append(
             "The user receives this result in an interactive CLI session. Use CLI syntax for follow-up actions.")
