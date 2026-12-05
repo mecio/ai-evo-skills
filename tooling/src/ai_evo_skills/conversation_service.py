@@ -521,6 +521,47 @@ class ConversationService:
             except ConversationError:
                 return cls._unstarted_recovery_profile(store)
 
+    def _ordinary_reentry_after_interruption(self, store: IssueConversationStore) -> bool:
+        """Use a fresh supervisor report for a mapped recipe with no dedicated recovery action."""
+        if self.contexts is None:
+            return False
+        try:
+            kind, recipe = project_handoff_skill(self.contexts.project, "ordinary_resume_recipe")
+        except ConversationError as exc:
+            if str(exc) == "project handoff is not configured: ordinary_resume_recipe":
+                return False
+            raise
+        if kind != "recipe":
+            raise ConversationError("ordinary resume mapping must identify a recipe")
+        root = store.issue_root / "supervisor"
+        try:
+            if store.issue_root.is_symlink() or root.is_symlink() or (root / "runs").is_symlink():
+                return False
+            state_path = root / "state.json"
+            state_info = state_path.lstat()
+            if not stat.S_ISREG(state_info.st_mode) or state_info.st_size > 64 * 1024:
+                return False
+            state = json.loads(state_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+            assignment_id = state.get("current_assignment")
+            if (state.get("issue") != store.issue or state.get("status") != "interrupted"
+                    or not isinstance(assignment_id, str)
+                    or re.fullmatch(r"run-[0-9]{3,}", assignment_id) is None):
+                return False
+            run_root = root / "runs" / assignment_id
+            if run_root.is_symlink():
+                return False
+            first = run_root / "001-event.json"
+            info = first.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+                return False
+            recorded = json.loads(first.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+            event = recorded.get("event")
+            return (recorded.get("schema_version") == 1 and recorded.get("sequence") == 1
+                    and isinstance(event, dict) and event.get("type") == "decision"
+                    and event.get("recipe") == recipe)
+        except (OSError, ValueError, UnicodeError):
+            return False
+
     @staticmethod
     def _recovery_phase(store: IssueConversationStore) -> tuple[str, str] | None:
         """Read only the phase marker; full lineage is checked before resuming."""
@@ -674,6 +715,13 @@ class ConversationService:
                                if english else "Un passaggio non ha esito registrato, ma non c'è un'assegnazione interrotta da riprendere; controlla il worklog.")
             return ""
         if state["active_work"] is not None:
+            active = state["active_work"]
+            pid, ticks = active.get("pid"), active.get("start_ticks")
+            if (type(active.get("execution_exit_code")) is int
+                    and type(pid) is int and type(ticks) is int
+                    and _birth(pid) != str(ticks).encode("ascii")):
+                return lead + ("Use /resume to reconcile the finished turn and continue from the worklog."
+                               if english else "Usa /resume per riconciliare il turno terminato e riprendere dal worklog.")
             return lead + ("A conversation turn is recorded as active; check its process and use /status again."
                            if english else "Un turno è ancora registrato come attivo; verifica il processo e ripeti /status.")
         if store.cancel_request() is not None:
@@ -817,7 +865,8 @@ class ConversationService:
                 self.recover_issue(store.issue)
         return value
 
-    def recover_issue(self, issue: int, *, process_tree_verified_dead: bool = False) -> dict[str, Any]:
+    def recover_issue(self, issue: int, *, process_tree_verified_dead: bool = False,
+                      allow_actor_owner: bool = False) -> dict[str, Any]:
         """Clear a dead turn only after its supervisor assignment is verified."""
         store = IssueConversationStore(self.worklog_root, issue)
         state = store.snapshot()
@@ -842,9 +891,13 @@ class ConversationService:
                                                self.config.supervisor_control_script)
             assignment = control.inspect(issue)
             if assignment is not None and assignment["status"] == "active":
-                if assignment["owner"] != owner or assignment["turn_id"] != turn_id:
+                legacy_actor_owner = (allow_actor_owner and active is not None
+                                      and active.get("execution_exit_code") is not None
+                                      and assignment["owner"] == active.get("actor"))
+                if ((assignment["owner"] != owner and not legacy_actor_owner)
+                        or assignment["turn_id"] != turn_id):
                     raise ConversationError("another supervisor owns this issue; recovery required")
-                control.interrupt_owned(issue, assignment["assignment_id"], owner, turn_id)
+                control.interrupt_owned(issue, assignment["assignment_id"], assignment["owner"], turn_id)
         if active is not None:
             store.finish_work(turn_id)
         if cancelled is not None:
@@ -1614,8 +1667,11 @@ class ConversationService:
             return self._supervise(store, binding, message, developer.developer_id,
                                    command.argument)
         if command and command.name == "resume":
-            if store.snapshot()["active_work"] is not None:
-                return self._reply(message, "error", "Un turno della issue è ancora attivo; usa /status.")
+            active = store.snapshot()["active_work"]
+            if active is not None:
+                if active.get("execution_exit_code") is None:
+                    return self._reply(message, "error", "Un turno della issue è ancora attivo; usa /status.")
+                self.recover_issue(binding.issue, allow_actor_owner=True)
             if store.cancel_request() is not None:
                 return self._reply(message, "error", "La richiesta di stop richiede recovery prima di /resume.")
             if store.get_pending() is not None:
@@ -1625,7 +1681,8 @@ class ConversationService:
             except ConversationError:
                 profile = self._released_preparation_profile(store)
             return self._supervise(store, binding, message, developer.developer_id, profile,
-                                   requested_action="resume-interrupted-implementation")
+                                   requested_action=(None if self._ordinary_reentry_after_interruption(store)
+                                                     else "resume-interrupted-implementation"))
         if command and command.name == "rebase-branch":
             pause = self._last_supervisor_pause(store)
             if (pause is None or pause["event_type"] != "handoff"

@@ -88,11 +88,22 @@ class ConversationLifecycle:
                 issues.append(worklog.issue)
         return issues
 
+    def _deferred_resume_allowed(self, issue: int) -> bool:
+        """Let the owner send /resume after a delegated process has demonstrably exited."""
+        store = IssueConversationStore(self.worklog_root, issue)
+        active = store.snapshot()["active_work"]
+        if active is None or store.cancel_request() is not None:
+            return False
+        pid, ticks = active.get("pid"), active.get("start_ticks")
+        return (type(active.get("execution_exit_code")) is int
+                and type(pid) is int and type(ticks) is int
+                and _start_ticks(pid) != ticks)
+
     def start(self, executable: tuple[str, ...], project_root: Path) -> dict:
         with self._locked(self.lifecycle_lock):
             if self._live(self._record()):
                 raise ConversationError("Discord bridge is already running")
-            if self._recovery_issues():
+            if any(not self._deferred_resume_allowed(issue) for issue in self._recovery_issues()):
                 raise ConversationError("unfinished issue turns require recovery before bridge startup")
             self.stop_marker.unlink(missing_ok=True)
             log_path = self.directory / "discord.log"

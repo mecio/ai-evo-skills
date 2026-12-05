@@ -2120,6 +2120,84 @@ class ConversationCoreTest(unittest.TestCase):
             control.return_value.interrupt_owned.assert_not_called()
         self.assertIsNotNone(self.store.snapshot()["active_work"])
 
+    def test_dead_turn_can_recover_legacy_actor_owner_only_for_resume(self) -> None:
+        service = ConversationService(
+            self.root, self.root / "identities.json",
+            ConversationConfig("chat", "supervise", "codex", "scripts/fake-supervisor"), object())
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "old-turn")
+        self.store.attach_supervisor_owner("old-turn", "conversation:discord:alice:old-turn")
+        self.store.attach_process("old-turn", 999999999, 1)
+        self.store.mark_execution_finished("old-turn", 124)
+        with patch("ai_evo_skills.conversation_service.ProjectSupervisorControl") as control:
+            control.return_value.inspect.return_value = {
+                "status": "active", "assignment_id": "run-002", "owner": "alice", "turn_id": "old-turn"}
+            with self.assertRaisesRegex(ConversationError, "another supervisor owns"):
+                service.recover_issue(42)
+            self.assertEqual("interrupted", service.recover_issue(42, allow_actor_owner=True)["status"])
+            control.return_value.interrupt_owned.assert_called_once_with(42, "run-002", "alice", "old-turn")
+        self.assertIsNone(self.store.snapshot()["active_work"])
+
+    def test_resume_reconciles_finished_turn_before_ordinary_reentry(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "old-turn")
+        self.store.attach_process("old-turn", 999999999, 1)
+        self.store.mark_execution_finished("old-turn", 124)
+        with patch("ai_evo_skills.conversation_service._supervisor_status", return_value=("active", "")):
+            hint = service._status_recovery_hint(self.store, self.store.snapshot(),
+                InboundMessage(ChannelRef("discord", "thread"), "status", "alice", "/status", NOW.isoformat()),
+                is_assignee=True)
+        self.assertIn("/resume", hint)
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        message = InboundMessage(ChannelRef("discord", "thread"), "resume", "alice",
+                                 "/resume", NOW.isoformat())
+        identities = Mock()
+        identities.assignee.return_value = True
+        with patch.object(service, "recover_issue", side_effect=lambda *a, **k: self.store.finish_work("old-turn")) as recover, \
+             patch.object(service, "_resumable_supervisor_profile", return_value="supervised-draft-prs"), \
+             patch.object(service, "_ordinary_reentry_after_interruption", return_value=True), \
+             patch.object(service, "_supervise", return_value="continued") as supervise:
+            self.assertEqual("continued", service._handle_authorized(
+                self.store, binding, message, {"repository": "owner/repo"}, identities,
+                SimpleNamespace(developer_id="alice")))
+        recover.assert_called_once_with(42, allow_actor_owner=True)
+        self.assertIsNone(supervise.call_args.kwargs["requested_action"])
+
+    def test_bridge_can_start_for_finished_turn_waiting_for_resume(self) -> None:
+        lifecycle = ConversationLifecycle(self.root)
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "old-turn")
+        self.store.attach_process("old-turn", 999999999, 1)
+        self.assertFalse(lifecycle._deferred_resume_allowed(42))
+        self.store.mark_execution_finished("old-turn", 124)
+        self.assertTrue(lifecycle._deferred_resume_allowed(42))
+
+    def test_ordinary_reentry_requires_mapped_interrupted_recipe(self) -> None:
+        from types import SimpleNamespace
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), object(),
+                                      contexts=SimpleNamespace(project=self.root))
+        supervisor = self.root / "issue-42/supervisor"
+        run = supervisor / "runs/run-020"
+        run.mkdir(parents=True)
+        (supervisor / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "status": "interrupted", "current_assignment": "run-020"}))
+        event = run / "001-event.json"
+        event.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
+            "type": "decision", "recipe": "project-correction-recipe"}}))
+        with patch("ai_evo_skills.conversation_service.project_handoff_skill",
+                   return_value=("recipe", "project-correction-recipe")):
+            self.assertTrue(service._ordinary_reentry_after_interruption(self.store))
+            event.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
+                "type": "decision", "recipe": "other-recipe"}}))
+            self.assertFalse(service._ordinary_reentry_after_interruption(self.store))
+
     def test_supervisor_control_rejects_other_owner_and_verifies_interruption(self) -> None:
         project = self.root / "project"
         worklog = project / ".ai-evo-work"
