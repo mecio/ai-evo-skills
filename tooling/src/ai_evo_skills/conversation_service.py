@@ -37,6 +37,27 @@ from .conversation_progress import _turn_process, current_plan_validation, detai
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
 
+_UNSET_PLAN_VALUES = frozenset({"da definire", "not set"})
+
+
+def _plan_is_unset(value: str | None) -> bool:
+    return value is None or value in _UNSET_PLAN_VALUES
+
+
+def _plan_display(value: str | None, language: str) -> str:
+    if value in _UNSET_PLAN_VALUES:
+        return "da definire" if language == "it" else "not set"
+    if value is None:
+        return "non disponibile" if language == "it" else "unavailable"
+    return value
+
+
+def _plan_has_field(markdown: str, field: str) -> bool:
+    labels = {"workspace_mode": ("Modalità workspace", "Workspace mode"),
+              "base_branch": ("Branch base", "Base branch")}
+    return any(f"- {label}:" in markdown for label in labels[field])
+
+
 class AgentPort(Protocol):
     def run(self, turn_id: str, command: str, adapter: str, inputs: dict[str, str],
             artifacts: Path, *, read_only: bool = False,
@@ -162,8 +183,9 @@ class ConversationService:
             return False  # No canonical plan yet; the catalog controls earlier stages.
         markdown = report["markdown"]
         current = revision_current(report)
-        return ("- Modalità workspace:" not in markdown or "- Branch base:" not in markdown
-                or any(current[key] == "da definire" for key in ("workspace_mode", "base_branch")))
+        return (not _plan_has_field(markdown, "workspace_mode")
+                or not _plan_has_field(markdown, "base_branch")
+                or any(_plan_is_unset(current[key]) for key in ("workspace_mode", "base_branch")))
 
     @staticmethod
     def _reply(message: InboundMessage, kind: str, text: str,
@@ -1395,7 +1417,7 @@ class ConversationService:
                 status = report["validation"]["status"]
                 settings = revision_current(report)
                 missing = [key for key in ("context", "workspace_mode", "base_branch")
-                           if settings.get(key) in (None, "da definire")]
+                           if _plan_is_unset(settings.get(key))]
                 if message.language == "it":
                     lead = f"Piano #{binding.issue}, tentativo {report['attempt']}: validazione {status}."
                     instruction = ("Il piano è già validato." if status == "approved" else
@@ -1476,21 +1498,27 @@ class ConversationService:
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               name, kind=kind)
         if command and command.name == "revise-plan":
+            italian = message.language == "it"
+            def say(it: str, en: str) -> str:
+                return it if italian else en
             if self.contexts is None:
-                raise ConversationError("Il catalogo delle skill non è configurato.")
+                raise ConversationError(say("Il catalogo delle skill non è configurato.",
+                                            "The skill catalog is not configured."))
             selected = self.contexts.bound_issue(binding.issue)
             if selected is None:
-                raise ConversationError("Scegli il contesto della issue con /context prima di proseguire.")
+                raise ConversationError(say("Scegli il contesto della issue con /context prima di proseguire.",
+                                            "Select the issue context with /context before continuing."))
             coordinator = Path(selected["coordinator_root"])
             report = report_plan(self.contexts.project, coordinator, binding.issue)
             digest = report.get("markdown_sha256", report.get("plan_sha256"))
             if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-                raise ConversationError("Il piano canonico non ha un digest valido.")
+                raise ConversationError(say("Il piano canonico non ha un digest valido.",
+                                            "The canonical plan has no valid digest."))
             choices = revision_choices(self.contexts.project, coordinator, binding.issue)
             current = revision_current(report)
             bound_context = selected.get("context_id")
-            context_unset = current.get("context") in (None, "da definire")
-            mode_unset = current.get("execution_mode") in (None, "da definire")
+            context_unset = _plan_is_unset(current.get("context"))
+            mode_unset = _plan_is_unset(current.get("execution_mode"))
             recorded_mode = report.get("mode")
             context_selectable = (context_unset and isinstance(bound_context, str)
                                   and bound_context in choices["context"])
@@ -1506,38 +1534,51 @@ class ConversationService:
             draft = store.plan_revision_draft(digest)
             prefix = "!" if message.channel.adapter == "discord" else "/"
             def marker(key: str) -> str:
-                return "🟣" if current.get(key) in (None, "da definire") else "🟢"
+                return "🟣" if _plan_is_unset(current.get(key)) else "🟢"
             if command.argument is None:
-                context_line = (f"Context: da definire; seleziona quello della checkout della issue ({bound_context})."
-                                if context_selectable
-                                else f"Context: {current.get('context', 'non disponibile')} (dato della checkout; per cambiarlo seleziona un'altra checkout e rivaluta la 02).")
-                mode_line = (f"Modalità: da definire; seleziona quella registrata nella 03 ({recorded_mode})."
+                context_line = (say(f"Context: da definire; seleziona quello della checkout della issue ({bound_context}).",
+                                    f"Context: not set; select the issue checkout context ({bound_context}).")
+                                if context_selectable else
+                                say(f"Context: {_plan_display(current.get('context'), 'it')} (dato della checkout; per cambiarlo seleziona un'altra checkout e rivaluta la 02).",
+                                    f"Context: {_plan_display(current.get('context'), 'en')} (from the checkout; to change it, select another checkout and reassess stage 02)."))
+                mode_line = (say(f"Modalità: da definire; seleziona quella registrata nella 03 ({recorded_mode}).",
+                                 f"Execution mode: not set; select the mode recorded in stage 03 ({recorded_mode}).")
                              if mode_selectable else
-                             f"Modalità: {current.get('execution_mode', 'non disponibile')} (dato della 03; per cambiarla revisiona la scomposizione 03).")
-                lines = [f"Issue #{binding.issue}; SHA-256 corrente: {digest}",
+                             say(f"Modalità: {_plan_display(current.get('execution_mode'), 'it')} (dato della 03; per cambiarla revisiona la scomposizione 03).",
+                                 f"Execution mode: {_plan_display(current.get('execution_mode'), 'en')} (from stage 03; to change it, revise the stage 03 breakdown)."))
+                lines = [say(f"Issue #{binding.issue}; SHA-256 corrente: {digest}",
+                             f"Issue #{binding.issue}; current SHA-256: {digest}"),
                          f"{marker('context')} {context_line}",
                          f"{marker('execution_mode')} {mode_line}",
-                         "Completa le impostazioni mancanti scegliendo un campo:"]
+                         say("Completa le impostazioni mancanti scegliendo un campo:",
+                             "Complete missing settings by choosing a field:")]
                 labels = ({"context": "Context"} if context_selectable else {})
                 if mode_selectable:
-                    labels["execution_mode"] = "Modalità"
-                labels.update({"workspace_mode": "Modalità workspace", "base_branch": "Branch base"})
+                    labels["execution_mode"] = say("Modalità", "Execution mode")
+                labels.update({"workspace_mode": say("Modalità workspace", "Workspace mode"),
+                               "base_branch": say("Branch base", "Base branch")})
                 for key in labels:
                     values = choices[key]
-                    available = ", ".join(values) if len(values) <= 5 else f"{len(values)} scelte"
-                    selected_value = f"; selezionato: {draft[key]}" if key in draft else ""
-                    lines.append(f"- {marker(key)} {labels[key]} (attuale: {current.get(key, 'non disponibile')}{selected_value}): {available}. "
-                                 f"{prefix}revise-plan choices {key} 1")
+                    available = ", ".join(values) if len(values) <= 5 else say(f"{len(values)} scelte", f"{len(values)} choices")
+                    selected_value = say(f"; selezionato: {draft[key]}", f"; selected: {draft[key]}") if key in draft else ""
+                    current_value = _plan_display(current.get(key), message.language)
+                    lines.append(say(f"- {marker(key)} {labels[key]} (attuale: {current_value}{selected_value}): {available}. ",
+                                     f"- {marker(key)} {labels[key]} (current: {current_value}{selected_value}): {available}. ")
+                                 + f"{prefix}revise-plan choices {key} 1")
                 if draft:
-                    lines.append("Le scelte selezionate sono ancora una bozza: il piano non è stato modificato.")
+                    lines.append(say("Le scelte selezionate sono ancora una bozza: il piano non è stato modificato.",
+                                     "Selected choices are still a draft; the plan has not changed."))
                     if context_selectable and "context" not in draft:
-                        lines.append("Scegli anche Context prima di confermare la revisione.")
-                lines.append(f"Il branch base deve prima essere dichiarato e verificato in issue-base.json con {base_command}; la scelta qui non registra la dichiarazione.")
-                lines.append(f"Scegli i valori e conferma, oppure scrivi {prefix}revise-plan {digest} workspace_mode=<valore> base_branch=<valore>.")
+                        lines.append(say("Scegli anche Context prima di confermare la revisione.",
+                                         "Choose Context before confirming the revision."))
+                lines.append(say(f"Il branch base deve prima essere dichiarato e verificato in issue-base.json con {base_command}; la scelta qui non registra la dichiarazione.",
+                                 f"Declare and verify the base branch in issue-base.json with {base_command} first; choosing it here does not record the declaration."))
+                lines.append(say(f"Scegli i valori e conferma, oppure scrivi {prefix}revise-plan {digest} workspace_mode=<valore> base_branch=<valore>.",
+                                 f"Choose values and confirm, or type {prefix}revise-plan {digest} workspace_mode=<value> base_branch=<value>."))
                 actions = [{"label": f"{marker(key)} {labels[key]}", "command": f"!revise-plan choices {key} 1"}
                            for key in labels]
                 if draft and (not context_selectable or "context" in draft):
-                    actions.append({"label": "Conferma scelte", "command": "!revise-plan confirm"})
+                    actions.append({"label": say("Conferma scelte", "Confirm choices"), "command": "!revise-plan confirm"})
                 return self._reply(message, "command_result", "\n".join(lines),
                                    actions=tuple(actions) if message.channel.adapter == "discord" else ())
             if command.argument.startswith("choices "):
@@ -1546,12 +1587,14 @@ class ConversationService:
                 values = choices[field]
                 start = (page - 1) * 5
                 if start >= len(values):
-                    raise ConversationError("Pagina delle opzioni non disponibile.")
-                lines = [f"{marker(field)} {field}: scegli un valore (pagina {page} di {(len(values) + 4) // 5}).",
-                         f"Valore attuale: {current.get(field, 'non disponibile')}; "
-                         f"selezionato: {draft.get(field, 'nessuno')}; SHA-256: {digest}"]
+                    raise ConversationError(say("Pagina delle opzioni non disponibile.", "The options page is unavailable."))
+                lines = [say(f"{marker(field)} {field}: scegli un valore (pagina {page} di {(len(values) + 4) // 5}).",
+                             f"{marker(field)} {field}: choose a value (page {page} of {(len(values) + 4) // 5})."),
+                         say(f"Valore attuale: {_plan_display(current.get(field), 'it')}; selezionato: {draft.get(field, 'nessuno')}; SHA-256: {digest}",
+                             f"Current value: {_plan_display(current.get(field), 'en')}; selected: {draft.get(field, 'none')}; SHA-256: {digest}")]
                 if field == "base_branch":
-                    lines.append(f"Se manca issue-base.json, registra e verifica prima il branch base con {base_command}. Questa scelta non lo dichiara.")
+                    lines.append(say(f"Se manca issue-base.json, registra e verifica prima il branch base con {base_command}. Questa scelta non lo dichiara.",
+                                     f"If issue-base.json is missing, record and verify the base branch with {base_command} first. This choice does not declare it."))
                 actions = []
                 for index in range(start, min(start + 5, len(values))):
                     value = values[index]
@@ -1560,25 +1603,28 @@ class ConversationService:
                     actions.append({"label": value[:77] + "..." if len(value) > 80 else value,
                                     "command": f"!revise-plan pick {digest[:16]} {field} {index + 1} {fingerprint}"})
                 if page > 1:
-                    actions.append({"label": "← Precedenti", "command": f"!revise-plan choices {field} {page - 1}"})
+                    actions.append({"label": say("← Precedenti", "← Previous"), "command": f"!revise-plan choices {field} {page - 1}"})
                 if start + 5 < len(values):
-                    lines.append(f"Altre opzioni: {prefix}revise-plan choices {field} {page + 1}")
-                    actions.append({"label": "Successivi →", "command": f"!revise-plan choices {field} {page + 1}"})
-                actions.append({"label": "← Torna al menu", "command": "!revise-plan"})
+                    lines.append(say(f"Altre opzioni: {prefix}revise-plan choices {field} {page + 1}",
+                                     f"More options: {prefix}revise-plan choices {field} {page + 1}"))
+                    actions.append({"label": say("Successivi →", "Next →"), "command": f"!revise-plan choices {field} {page + 1}"})
+                actions.append({"label": say("← Torna al menu", "← Back to menu"), "command": "!revise-plan"})
                 return self._reply(message, "command_result", "\n".join(lines),
                                    actions=tuple(actions) if message.channel.adapter == "discord" else ())
             picked = command.argument.startswith(("pick ", "confirm-pick "))
             if picked:
                 operation, expected, field, raw_index, fingerprint = command.argument.split()
                 if expected != digest[:16]:
-                    raise ConversationError("Il digest del piano è cambiato. Usa /revise-plan per rileggere le opzioni.")
+                    raise ConversationError(say("Il digest del piano è cambiato. Usa /revise-plan per rileggere le opzioni.",
+                                                "The plan digest changed. Use /revise-plan to read the options again."))
                 index = int(raw_index) - 1
                 values = choices[field]
                 if index >= len(values):
-                    raise ConversationError("La scelta non è più disponibile.")
+                    raise ConversationError(say("La scelta non è più disponibile.", "This choice is no longer available."))
                 value = values[index]
                 if hashlib.sha256(value.encode("utf-8")).hexdigest()[:12] != fingerprint:
-                    raise ConversationError("La scelta è cambiata. Riapri le opzioni del campo.")
+                    raise ConversationError(say("La scelta è cambiata. Riapri le opzioni del campo.",
+                                                "The choice changed. Reopen this field's options."))
                 confirm = operation == "confirm-pick"
                 inputs = ({field: value} if confirm else
                           store.select_plan_revision_value(digest, field, value))
@@ -1586,41 +1632,51 @@ class ConversationService:
                 confirm = True
                 inputs = draft
                 if not inputs:
-                    raise ConversationError("Nessuna scelta da confermare. Usa /revise-plan per iniziare.")
+                    raise ConversationError(say("Nessuna scelta da confermare. Usa /revise-plan per iniziare.",
+                                                "There are no choices to confirm. Use /revise-plan to start."))
             else:
                 parts = command.argument.split()
                 confirm = parts[0] == "confirm"
                 if confirm:
                     parts.pop(0)
                 if parts.pop(0) != digest:
-                    raise ConversationError("Il digest del piano è cambiato. Usa /revise-plan per rileggere le opzioni.")
+                    raise ConversationError(say("Il digest del piano è cambiato. Usa /revise-plan per rileggere le opzioni.",
+                                                "The plan digest changed. Use /revise-plan to read the options again."))
                 inputs = dict(part.split("=", 1) for part in parts)
             for key, value in inputs.items():
                 if value not in choices[key]:
-                    raise ConversationError(f"Valore non disponibile per {key}: {value}")
+                    raise ConversationError(say(f"Valore non disponibile per {key}: {value}",
+                                                f"Value unavailable for {key}: {value}"))
                 if key in {"context", "execution_mode"} and value != current.get(key) and not (
                         key == "context" and context_selectable and value == bound_context
                         or key == "execution_mode" and mode_selectable and value == recorded_mode):
                     instruction = ("seleziona la checkout corretta e rivaluta la 02" if key == "context"
                                    else "revisiona la scomposizione 03")
-                    raise ConversationError(f"{key} è un dato verificato: per cambiarlo {instruction}.")
+                    english_instruction = ("select the correct checkout and reassess stage 02" if key == "context"
+                                           else "revise the stage 03 breakdown")
+                    raise ConversationError(say(f"{key} è un dato verificato: per cambiarlo {instruction}.",
+                                                f"{key} is verified data; to change it, {english_instruction}."))
             if not any(key in inputs for key in ("context", "execution_mode", "workspace_mode", "base_branch")):
-                raise ConversationError("Seleziona un metadato del piano da completare.")
+                raise ConversationError(say("Seleziona un metadato del piano da completare.",
+                                            "Select a plan metadata field to complete."))
             if confirm and context_selectable and inputs.get("context") != bound_context:
-                raise ConversationError("Scegli Context dalla checkout della issue prima di confermare la revisione.")
+                raise ConversationError(say("Scegli Context dalla checkout della issue prima di confermare la revisione.",
+                                            "Choose Context from the issue checkout before confirming the revision."))
             if not confirm:
-                summary = "\n".join(f"{key}: {inputs.get(key, current.get(key, 'da scegliere'))}"
+                summary = "\n".join(f"{key}: {_plan_display(inputs.get(key, current.get(key)), message.language)}"
                                     for key in choices)
                 confirmation = (f"{prefix}revise-plan confirm" if picked else
                                 f"{prefix}revise-plan confirm {command.argument}")
-                actions = (({"label": "Modifica altro campo", "command": "!revise-plan"},
-                            *([{"label": "Conferma revisione", "command": "!revise-plan confirm"}]
+                actions = (({"label": say("Modifica altro campo", "Edit another field"), "command": "!revise-plan"},
+                            *([{"label": say("Conferma revisione", "Confirm revision"), "command": "!revise-plan confirm"}]
                               if not context_selectable or "context" in inputs else []))
                            if picked else ())
                 draft_label = ("Scelte in bozza; il piano canonico non è ancora stato aggiornato."
                                if message.language == "it" else
                                "Draft choices; the canonical plan has not been updated yet.")
-                return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{draft_label}\n{summary}\nPuoi modificare un altro campo oppure confermare con {confirmation}",
+                finish = say(f"Puoi modificare un altro campo oppure confermare con {confirmation}",
+                             f"You can edit another field or confirm with {confirmation}")
+                return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{draft_label}\n{summary}\n{finish}",
                                    actions=actions if message.channel.adapter == "discord" else ())
             kind, name = project_handoff_skill(self.contexts.project, "plan_revision")
             if kind != "recipe":
@@ -1767,22 +1823,24 @@ class ConversationService:
         implementation = report.get("implementation")
         if isinstance(implementation, dict):
             worktree, branch = implementation.get("worktree"), implementation.get("branch")
-            parent_branch = implementation.get("parent_branch", "da definire")
+            parent_branch = implementation.get("parent_branch", "not set")
             if all(isinstance(value, str) for value in (worktree, branch, parent_branch)):
                 label = "Stato implementazione (dinamico, fuori dal piano canonico)" if message.language == "it" else "Implementation state (dynamic, outside the canonical plan)"
-                heading += f"{label}: worktree: {worktree}; branch: {branch}; parent branch: {parent_branch}\n"
+                heading += f"{label}: worktree: {worktree}; branch: {branch}; parent branch: {_plan_display(parent_branch, message.language)}\n"
         structured = report.get("plan")
         heading += "\n"
         markdown = report["markdown"]
-        if isinstance(structured, dict) and ("- Modalità workspace:" not in markdown
-                                            or "- Branch base:" not in markdown):
-            labels = (("context", "Context"), ("execution_mode", "Modalità di esecuzione"),
-                      ("workspace_mode", "Modalità workspace"), ("base_branch", "Branch base"))
+        if isinstance(structured, dict) and (not _plan_has_field(markdown, "workspace_mode")
+                                            or not _plan_has_field(markdown, "base_branch")):
+            labels = (("context", "Context"),
+                      ("execution_mode", "Modalità di esecuzione" if message.language == "it" else "Execution mode"),
+                      ("workspace_mode", "Modalità workspace" if message.language == "it" else "Workspace mode"),
+                      ("base_branch", "Branch base" if message.language == "it" else "Base branch"))
             metadata = "## Metadati del piano strutturato\n" if message.language == "it" else "## Structured plan metadata\n"
             for key, label in labels:
                 value = structured.get(key)
                 if isinstance(value, str):
-                    metadata += f"- {label}: `{value}`\n"
+                    metadata += f"- {label}: `{_plan_display(value, message.language)}`\n"
             heading += metadata + "\n"
         complete = len(heading) + len(markdown) <= 60_000
         output = heading + (markdown if complete else markdown[:max(0, 60_000 - len(heading))]
@@ -1791,11 +1849,11 @@ class ConversationService:
         if isinstance(structured, dict):
             settings = {**settings, **{key: structured[key] for key in ("workspace_mode", "base_branch")
                                      if isinstance(structured.get(key), str)}}
-        new_contract = (isinstance(implementation, dict) or "- Modalità workspace:" in markdown
-                        or "- Branch base:" in markdown)
-        incomplete = new_contract and ("- Modalità workspace:" not in markdown
-                                       or "- Branch base:" not in markdown
-                                       or any(settings[key] == "da definire"
+        new_contract = (isinstance(implementation, dict) or _plan_has_field(markdown, "workspace_mode")
+                        or _plan_has_field(markdown, "base_branch"))
+        incomplete = new_contract and (not _plan_has_field(markdown, "workspace_mode")
+                                       or not _plan_has_field(markdown, "base_branch")
+                                       or any(_plan_is_unset(settings[key])
                                               for key in ("workspace_mode", "base_branch")))
         if (complete and status in {"required", "stale"} and not incomplete and isinstance(digest, str)
                 and re.fullmatch(r"[0-9a-f]{64}", digest)):
@@ -1810,13 +1868,15 @@ class ConversationService:
         heading = f"# Issue #{issue}" + (f" — {title.strip()}" if isinstance(title, str) and title.strip() else "")
         plan = report.get("plan")
         settings = revision_current(report)
-        labels = (("context", "Context"), ("execution_mode", "Modalità di esecuzione"),
-                  ("workspace_mode", "Modalità workspace"), ("base_branch", "Branch base"))
+        labels = (("context", "Context"),
+                  ("execution_mode", "Modalità di esecuzione" if message.language == "it" else "Execution mode"),
+                  ("workspace_mode", "Modalità workspace" if message.language == "it" else "Workspace mode"),
+                  ("base_branch", "Branch base" if message.language == "it" else "Base branch"))
         lines = [heading, "", "## Metadati del piano strutturato" if message.language == "it"
                  else "## Structured plan metadata", ""]
         for key, label in labels:
             value = plan.get(key) if isinstance(plan, dict) else settings.get(key)
-            lines.append(f"- {label}: `{value if isinstance(value, str) and value else 'da definire'}`")
+            lines.append(f"- {label}: `{_plan_display(value if isinstance(value, str) and value else None, message.language)}`")
         implementation = report.get("implementation")
         base_oid = implementation.get("base_oid") if isinstance(implementation, dict) else None
         if isinstance(base_oid, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base_oid):
@@ -1842,9 +1902,10 @@ class ConversationService:
     def _plan_metadata_missing(report: dict[str, Any]) -> bool:
         markdown = report.get("markdown", "")
         current = revision_current(report)
-        return (any(current.get(key) in (None, "da definire")
+        return (any(_plan_is_unset(current.get(key))
                     for key in ("context", "execution_mode", "workspace_mode", "base_branch"))
-                or "- Modalità workspace:" not in markdown or "- Branch base:" not in markdown)
+                or not _plan_has_field(markdown, "workspace_mode")
+                or not _plan_has_field(markdown, "base_branch"))
 
     def _plan_next_step(self, store: IssueConversationStore, message: InboundMessage,
                         report: dict[str, Any]) -> tuple[str, tuple[dict[str, str], ...]]:

@@ -39,6 +39,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                       "validation": {"status": "required"}}
             report["plan"]["base_branch"] = "da definire"
             self.assertEqual("!revise-plan", service._plan_next_step(store, message, report)[1][0]["command"])
+            report["plan"]["base_branch"] = "not set"
+            self.assertEqual("!revise-plan", service._plan_next_step(store, message, report)[1][0]["command"])
             report["plan"]["base_branch"] = "main"
             self.assertEqual("!approve-plan", service._plan_next_step(store, message, report)[1][0]["command"])
             report["validation"]["status"] = "approved"
@@ -94,6 +96,16 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             self.assertIn("Completa i metadati del piano con !revise-plan.", short.text)
             self.assertNotIn("# Piano", short.text)
             self.assertEqual(result.actions, short.actions)
+            english_message = InboundMessage(message.channel, "short-en", "user-1", "/plan-progress",
+                                             message.received_at, language="en")
+            english = service._format_plan_progress(english_message, 12907, None, report, result.actions)
+            self.assertIn("## Structured plan metadata", english)
+            self.assertIn("- Execution mode: `single`", english)
+            self.assertIn("- Workspace mode: `not set`", english)
+            self.assertIn("- Base branch: `not set`", english)
+            self.assertIn("## Next step", english)
+            self.assertNotIn("da definire", english)
+            self.assertNotIn("Modalità", english)
 
     def test_toolbar_approval_opens_current_plan_with_digest_button(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -227,6 +239,14 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                              "workspace_mode": "da definire", "base_branch": "da definire"}}
         self.assertEqual(revision_current(historic)["execution_mode"], "single")
         self.assertNotIn("execution_mode", revision_current({"markdown": "Modalità: stacked.\n"}))
+
+    def test_english_plan_labels_and_unset_value_preserve_completion_guard(self):
+        report = {"markdown": "- Workspace mode: `isolated`\n- Base branch: `main`\n",
+                  "plan": {"context": "php83", "execution_mode": "single",
+                           "workspace_mode": "isolated", "base_branch": "main"}}
+        self.assertFalse(ConversationService._plan_metadata_missing(report))
+        report["plan"]["base_branch"] = "not set"
+        self.assertTrue(ConversationService._plan_metadata_missing(report))
 
     def test_plan_info_shows_dynamic_implementation_outside_canonical_markdown(self):
         message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1", "/plan-info",
@@ -425,9 +445,9 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             identities.assignee.return_value = True
             choices = {"context": ["php72", "php83"], "execution_mode": ["single", "stacked"],
                        "workspace_mode": ["current", "isolated"], "base_branch": ["main", "feature/foo"]}
-            def send(command, number):
+            def send(command, number, language="it"):
                 message = InboundMessage(channel, str(number), "user-1", command,
-                                         datetime.now(timezone.utc).isoformat())
+                                         datetime.now(timezone.utc).isoformat(), language=language)
                 return service._handle_authorized(store, binding, message,
                                                   {"repository": "owner/repo", "assignees": ["alice"]},
                                                   identities, SimpleNamespace(developer_id="alice"))
@@ -448,6 +468,15 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 self.assertEqual("🟣 Modalità workspace", first.actions[0]["label"])
                 self.assertIn("rivaluta la 02", first.text)
                 self.assertIn("revisiona la scomposizione 03", first.text)
+                english = send("/revise-plan", 100, language="en")
+                self.assertIn("Workspace mode (current: not set)", english.text)
+                self.assertIn("Base branch (current: not set)", english.text)
+                self.assertIn("Execution mode: single", english.text)
+                self.assertNotIn("Modalità", english.text)
+                self.assertEqual("🟣 Workspace mode", english.actions[0]["label"])
+                english_page = send("/revise-plan choices base_branch 1", 101, language="en")
+                self.assertIn("Current value: not set", english_page.text)
+                self.assertEqual("← Back to menu", english_page.actions[-1]["label"])
                 with self.assertRaisesRegex(ConversationError, "dato verificato"):
                     send(f"/revise-plan {digest} context=php72 workspace_mode=current", 10)
                 with self.assertRaisesRegex(ConversationError, "dato verificato"):
@@ -465,11 +494,15 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 self.assertEqual("feature/foo", page.actions[1]["label"])
                 self.assertEqual("!revise-plan", page.actions[-1]["command"])
                 picked = send(page.actions[1]["command"].replace("!", "/", 1), 3)
-                self.assertIn("Draft choices; the canonical plan has not been updated yet.", picked.text)
+                self.assertIn("Scelte in bozza; il piano canonico non è ancora stato aggiornato.", picked.text)
                 self.assertIn("base_branch: feature/foo", picked.text)
                 self.assertEqual("Modifica altro campo", picked.actions[0]["label"])
                 menu = send("/revise-plan", 4)
                 self.assertIn("selezionato: feature/foo", menu.text)
+                english_draft = send("/revise-plan", 102, language="en")
+                self.assertIn("Selected choices are still a draft", english_draft.text)
+                self.assertIn("selected: feature/foo", english_draft.text)
+                self.assertEqual("Confirm choices", english_draft.actions[-1]["label"])
                 context_page = send("/revise-plan choices workspace_mode 1", 5)
                 picked_context = send(context_page.actions[0]["command"].replace("!", "/", 1), 6)
                 self.assertIn("workspace_mode: current", picked_context.text)

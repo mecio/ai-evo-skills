@@ -52,6 +52,9 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
         base = index["handoffs"]["issue_base_record"]
         self.assertEqual("cmd", base["kind"])
         self.assertTrue((CATALOG / "commands" / base["name"] / "SKILL.md").is_file())
+        plan_skill = (CATALOG / "commands/acme-cmd-report-github-issue-implementation-plan/SKILL.md").read_text()
+        self.assertIn("literal `not set`", plan_skill)
+        self.assertNotIn("`da definire`", plan_skill)
 
     def test_codex_role_targets_exist_and_remote_example_fails_closed(self) -> None:
         config = yaml.safe_load((EXAMPLE / "config/execution-capabilities.yaml").read_text())
