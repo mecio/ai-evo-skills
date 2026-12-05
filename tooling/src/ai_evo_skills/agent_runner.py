@@ -43,6 +43,86 @@ def _usage_limit_in_artifacts(artifacts: Path) -> bool:
     return False
 
 
+def _completed_supervisor_result(root: Path, artifacts: Path, plan: dict[str, Any],
+                                 inputs: Mapping[str, str], turn_id: str) -> dict[str, Any] | None:
+    """Recover presentation only when this turn durably completed its supervisor run."""
+    if not plan.get("handoff", {}).get("recipe_coordinator"):
+        return None
+    issue, profile, owner = inputs.get("issue"), inputs.get("profile"), inputs.get("owner")
+    if (not isinstance(issue, str) or re.fullmatch(r"[1-9][0-9]*", issue) is None
+            or not profile or not owner or inputs.get("turn_id") != turn_id
+            or not owner.endswith(f":{turn_id}")):
+        return None
+    diagnostic_path = artifacts / "diagnostic.json"
+    try:
+        if diagnostic_path.is_symlink() or diagnostic_path.stat().st_size > 64 * 1024:
+            return None
+        diagnostic = json.loads(diagnostic_path.read_text(encoding="utf-8"))
+        if diagnostic.get("code") != "invalid-output" or diagnostic.get("native_exit_code") != 0:
+            return None
+        issue_root = root / ".ai-evo-work" / f"issue-{issue}"
+        supervisor = issue_root / "supervisor"
+        if issue_root.is_symlink() or supervisor.is_symlink() or (supervisor / "runs").is_symlink():
+            return None
+        state_path = supervisor / "state.json"
+        if state_path.is_symlink() or state_path.stat().st_size > 64 * 1024:
+            return None
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        run_id = state.get("current_assignment")
+        if (state.get("schema_version") != 1 or state.get("issue") != int(issue)
+                or state.get("status") != "completed" or state.get("profile") != profile
+                or state.get("supervisor") != owner or not isinstance(run_id, str)
+                or re.fullmatch(r"run-[0-9]{3,}", run_id) is None):
+            return None
+        run_dir = supervisor / "runs" / run_id
+        if run_dir.is_symlink():
+            return None
+        def receipt(name: str) -> dict[str, Any] | None:
+            path = run_dir / name
+            if path.is_symlink() or path.stat().st_size > 1024 * 1024:
+                return None
+            value = json.loads(path.read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else None
+        assignment, run, summary = (receipt(name) for name in
+                                    ("assignment.json", "run.json", "final-summary.json"))
+        if not assignment or not run or not summary:
+            return None
+        outcome = assignment.get("outcome")
+        if (assignment.get("schema_version") != 1 or assignment.get("assignment_id") != run_id
+                or assignment.get("issue") != int(issue) or assignment.get("profile") != profile
+                or assignment.get("supervisor") != owner or assignment.get("turn_id") != turn_id
+                or assignment.get("status") != "completed"
+                or outcome not in {"completed-local", "completed-branch-only", "completed-draft-prs"}
+                or run.get("schema_version") != 1 or run.get("assignment_id") != run_id
+                or run.get("status") != "completed" or run.get("final_summary") != "final-summary.json"
+                or summary.get("schema_version") != 1 or summary.get("issue") != int(issue)
+                or summary.get("profile") != profile or summary.get("status") != outcome):
+            return None
+        completed_at = run.get("completed_at")
+        if not isinstance(completed_at, str) or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T.*Z", completed_at) is None:
+            return None
+        day = completed_at[:10]
+        daily = root / ".ai-evo-work" / "daily-activities" / f"{day}.md"
+        if daily.is_symlink() or not daily.is_file():
+            return None
+    except (OSError, ValueError, TypeError):
+        return None
+    language = inputs.get("response_language")
+    reason = (f"Workflow issue #{issue} completed ({outcome})." if language == "en" else
+              f"Workflow della issue #{issue} completato ({outcome}).")
+    pull_requests = summary.get("pull_requests")
+    if isinstance(pull_requests, list):
+        references = [f"#{pr['number']} ({pr['url']})" for pr in pull_requests
+                      if isinstance(pr, dict) and type(pr.get("number")) is int
+                      and isinstance(pr.get("url"), str) and pr["url"].startswith("https://")]
+        if references:
+            reason += " PR draft: " + ", ".join(references) + "."
+    return {"schema_version": 1, "status": outcome, "issue": int(issue), "profile": profile,
+            "reason": reason, "missing_inputs": [], "resume": None, "summary": summary,
+            "daily_activity": {"status": "unchanged", "path": f".ai-evo-work/daily-activities/{day}.md",
+                               "reason": "Existing activity retained after output recovery."}}
+
+
 class CatalogAgentRunner:
     def __init__(self, project_root: Path, *, executable: tuple[str, ...] | None = None,
                  timeout: float = 900.0,
@@ -200,6 +280,10 @@ class CatalogAgentRunner:
         if on_finish is not None and process.returncode is not None and process.returncode >= 0 and birth is not None:
             on_finish(process.returncode)
         if process.returncode:
+            recovered = _completed_supervisor_result(execution_root, artifacts, plan, inputs, turn_id)
+            if recovered is not None:
+                self._mark_usage_available(adapter)
+                return CommandResult(recovered, stderr[-1000:])
             self._report_usage_exhausted(adapter, turn_id, artifacts)
             raise ConversationError("conversation command failed; inspect private execution artifacts")
         try:
