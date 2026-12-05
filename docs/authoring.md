@@ -238,6 +238,18 @@ ordinary recipe steps when its size is known while authoring.
 `--ai-effort-profile=<name>` selects one complete profile for a command or entire recipe. When omitted, the
 planner uses `<namespace>-default`. Profiles are isolated: they do not inherit from one another.
 
+A project may enable `skills/config/model-routing.yaml` with `policy.selection: enforced`. The command
+planner then selects the native model for the command's profile and adapter, and recipe planning makes this
+choice independently for every command step. It also applies that command's reasoning level. A routed step runs in delegated mode so that its `--model`
+argument takes effect. Commands listed in `current_mode_commands` remain in the invoking AI session when
+their resolved executor is `current`; use this only for commands that must hold a live dialogue. A conversation
+turn is already delegated and still receives the routed model. The project must list every catalog command
+when enforcement is enabled. The model route does not change the command's capability policy.
+For a command listed in `escalations.deep.commands`, `runtime command plan --deep-reason TEXT` selects the
+deep model for that one invocation. For a recipe, pass `runtime recipe plan --deep-step STEP_ID=REASON` for each
+eligible command step requiring the deeper model. A missing reason, unknown step, or ineligible command is
+rejected. The ordinary steps of that recipe keep their own lower-cost models.
+
 | Parameter | Values | Purpose |
 |---|---|---|
 | `reasoning.level` | `low`, `medium`, `high` | Requested reasoning depth |

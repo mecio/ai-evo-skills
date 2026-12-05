@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+from ai_evo_skills.cli import broker_arguments_match
 
 ENGINE = Path(__file__).resolve().parents[1]
 CLI_ENV = {**os.environ, "PYTHONPATH": str(ENGINE / "tooling/src")}
@@ -104,6 +105,15 @@ A command result.
 
 
 class CliIntegrationTest(unittest.TestCase):
+    def test_broker_keeps_only_the_planned_standard_or_eligible_deep_model(self):
+        standard = ["--sandbox", "workspace-write", "--model", "gpt-5.6-terra"]
+        deep = ["--sandbox", "workspace-write", "--model", "gpt-5.6-sol"]
+        self.assertTrue(broker_arguments_match(standard, standard, deep, enforced=True))
+        self.assertTrue(broker_arguments_match(deep, standard, deep, enforced=True))
+        self.assertFalse(broker_arguments_match(deep, standard, None, enforced=True))
+        self.assertFalse(broker_arguments_match([*standard, "--model", "other"], standard, deep,
+                                                enforced=True))
+
     def repository(self):
         temporary = tempfile.TemporaryDirectory(prefix="ai-evo-test.")
         root = Path(temporary.name)
@@ -177,6 +187,71 @@ class CliIntegrationTest(unittest.TestCase):
         path = root / ".ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md"
         path.parent.mkdir(parents=True)
         path.write_text(VALID_COMMAND)
+
+    def test_enforced_catalog_models_route_both_adapters_and_preserve_dialogue(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "claude", "codex")
+            self.add_command(root)
+            routing = root / ".ai-evo-prj/skills/config/model-routing.yaml"
+            routing.write_text(yaml.safe_dump({
+                "version": "1.0", "policy": {"selection": "enforced"},
+                "profiles": {"standard": {
+                    "claude": {"model": "sonnet", "reasoning": "medium"},
+                    "codex": {"model": "gpt-5.6-terra", "reasoning": "medium"}},
+                    "deep": {"claude": {"model": "opus", "reasoning": "high"},
+                             "codex": {"model": "gpt-5.6-sol", "reasoning": "high"}}},
+                "commands": {"abc-inspect": "standard"},
+                "escalations": {"deep": {"from_profile": "standard", "commands": ["abc-inspect"]}},
+            }), encoding="utf-8")
+            for adapter, model in (("claude", "sonnet"), ("codex", "gpt-5.6-terra")):
+                with self.subTest(adapter=adapter):
+                    result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect",
+                                          "--adapter", adapter)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    application = json.loads(result.stdout)["application"]
+                    self.assertEqual("delegated", application["mode"])
+                    self.assertEqual(model, application["cli_arguments"][-1])
+                    self.assertEqual("--model", application["cli_arguments"][-2])
+                    self.assertIn("Use medium reasoning effort.", application["profile"]["instructions"])
+                    if adapter == "claude":
+                        index = application["cli_arguments"].index("--effort")
+                        self.assertEqual("medium", application["cli_arguments"][index + 1])
+                    else:
+                        self.assertIn('model_reasoning_effort="medium"', application["cli_arguments"])
+                    deep = self.run_cli(root, "runtime", "command", "plan", "abc-inspect",
+                                        "--adapter", adapter, "--deep-reason", "cross-component invariants")
+                    self.assertEqual(0, deep.returncode, deep.stderr)
+                    self.assertEqual("opus" if adapter == "claude" else "gpt-5.6-sol",
+                                     json.loads(deep.stdout)["application"]["cli_arguments"][-1])
+                    self.assertIn("high" if adapter == "claude" else 'model_reasoning_effort="high"',
+                                  json.loads(deep.stdout)["application"]["cli_arguments"])
+                    self.assertIn("Use high reasoning effort.",
+                                  json.loads(deep.stdout)["application"]["profile"]["instructions"])
+            recipe = root / ".ai-evo-prj/skills/catalog/recipes/abc-recipe-flow"
+            recipe.mkdir(parents=True)
+            (recipe / "SKILL.md").write_text(VALID_FLOW_SKILL)
+            (recipe / "recipe.yaml").write_text(yaml.safe_dump({
+                "version": "1.0", "name": "abc-recipe-flow", "inputs": {},
+                "steps": [{"id": "inspect", "uses": "abc-inspect"}],
+                "outputs": {"result": {"value": "${{ steps.inspect.output }}"}},
+            }), encoding="utf-8")
+            deep_recipe = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow",
+                                       "--adapter", "claude", "--deep-step", "inspect=cross-component invariants")
+            self.assertEqual(0, deep_recipe.returncode, deep_recipe.stderr)
+            self.assertEqual("opus", json.loads(deep_recipe.stdout)["execution"]["steps"][0]
+                             ["application"]["cli_arguments"][-1])
+            value = yaml.safe_load(routing.read_text(encoding="utf-8"))
+            value["current_mode_commands"] = ["abc-inspect"]
+            routing.write_text(yaml.safe_dump(value), encoding="utf-8")
+            result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect",
+                                  "--adapter", "claude")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("current", json.loads(result.stdout)["application"]["mode"])
+            result = self.run_cli(root, "runtime", "command", "plan", "abc-inspect",
+                                  "--adapter", "claude", "--conversation-origin")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("delegated", json.loads(result.stdout)["application"]["mode"])
 
     def test_init_creates_minimum_valid_project(self):
         temporary, root = self.repository()

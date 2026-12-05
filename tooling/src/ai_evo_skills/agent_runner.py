@@ -217,10 +217,13 @@ class CatalogAgentRunner:
             raise ConversationError("conversation command needs a delegated structured output contract")
         if model is not None:
             options = application.get("cli_arguments")
-            if (not isinstance(options, list) or not all(isinstance(item, str) for item in options)
-                    or any(item in {"--model", "-m"} or item.startswith("--model=") for item in options)):
-                raise ConversationError("conversation plan cannot accept a model override")
-            application["cli_arguments"] = [*options, "--model", model]
+            if not isinstance(options, list) or not all(isinstance(item, str) for item in options):
+                raise ConversationError("conversation plan has invalid model arguments")
+            # A catalog-enforced command route takes precedence over the generic
+            # conversation role route. The planner, not the incoming message,
+            # supplies the catalog model.
+            if not any(item in {"--model", "-m"} or item.startswith("--model=") for item in options):
+                application["cli_arguments"] = [*options, "--model", model]
         if response_language is not None or output_adapter is not None:
             if not isinstance(plan.get("with"), dict):
                 raise ConversationError("conversation command plan lacks inputs")

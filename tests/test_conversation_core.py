@@ -2325,6 +2325,28 @@ else:
             runner.run("turn-2", "chat-command", "codex", {"issue": "42"},
                        project / "artifacts" / "turn-2", model="--unsafe")
 
+    def test_catalog_runner_keeps_enforced_command_model_over_role_model(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        fake = project / "fake-cli"
+        fake.write_text("""#!/usr/bin/env python3
+import json, sys
+if 'plan' in sys.argv:
+    print(json.dumps({'with': {}, 'application': {'mode': 'delegated', 'executor': 'claude',
+        'cli_arguments': ['--model', 'sonnet'],
+        'output_contract': {'format': 'json-object', 'schema': {'type': 'object'}},
+        'execution_policy': {'workspace': 'read-only', 'network': 'disabled', 'capabilities': []}}}))
+else:
+    plan = json.load(sys.stdin)
+    assert plan['application']['cli_arguments'] == ['--model', 'sonnet']
+    print(json.dumps({'status': 'answered', 'response': 'ok'}))
+""")
+        fake.chmod(0o700)
+        runner = CatalogAgentRunner(project, executable=(str(fake),))
+        result = runner.run("turn-1", "chat-command", "claude", {},
+                            project / "artifacts" / "turn-1", model="opus")
+        self.assertEqual("ok", result.value["response"])
+
     def test_catalog_runner_reports_verified_native_usage_exhaustion(self) -> None:
         project = self.root / "project"
         project.mkdir()

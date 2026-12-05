@@ -26,6 +26,8 @@ from .autopilot import (
     set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
 )
 from .yaml_loading import load_strict_yaml
+from .catalog_model_routing import (CatalogModelRoutingError, command_choice,
+                                    load_catalog_model_routing, requires_current_mode)
 from .process_tree import ProcessTreeError
 from .execution import ExecutionError, ExecutionTimeout, validate_plan, run_delegated
 from .output_contract import load_output_schema, execute_structured, strict_json
@@ -124,6 +126,7 @@ class Context:
     skill_roles: dict[str, str] | None = None
     capability_roles: dict[str, str] | None = None
     script_roles: dict[str, str] | None = None
+    model_routing: dict[str, Any] | None = None
 
 
 def catalog_skill_role(context: Context, role: str) -> str:
@@ -492,6 +495,7 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 "compatibility",
                 "metadata",
                 "allowed-tools",
+                "model",
             }
             unknown_frontmatter = set(front) - allowed_frontmatter
             if unknown_frontmatter:
@@ -535,6 +539,9 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 errors.append(f"{path}: compatibility must be a non-empty string of at most 500 characters")
             if "allowed-tools" in front and not isinstance(front["allowed-tools"], str):
                 errors.append(f"{path}: allowed-tools must be a string")
+            if "model" in front and (not isinstance(front["model"], str)
+                                      or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", front["model"])):
+                errors.append(f"{path}: model must be a native model name or alias")
             found = re.findall(r"^## (.+)$", body, re.M)
             if found != SECTIONS:
                 errors.append(f"{path}: required sections must appear once in the documented order")
@@ -736,8 +743,18 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
         if not path.is_file() or not re.fullmatch(fr"{namespace}-[a-z0-9]+(?:-[a-z0-9]+)*\.md", path.name):
             errors.append(f"{path}: project directive must use {namespace}-<kebab-case>.md")
 
+    try:
+        model_routing = load_catalog_model_routing(project)
+    except CatalogModelRoutingError as exc:
+        errors.append(str(exc))
+        model_routing = None
+    if model_routing and model_routing["policy"]["selection"] == "enforced":
+        command_names = {name for name, skill in registry.items() if skill.kind in {"command", "step"}}
+        missing = command_names - set(model_routing["commands"])
+        if missing:
+            errors.append("catalog model routing is missing commands: " + ", ".join(sorted(missing)))
     context = Context(repo, engine, project, skills, config, registry, profiles, adapters, capabilities,
-                      skill_roles, capability_roles, script_roles)
+                      skill_roles, capability_roles, script_roles, model_routing)
     for role, name in skill_roles.items():
         if name not in registry:
             errors.append(f"{capability_path}: skill role {role} refers to missing catalog skill: {name}")
@@ -1000,8 +1017,14 @@ def profile_payload(context: Context, name: str | None, adapter_id: str) -> dict
 def command_application(
     context: Context, skill: Skill, profile_name: str | None, current_adapter: str,
     *, executor: str = "current", conversation_origin: bool = False,
+    model_escalation_reason: str | None = None,
 ) -> dict[str, Any]:
     adapter_id = current_adapter if executor == "current" else executor
+    try:
+        routed_choice = command_choice(context.model_routing, skill.name, adapter_id,
+                                       deep_reason=model_escalation_reason)
+    except CatalogModelRoutingError as exc:
+        raise EvoError(str(exc)) from exc
     payload = profile_payload(context, profile_name, adapter_id)
     adapter = context.adapters[adapter_id]
     arguments = list(payload["delegated_cli_arguments"])
@@ -1141,11 +1164,30 @@ def command_application(
         if denied:
             compact.extend([deny_option, ",".join(dict.fromkeys(denied))])
         arguments = compact
+    # A few catalog commands conduct a multi-turn dialogue in the invoking
+    # session. Keep those local unless the caller explicitly delegates them.
+    # Their native skill frontmatter chooses the turn model in Claude Code.
+    apply_model = routed_choice is not None and (
+        conversation_origin or executor != "current"
+        or not requires_current_mode(context.model_routing, skill.name))
+    if apply_model:
+        payload["instructions"][0] = f"Use {routed_choice['reasoning']} reasoning effort."
+        if adapter_id == "claude":
+            if "--effort" in arguments:
+                arguments[arguments.index("--effort") + 1] = routed_choice["reasoning"]
+            else:
+                arguments.extend(["--effort", routed_choice["reasoning"]])
+            delegated_arguments = payload["delegated_cli_arguments"]
+            if "--effort" in delegated_arguments:
+                delegated_arguments[delegated_arguments.index("--effort") + 1] = routed_choice["reasoning"]
+        elif adapter_id == "codex":
+            arguments.extend(["-c", f'model_reasoning_effort="{routed_choice["reasoning"]}"'])
+        arguments.extend(["--model", routed_choice["model"]])
     restrictive_policy = policy.get("workspace") == "read-only" or policy.get("network") == "disabled"
     output_contract = None
     if skill.output_schema is not None:
         output_contract = {"format": "json-" + skill.output_schema["type"], "schema": skill.output_schema}
-    delegated = executor != "current" or conversation_origin
+    delegated = executor != "current" or conversation_origin or apply_model
     return {
         **({"output_contract": output_contract} if output_contract else {}),
         "executor": adapter_id,
@@ -1168,6 +1210,16 @@ def command_application(
         "policy_instructions": list(dict.fromkeys(policy_instructions)),
         "profile": payload,
     }
+
+
+def broker_arguments_match(planned: list[str], standard: list[str],
+                           deep: list[str] | None, *, enforced: bool) -> bool:
+    if enforced:
+        return planned == standard or (deep is not None and planned == deep)
+    suffix = planned[len(standard):]
+    return (planned[:len(standard)] == standard
+            and (not suffix or (len(suffix) == 2 and suffix[0] == "--model"
+                                and re.fullmatch(r"[A-Za-z0-9._-]{1,80}", suffix[1]) is not None)))
 
 
 def cmd_validate(_: argparse.Namespace) -> None:
@@ -1864,15 +1916,25 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
                                        conversation_origin=bool(step.get("command")))
         planned_arguments = application["cli_arguments"]
         expected_arguments = expected["cli_arguments"]
-        suffix = planned_arguments[len(expected_arguments):]
+        enforced_models = bool(context.model_routing and
+                               context.model_routing["policy"]["selection"] == "enforced")
+        deep_arguments = None
+        if enforced_models:
+            if skill_name in context.model_routing.get("escalations", {}).get("deep", {}).get("commands", []):
+                deep_expected = command_application(
+                    context, skill, profile_name, "codex",
+                    executor="codex" if step.get("uses") else "current",
+                    conversation_origin=bool(step.get("command")),
+                    model_escalation_reason="planned deep step")
+                deep_arguments = deep_expected["cli_arguments"]
+        arguments_valid = broker_arguments_match(planned_arguments, expected_arguments,
+                                                 deep_arguments, enforced=enforced_models)
         if (skill.execution_policy != application["execution_policy"]
                 or expected.get("broker_capabilities") != brokered
                 or expected.get("broker_recipe_execute") != application.get("broker_recipe_execute")
                 or application["command"] != expected["command"]
                 or application["working_directory"] != expected["working_directory"]
-                or planned_arguments[:len(expected_arguments)] != expected_arguments
-                or (suffix and (len(suffix) != 2 or suffix[0] != "--model"
-                                or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", suffix[1])))):
+                or not arguments_valid):
             raise EvoError("capability broker plan differs from the declared catalog policy")
         github_read = context.engine / "bin" / "ai-evo-github-read"
         allowed = {}
@@ -2026,7 +2088,8 @@ def cmd_command_plan(args: argparse.Namespace) -> None:
         "skill_path": str(skill.path),
         "with": resolve_inputs(skill.inputs, values),
         "application": command_application(context, skill, args.profile, args.adapter,
-                                            conversation_origin=args.conversation_origin),
+                                            conversation_origin=args.conversation_origin,
+                                            model_escalation_reason=args.deep_reason),
         "handoff": resolved_handoff(skill, recipe=False),
     }
     if args.activity_issue is not None:
@@ -2699,6 +2762,13 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
         raise EvoError(f"unknown recipe {args.name}")
     initial = resolve_recipe_inputs(context, root, explicit_inputs(root.inputs, args.input))
     plan: list[dict[str, Any]] = []
+    deep_steps: dict[str, str] = {}
+    for item in args.deep_step:
+        step_id, separator, reason = item.partition("=")
+        if (not separator or not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", step_id)
+                or not reason.strip() or step_id in deep_steps):
+            raise EvoError("--deep-step requires a unique STEP_ID=reason")
+        deep_steps[step_id] = reason
 
     def expand(
         skill: Skill, supplied: dict[str, Any], prefix: str,
@@ -2760,13 +2830,15 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
                 # Its commands then need delegated execution, even without restrictions.
                 if executor == "current" and (delegated_scope or coordinator != args.adapter):
                     executor = coordinator
-                target.append({"id": full_id, "uses": child.name, "skill_path": str(child.path), "with": child_values, "application": command_application(context, child, args.profile, args.adapter, executor=executor, conversation_origin=args.conversation_origin), "handoff": resolved_handoff(child, recipe=True)})
+                target.append({"id": full_id, "uses": child.name, "skill_path": str(child.path), "with": child_values, "application": command_application(context, child, args.profile, args.adapter, executor=executor, conversation_origin=args.conversation_origin, model_escalation_reason=deep_steps.pop(full_id, None)), "handoff": resolved_handoff(child, recipe=True)})
                 if guards:
                     target[-1]["when"] = {"all": guards}
                 outputs[step["id"]] = step_output_reference(full_id)
         return resolve_value(skill.recipe["outputs"]["result"]["value"], values, outputs)
 
     result = expand(root, initial, "", [], args.adapter, False, plan)
+    if deep_steps:
+        raise EvoError("--deep-step names unknown command steps: " + ", ".join(sorted(deep_steps)))
     payload = {
         "version": PROTOCOL_VERSION,
         "recipe": root.name,
@@ -2931,6 +3003,8 @@ def parser() -> argparse.ArgumentParser:
                               help="plan a short-lived delegated conversation turn using the selected adapter")
     command_plan.add_argument("--ai-effort-profile", dest="profile",
                               help="optional: effort profile name; uses the project default when omitted")
+    command_plan.add_argument("--deep-reason",
+                              help="reason to use the deep model for an eligible command")
     command_plan.add_argument("--input", action="append", default=[], metavar="KEY=VALUE",
                               help="optional: command input; repeat for multiple values")
     command_plan.add_argument("--inputs-json-stdin", action="store_true",
@@ -2971,6 +3045,8 @@ def parser() -> argparse.ArgumentParser:
                       help="resolve every recipe command as a delegated conversation step")
     plan.add_argument("--ai-effort-profile", dest="profile",
                       help="optional: effort profile name; uses the project default when omitted")
+    plan.add_argument("--deep-step", action="append", default=[], metavar="STEP_ID=REASON",
+                      help="route one eligible command step to the deep model; repeat if needed")
     plan.add_argument("--input", action="append", default=[], metavar="KEY=VALUE",
                       help="optional: recipe input; repeat for multiple values")
     plan.set_defaults(func=cmd_recipe_plan)
