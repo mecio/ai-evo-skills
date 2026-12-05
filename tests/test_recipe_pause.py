@@ -1,11 +1,60 @@
 import json
+import io
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import patch
-from ai_evo_skills.conversation_skill_runner import execute_resolved_recipe
+from ai_evo_skills.conversation_skill_runner import _record_worklog_transition, execute_resolved_recipe
+from ai_evo_skills.cli import cmd_command_execute
 
 class RecipePauseTest(unittest.TestCase):
+    def test_conversation_command_records_mapped_worklog_without_delegation(self):
+        step = {'uses': 'project-save', 'application': {}}
+        output = io.StringIO()
+        context = SimpleNamespace(skill_roles={'save_worklog_output': 'project-save'})
+        with patch('ai_evo_skills.cli.sys.stdin', io.StringIO(json.dumps(step))), \
+             patch('ai_evo_skills.cli.validate_plan'), \
+             patch('ai_evo_skills.cli.validated_context', return_value=context), \
+             patch('ai_evo_skills.conversation_skill_runner._record_worklog_transition',
+                   return_value='saved') as record, redirect_stdout(output):
+            cmd_command_execute(SimpleNamespace(conversation_origin=True, timeout=30))
+        self.assertEqual('saved\n', output.getvalue())
+        record.assert_called_once_with({'status': 'ready', 'step': step}, 30)
+
+    def test_records_mapped_worklog_transition_on_host(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts = root / 'scripts'
+            scripts.mkdir()
+            recorder = scripts / 'record-worklog'
+            recorder.write_text('#!/usr/bin/env python3\nimport sys\nprint(sys.stdin.read())\n')
+            recorder.chmod(0o700)
+            context = SimpleNamespace(
+                project=root,
+                skill_roles={'save_worklog_output': 'project-save'},
+                registry={'project-save': object()},
+                capability_roles={'worklog_record': 'project.worklog-record'},
+                capabilities={'project.worklog-record': {
+                    'script': 'record-worklog', 'operation': 'record', 'arguments': True,
+                }},
+            )
+            transition = {'status': 'ready', 'step': {
+                'id': 'save_result', 'uses': 'project-save',
+                'application': {'working_directory': str(root), 'execution_policy': {
+                    'workspace': 'read-write', 'network': 'disabled',
+                    'capabilities': ['project.worklog-record'],
+                }},
+                'with': {'output': 'verified'},
+            }}
+            with patch('ai_evo_skills.cli.validated_context', return_value=context):
+                self.assertEqual(json.dumps(transition),
+                                 _record_worklog_transition(transition, 10))
+                transition['step']['application']['execution_policy']['capabilities'] = []
+                with self.assertRaisesRegex(RuntimeError, 'does not grant'):
+                    _record_worklog_transition(transition, 10)
+
     def test_external_runner_stops_before_checkpoint_and_preserves_reason(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory=Path(temporary)

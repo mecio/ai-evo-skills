@@ -37,6 +37,36 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
     return output
 
 
+def _record_worklog_transition(transition: dict[str, Any], timeout: float) -> str:
+    """Record an already resolved worklog step through its project capability."""
+    from .cli import catalog_capability_role, catalog_skill_role, validated_context
+
+    context = validated_context()
+    step = transition["step"]
+    if step.get("uses") != catalog_skill_role(context, "save_worklog_output"):
+        raise RuntimeError("worklog transition does not use the mapped save command")
+    capability = catalog_capability_role(context, "worklog_record")
+    policy = step.get("application", {}).get("execution_policy", {})
+    if (capability not in policy.get("capabilities", [])
+            or policy.get("workspace") != "read-write"
+            or policy.get("network") != "disabled"):
+        raise RuntimeError("worklog transition does not grant the mapped local capability")
+    definition = context.capabilities[capability]
+    if definition.get("operation") != "record" or not definition.get("arguments"):
+        raise RuntimeError("mapped worklog capability cannot record a transition")
+    script = context.project / "scripts" / definition["script"]
+    if not script.is_file() or not os.access(script, os.X_OK):
+        raise RuntimeError(f"mapped worklog script is missing or not executable: {script}")
+    result = subprocess.run([str(script), "record-from-transition"],
+                            input=json.dumps(transition, ensure_ascii=False),
+                            cwd=step["application"]["working_directory"],
+                            capture_output=True, text=True, timeout=timeout, check=False)
+    if result.returncode:
+        detail = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "unknown error"
+        raise RuntimeError(f"worklog transition failed: {detail[:500]}")
+    return result.stdout.strip()
+
+
 def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
                             directory: Path, timeout: float) -> str:
     """Advance a selected recipe in the host process, outside an AI tool sandbox."""
@@ -57,7 +87,13 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
         elif transition["status"] == "ready":
             step = transition["step"]
             try:
-                result = _execute_step(step, directory, index, timeout)
+                save_command = None
+                if "application" in step:
+                    from .cli import catalog_skill_role, validated_context
+                    save_command = catalog_skill_role(validated_context(), "save_worklog_output")
+                result = (_record_worklog_transition(transition, timeout)
+                          if save_command is not None and step.get("uses") == save_command
+                          else _execute_step(step, directory, index, timeout))
             except RuntimeError:
                 step_directory = directory / f'step-{index:03d}'
                 diagnostic = step_directory / 'diagnostic.json'
