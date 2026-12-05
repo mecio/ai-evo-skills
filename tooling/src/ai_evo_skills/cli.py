@@ -1709,6 +1709,21 @@ def resolved_handoff(skill: Skill, recipe: bool) -> dict[str, Any]:
     }
 
 
+def read_only_broker_argv(command: list[str], options: list[str], argv: list[str],
+                          scratch: Path) -> list[str]:
+    """Keep the project read-only while allowing Codex to write broker requests."""
+    prefix = [*command, *options]
+    if argv[:len(prefix)] != prefix:
+        raise EvoError("read-only broker command differs from its resolved plan")
+    sandbox_index = options.index("--sandbox") if "--sandbox" in options else -1
+    if sandbox_index < 0 or sandbox_index + 1 >= len(options) or options[sandbox_index + 1] != "read-only":
+        raise EvoError("read-only broker requires the declared sandbox")
+    broker_options = list(options)
+    broker_options[sandbox_index + 1] = "workspace-write"
+    return [*command, *broker_options, "-C", str(scratch),
+            "--skip-git-repo-check", *argv[len(prefix):]]
+
+
 def cmd_command_execute(args: argparse.Namespace) -> None:
     """Consume a trusted local plan without reading or planning the catalog again."""
     try:
@@ -1767,6 +1782,12 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             "project, Git or GitHub operation. Direct Git metadata writes and direct network commands "
             "are unavailable in this worker."
         )
+        if application["execution_policy"]["workspace"] == "read-only":
+            envelope["instructions"].append(
+                "The Codex startup directory is a private broker scratch directory. Change to the resolved "
+                "plan working_directory before inspecting the project or invoking a capability. The project "
+                "checkout remains read-only; use the scratch directory only for broker requests."
+            )
         envelope["instructions"].extend(application["policy_instructions"])
     if application.get("broker_recipe_execute"):
         envelope["instructions"].append(
@@ -1950,6 +1971,13 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
                                    capability_roles=context.capability_roles) as broker:
             environment["AI_EVO_CAPABILITY_DIRECTORY"] = str(broker.directory)
             environment["AI_EVO_CAPABILITY_TIMEOUT_SECONDS"] = str(args.timeout + 30)
+            if application["execution_policy"]["workspace"] == "read-only":
+                # Codex's read-only sandbox also blocks broker request files and Unix sockets.
+                # Make only the private scratch directory the writable workspace; the assigned
+                # project checkout stays outside it and therefore remains read-only.
+                if extra_worktree is not None or delivery != "stdin":
+                    raise EvoError("read-only broker requires an isolated Codex scratch workspace")
+                argv = read_only_broker_argv(command, options, argv, broker.directory)
             status = runner(argv, cwd=directory, env=environment,
                             prompt=prompt if delivery == "stdin" else None,
                             timeout=args.timeout, **extra)

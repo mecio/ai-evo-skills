@@ -8,12 +8,25 @@ import tempfile
 import unittest
 
 from ai_evo_skills.codex_capability_broker import CodexCapabilityBroker
+from ai_evo_skills.cli import EvoError, read_only_broker_argv
 
 
 CLIENT = Path(__file__).resolve().parents[1] / "bin/ai-evo-capability"
 
 
 class CodexCapabilityBrokerTest(unittest.TestCase):
+    def test_read_only_broker_uses_scratch_as_only_codex_workspace(self) -> None:
+        command = ["codex", "exec"]
+        options = ["--sandbox", "read-only", "--ignore-user-config"]
+        result = read_only_broker_argv(command, options, [*command, *options],
+                                       Path("/tmp/private-broker"))
+        self.assertEqual(["codex", "exec", "--sandbox", "workspace-write",
+                          "--ignore-user-config", "-C", "/tmp/private-broker",
+                          "--skip-git-repo-check"], result)
+        with self.assertRaises(EvoError):
+            read_only_broker_argv(command, options, [*command, "--sandbox", "workspace-write"],
+                                  Path("/tmp/private-broker"))
+
     def test_project_capability_runs_only_in_assigned_worktree(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
