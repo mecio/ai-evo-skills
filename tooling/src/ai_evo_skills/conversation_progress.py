@@ -237,6 +237,8 @@ def station_progress(issue_root: Path, issue: int, language: str,
     skipped = set()
     if 0 not in completed and ((current is not None and current > 0) or any(stage > 0 for stage in completed)):
         skipped.add(0)  # Existing issue: no pre-issue design session.
+    if 1 not in completed and 2 in completed:
+        skipped.add(1)  # A sufficiently defined existing issue starts at analysis.
     if mode == "single":
         skipped.add(6)  # Stage 06 prepares or verifies an epic stack.
     applicable = [stage for stage in range(target + 1) if stage not in skipped]

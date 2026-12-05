@@ -486,6 +486,34 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("[██░░░░░] 2/7 (29%)", station_progress(issue, 42, "it"))
         self.assertIn("[██░░░░░] 2/7 (30%)", station_progress(issue, 42, "it", validation))
 
+    def test_station_progress_skips_refinement_when_analysis_started_existing_issue(self) -> None:
+        issue = self.root / "issue-42"
+        run = issue / "supervisor/runs/run-001"
+        run.mkdir(parents=True)
+        (issue / "supervisor/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "current_assignment": "run-001",
+            "status": "completed", "profile": "supervised-draft-prs"}))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-001",
+            "status": "completed", "profile": "supervised-draft-prs"}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-001", "status": "completed"}))
+        attempt = issue / "attempt-01"
+        for stage, name in ((2, "analyze"), (3, "breakdown"), (4, "implement"),
+                            (5, "review"), (7, "push"), (8, "submit")):
+            session = attempt / f"{stage:02d}-{name}-attempt-01"
+            session.mkdir(parents=True)
+            (session / "session.json").write_text(json.dumps({
+                "schema_version": 1, "session_name": f"issue-42/attempt-01/{session.name}",
+                "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
+            if stage == 3:
+                (session / "issue-42-breakdown.json").write_text(json.dumps({
+                    "schema_version": 1, "mode": "single"}))
+        progress = station_progress(issue, 42, "it")
+        self.assertIn("[██████] 6/6 (100%)", progress)
+        self.assertIn("01·", progress)
+        self.assertIn("08✓", progress)
+
     def test_workflow_status_explains_interrupted_supervisor_and_timeout(self) -> None:
         issue_root = self.root / "issue-42"
         activity = issue_root / "activity/events.jsonl"
