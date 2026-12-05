@@ -16,7 +16,7 @@ def command(arguments):
         return ["gh", "issue", "view", arguments[1], "--json",
                 "number,url,state,title,body,comments,labels,milestone,assignees"]
     if (len(arguments) == 2 and arguments[0] == "pr-list"
-            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", arguments[1])
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/#-]{0,199}", arguments[1])
             and ".." not in arguments[1] and "//" not in arguments[1]):
         return ["gh", "pr", "list", "--head", arguments[1], "--state", "open", "--json",
                 "number,url,headRefName,headRefOid,baseRefName,isDraft,title,body"]

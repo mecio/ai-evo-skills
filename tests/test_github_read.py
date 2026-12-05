@@ -30,6 +30,9 @@ class GitHubReadTest(unittest.TestCase):
         self.assertEqual(["gh", "pr", "list", "--head", "feature/example", "--state", "open", "--json",
                           "number,url,headRefName,headRefOid,baseRefName,isDraft,title,body"],
                          command(["pr-list", "feature/example"]))
+        self.assertEqual(["gh", "pr", "list", "--head", "feature/18.19_#12908", "--state", "open", "--json",
+                          "number,url,headRefName,headRefOid,baseRefName,isDraft,title,body"],
+                         command(["pr-list", "feature/18.19_#12908"]))
         for args in ([], ["api"], ["auth-status", "--show-token"], ["issue-view", "0"],
                      ["issue-view", "-1"], ["issue-view", "1;touch marker"],
                      ["issue-view", "1", "--web"], ["repo-view", "--repo", "other/repo"],
