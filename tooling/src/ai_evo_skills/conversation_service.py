@@ -266,6 +266,15 @@ class ConversationService:
         )
 
     @staticmethod
+    def _submit_actions(decision_id: str, language: str) -> tuple[dict[str, str], ...]:
+        return (
+            {"label": "Autorizza submit PR draft" if language == "it" else "Authorize draft PR submit",
+             "command": f"!choose {decision_id} authorize"},
+            {"label": "Non autorizzare" if language == "it" else "Do not authorize",
+             "command": f"!choose {decision_id} decline"},
+        )
+
+    @staticmethod
     def _last_supervisor_pause(store: IssueConversationStore) -> dict[str, Any] | None:
         """Read the latest released supervisor pause as an advisory, never as effect authority."""
         root = store.issue_root / "supervisor"
@@ -1235,7 +1244,22 @@ class ConversationService:
                         waiting_for_input = True
                         label = "Blocco: mancano" if message.language == "it" else "Blocked: missing"
                         summary += f" {label} {', '.join(str(item) for item in missing)}."
-                        summary += "\n\n" + self._input_hint([str(item) for item in missing], message.language)
+                        if (missing == ["submit_authorized"]
+                                and pending_input.get("profile") == "supervised-draft-prs"):
+                            decision_id = pending_input.get("decision_id")
+                            if (isinstance(decision_id, str)
+                                    and pending_input.get("attempt") == _attempt(store.issue_root)):
+                                summary += (f"\n\nIssue #{binding.issue}, {pending_input['attempt']}: "
+                                            "autorizzi l'avvio della recipe 08 per le PR draft? "
+                                            f"Rispondi con `!choose {decision_id} authorize` oppure "
+                                            f"`!choose {decision_id} decline`.")
+                                if (message.channel.adapter == "discord" and is_assignee
+                                        and owner == message.channel.channel_key):
+                                    status_actions = self._submit_actions(decision_id, message.language)
+                            else:
+                                summary += "\n\nUsa `!run supervised-draft-prs` per ricevere una nuova richiesta di autorizzazione."
+                        else:
+                            summary += "\n\n" + self._input_hint([str(item) for item in missing], message.language)
                         if (missing == ["workspace_mode"] and message.channel.adapter == "discord"
                                 and is_assignee and owner == message.channel.channel_key
                                 and isinstance(pending_input.get("decision_id"), str)):
@@ -1355,6 +1379,33 @@ class ConversationService:
         if command and command.name in {"choose", "discuss-choice"}:
             pending_input = store.get_pending()
             question_id = command.argument.split(" ", 1)[0] if command.argument else ""
+            if (isinstance(pending_input, dict) and pending_input.get("kind") == "supervisor_input"
+                    and pending_input.get("profile") == "supervised-draft-prs"
+                    and pending_input.get("missing_inputs") == ["submit_authorized"]
+                    and pending_input.get("decision_id") == question_id):
+                if pending_input.get("attempt") != _attempt(store.issue_root):
+                    return self._reply(message, "error", "Questa autorizzazione non riguarda più l'attempt corrente.")
+                if command.name == "discuss-choice":
+                    return self._reply(message, "error", "Scegli Autorizza o Non autorizzare.")
+                option_id = command.argument.split(" ", 1)[1]
+                if option_id == "decline":
+                    store.set_pending(None)
+                    return self._reply(message, "command_result",
+                                       "Submit delle PR draft non autorizzato; il workflow resta in pausa.")
+                if option_id != "authorize":
+                    return self._reply(message, "error", "Opzione non valida per la domanda corrente.")
+                instructions = json.dumps({
+                    "pending_question": f"Issue #{binding.issue}, {pending_input['attempt']}: authorize draft PR submit",
+                    "selected_option": {"id": "authorize", "label": "Authorize draft PR submit",
+                                        "description": "Start recipe 08; each remote PR write keeps its own gate."},
+                    "authenticated_developer_id": developer.developer_id,
+                    "scope": "Only the current issue and attempt; verify the fresh report before recipe 08. "
+                             "This choice does not approve any individual remote PR effect.",
+                }, ensure_ascii=False)
+                return self._supervise(store, binding, message, developer.developer_id,
+                                       "supervised-draft-prs", {"submit_authorized": "true"},
+                                       requested_action="authorize-submit",
+                                       developer_instructions=instructions)
             if (isinstance(pending_input, dict) and pending_input.get("kind") == "supervisor_input"
                     and pending_input.get("missing_inputs") == ["workspace_mode"]
                     and pending_input.get("decision_id") == question_id):
@@ -2117,18 +2168,29 @@ class ConversationService:
             if not isinstance(missing, list) or not missing or any(not isinstance(item, str) for item in missing):
                 raise ConversationError("supervisor returned invalid missing inputs")
             store.set_supervisor_notice("", waiting=False)
-            decision_id = uuid.uuid4().hex[:16] if missing == ["workspace_mode"] else None
+            submit_choice = missing == ["submit_authorized"] and profile == "supervised-draft-prs"
+            decision_id = uuid.uuid4().hex[:16] if missing == ["workspace_mode"] or submit_choice else None
             store.set_pending({"schema_version": 1, "issue": binding.issue, "kind": "supervisor_input",
                                "profile": profile, "missing_inputs": missing,
                                "question_at": datetime.now(timezone.utc).isoformat(),
+                               **({"attempt": _attempt(store.issue_root)} if submit_choice else {}),
                                **({"decision_id": decision_id} if decision_id else {})})
             hint = self._input_hint(missing, message.language)
             if missing == ["workspace_mode"]:
                 text = hint + "\n\n" + reason
+            elif submit_choice:
+                attempt = _attempt(store.issue_root)
+                text = (f"Issue #{binding.issue}, {attempt}: autorizzi l'avvio della recipe 08 per "
+                        "creare o aggiornare PR draft? Ogni scrittura remota richiederà la propria "
+                        f"conferma.\n\n{reason}\n\nRiferimento: {decision_id}. "
+                        f"Rispondi con `!choose {decision_id} authorize` oppure "
+                        f"`!choose {decision_id} decline`.")
             else:
                 text = f"{reason}\n\nDati richiesti: {', '.join(missing)}.\n\n" + hint
             actions = (self._workspace_actions(decision_id, message.language)
-                       if decision_id and message.channel.adapter == "discord" else ())
+                       if missing == ["workspace_mode"] and message.channel.adapter == "discord" else
+                       self._submit_actions(decision_id, message.language)
+                       if submit_choice and message.channel.adapter == "discord" else ())
             return self._reply(message, "input_request", text, actions=actions)
         if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs",
                           "completed-branch-only", "handoff-required", "blocked",

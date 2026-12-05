@@ -1047,6 +1047,48 @@ class ConversationCoreTest(unittest.TestCase):
             self.assertEqual("error", stale.kind)
             self.assertIn("non è più attiva", stale.text)
 
+    def test_submit_pause_offers_scoped_discord_choice(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        request = InboundMessage(channel, "request", "alice", "!run supervised-draft-prs",
+                                 NOW.isoformat(), language="it")
+        with patch.object(service, "_run", return_value={
+                "issue": 42, "profile": "supervised-draft-prs", "status": "input-required",
+                "reason": "Serve autorizzazione per la recipe 08.",
+                "missing_inputs": ["submit_authorized"]}):
+            reply = service._supervise(self.store, binding, request, "alice", "supervised-draft-prs")
+        self.assertEqual("input_request", reply.kind)
+        self.assertEqual(2, len(reply.actions))
+        self.assertIn("Issue #42, attempt-01", reply.text)
+        self.assertIn("Riferimento:", reply.text)
+        pending = self.store.get_pending()
+        self.assertEqual("attempt-01", pending["attempt"])
+        metadata = {"repository": "owner/repo", "assignees": ["alice"]}
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        status = service._handle_authorized(
+            self.store, binding,
+            InboundMessage(channel, "status", "alice", "/status", NOW.isoformat(), language="it"),
+            metadata, identities, developer)
+        self.assertIn(f"!choose {pending['decision_id']} authorize", status.text)
+        self.assertEqual(2, len(status.actions))
+        choice = InboundMessage(channel, "choice", "alice", discord_command_text(reply.actions[0]["command"]),
+                                (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(), language="it")
+        with patch.object(service, "_supervise", return_value="resumed") as resume:
+            result = service._handle_authorized(self.store, binding, choice, metadata, identities, developer)
+            self.assertEqual("resumed", result, getattr(result, "text", ""))
+        self.assertEqual({"submit_authorized": "true"}, resume.call_args.args[-1])
+        self.assertEqual("authorize-submit", resume.call_args.kwargs["requested_action"])
+        (self.root / "issue-42" / "attempt-02").mkdir()
+        stale = service._handle_authorized(self.store, binding, choice, metadata, identities, developer)
+        self.assertEqual("error", stale.kind)
+        self.assertIn("attempt", stale.text)
+
     def test_questions_are_purple_without_turning_handoffs_into_pending_inputs(self):
         from unittest.mock import Mock
         service = ConversationService(self.root, self.root / "identities.json",
