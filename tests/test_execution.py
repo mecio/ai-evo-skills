@@ -8,10 +8,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 import yaml
 import test_cli as fixtures
 from ai_evo_skills.activity import make_context
+from ai_evo_skills.cli import EvoError, review_worktree_directory
 
 
 class ExecutionTest(unittest.TestCase):
@@ -19,6 +21,37 @@ class ExecutionTest(unittest.TestCase):
     initialize = fixtures.CliIntegrationTest.initialize
     add_command = fixtures.CliIntegrationTest.add_command
     run_cli = fixtures.CliIntegrationTest.run_cli
+
+    def test_mapped_review_runs_in_verified_issue_worktree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            coordinator = Path(temporary) / "coordinator"
+            subprocess.run(["git", "init", "-q", "-b", "main", str(coordinator)], check=True)
+            for key, value in (("user.name", "Fixture"), ("user.email", "fixture@example.invalid")):
+                subprocess.run(["git", "-C", str(coordinator), "config", key, value], check=True)
+            (coordinator / "file.txt").write_text("base\n")
+            subprocess.run(["git", "-C", str(coordinator), "add", "file.txt"], check=True)
+            subprocess.run(["git", "-C", str(coordinator), "commit", "-qm", "base"], check=True)
+            assigned = coordinator / ".sub-worktrees/issues/issue-42/attempt-01"
+            assigned.parent.mkdir(parents=True)
+            subprocess.run(["git", "-C", str(coordinator), "worktree", "add", "-q", "-b",
+                            "issue-42", str(assigned), "main"], check=True)
+            context = SimpleNamespace(skill_roles={"review_issue": "abc-review",
+                                                   "verify_review": "abc-verify-review",
+                                                   "verify_stacked_branch": "abc-verify-branch"},
+                                      registry={"abc-review": object(), "abc-verify-review": object(),
+                                                "abc-verify-branch": object()})
+            step = {"uses": "abc-review", "with": {"working_directory": str(assigned)}}
+            self.assertEqual(str(assigned), review_worktree_directory(context, step, str(coordinator)))
+            step["uses"] = "abc-verify-review"
+            self.assertEqual(str(assigned), review_worktree_directory(context, step, str(coordinator)))
+            step["uses"] = "abc-verify-branch"
+            self.assertEqual(str(assigned), review_worktree_directory(context, step, str(coordinator)))
+            step["with"]["working_directory"] = temporary
+            with self.assertRaisesRegex(EvoError, "worktree root"):
+                review_worktree_directory(context, step, str(coordinator))
+            del context.registry["abc-review"]
+            with self.assertRaisesRegex(EvoError, "missing catalog skill"):
+                review_worktree_directory(context, step, str(coordinator))
 
     def command_plan(self, root):
         result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')

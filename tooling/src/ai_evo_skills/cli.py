@@ -135,6 +135,34 @@ def catalog_skill_role(context: Context, role: str) -> str:
     return name
 
 
+def review_worktree_directory(context: Context, step: dict[str, Any], directory: str) -> str:
+    """Use the verified target worktree for mapped read-only review commands."""
+    roles = context.skill_roles or {}
+    review_roles = ("review_issue", "verify_review", "verify_stacked_branch")
+    if not (set(review_roles) & roles.keys()):
+        return directory
+    review_names = {catalog_skill_role(context, role) for role in review_roles}
+    if step.get("uses") not in review_names:
+        return directory
+    requested = step.get("with", {}).get("working_directory")
+    if not isinstance(requested, str) or not Path(requested).is_absolute():
+        raise EvoError("review working_directory must be an absolute Git worktree root")
+    target = Path(requested).resolve(strict=True)
+    coordinator = Path(directory).resolve(strict=True)
+    for path in (coordinator, target):
+        root = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+                              capture_output=True, text=True, check=False)
+        if root.returncode or Path(root.stdout.strip()).resolve() != path:
+            raise EvoError("review working_directory is not a Git worktree root")
+    commons = [subprocess.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute",
+                               "--git-common-dir"], capture_output=True, text=True, check=False)
+               for path in (coordinator, target)]
+    if (any(result.returncode for result in commons)
+            or Path(commons[0].stdout.strip()).resolve() != Path(commons[1].stdout.strip()).resolve()):
+        raise EvoError("review working_directory does not belong to the coordinator repository")
+    return str(target)
+
+
 def catalog_capability_role(context: Context, role: str) -> str:
     name = (context.capability_roles or {}).get(role)
     if not name:
@@ -1691,6 +1719,10 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
     application = step["application"]
     command, options = application["command"], application["cli_arguments"]
     directory, delivery = application["working_directory"], application["prompt_delivery"]
+    if (step.get("uses") and step.get("with", {}).get("working_directory")
+            and application.get("execution_policy", {}).get("workspace") == "read-only"):
+        directory = review_worktree_directory(validated_context(), step, directory)
+        application["working_directory"] = directory
     argv = [*command, *options]
     if args.resume_session:
         session = application.get("session", {})
