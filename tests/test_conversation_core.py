@@ -1875,6 +1875,18 @@ class ConversationCoreTest(unittest.TestCase):
                                                     parent_id="22222222222222222",
                                                     guild_id="11111111111111111", bot_user_id="66666666666666666"))
 
+    def test_discord_pin_notification_is_ignored_but_reply_is_processed(self) -> None:
+        raw = {"guild_id": "11111111111111111", "channel_id": "33333333333333333",
+               "id": "44444444444444444", "author": {"id": "55555555555555555", "bot": False},
+               "content": "", "timestamp": "2026-11-30T12:00:00Z"}
+        options = {"parent_id": "22222222222222222", "guild_id": raw["guild_id"],
+                   "bot_user_id": "66666666666666666"}
+
+        self.assertIsNone(normalize_discord_message({**raw, "type": 6}, **options))
+        self.assertIsNone(normalize_discord_message({**raw, "type": 21}, **options))
+        reply = normalize_discord_message({**raw, "type": 19, "content": "!status"}, **options)
+        self.assertEqual("/status", reply.text)
+
     def test_remote_effect_confirmation_is_single_use_and_scoped(self) -> None:
         (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({
             "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice-gh"]}))
@@ -2546,6 +2558,34 @@ else:
         self.assertEqual(2, service.queue_snapshots[-1]["total"])
         self.assertEqual(later["id"], self.store.inbound_cursor("discord", thread))
         self.assertEqual([], bridge.recover())
+
+    def test_gateway_skips_pinned_message_event_and_advances_cursor(self) -> None:
+        parent, thread, guild = ("22222222222222222", "33333333333333333", "11111111111111111")
+        (self.root / "issue-42/discord").mkdir()
+        (self.root / "issue-42/discord/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "thread": {
+                "id": thread, "channel_id": parent, "name": "issue-42",
+                "archived": False, "locked": False, "confirmed_at": NOW.isoformat()}}))
+
+        class Rest:
+            @staticmethod
+            def get_thread(channel):
+                return {"id": channel, "parent_id": parent, "archived": False, "locked": False}
+
+        class Service:
+            @staticmethod
+            def handle(*_args, **_kwargs):
+                raise AssertionError("a pin notification must not reach the conversation")
+
+        bridge = DiscordGatewayBridge(self.root, parent, guild, Rest(), Service())
+        bridge.bot_user_id = "66666666666666666"
+        pin = {"guild_id": guild, "channel_id": thread, "id": "44444444444444444",
+               "author": {"id": "55555555555555555", "bot": False}, "type": 6,
+               "content": "", "timestamp": NOW.isoformat()}
+
+        bridge.process_raw(pin)
+
+        self.assertEqual(pin["id"], self.store.inbound_cursor("discord", thread))
 
     def test_gateway_distinguishes_unknown_commands_from_catalog_skills(self) -> None:
         from types import SimpleNamespace

@@ -45,9 +45,16 @@ def _discord_command_display(content: str) -> str:
     return _DISPLAY_COMMAND.sub(r"!\1", content)
 
 
+def is_user_message(raw: dict[str, Any]) -> bool:
+    # Discord attributes pin notifications to the user who triggered them.
+    return raw.get("type", 0) in (0, 19)  # DEFAULT and REPLY
+
+
 def normalize_discord_message(raw: dict[str, Any], *, parent_id: str, guild_id: str,
                               bot_user_id: str, allow_parent: bool = False) -> InboundMessage | None:
     if not isinstance(raw, dict) or raw.get("guild_id") != guild_id:
+        return None
+    if not is_user_message(raw):
         return None
     if raw.get("channel_id") == parent_id and not allow_parent:
         return None

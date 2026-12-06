@@ -15,7 +15,7 @@ from .conversation_skill_catalog import project_skill_names
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_channel import (DiscordConversationSink, PROJECT_TOOLBAR_COMMANDS, ISSUE_TOOLBAR_COMMANDS,
-                              discord_command_text, normalize_discord_message)
+                              discord_command_text, is_user_message, normalize_discord_message)
 from .discord_client import DiscordClientError, DiscordRestClient
 from .discord_publisher import PublisherError, StateError, load_state
 from .worklog_paths import discover_issue_worklogs
@@ -571,11 +571,14 @@ class DiscordGatewayBridge:
                 "channel_id": str(channel.id),
                 "id": str(message.id),
                 "author": {"id": str(message.author.id), "bot": message.author.bot},
+                "type": message.type.value,
                 "content": message.content,
                 "timestamp": message.created_at.isoformat(),
                 "attachments": [{"id": str(item.id)} for item in message.attachments],
                 "webhook_id": str(message.webhook_id) if message.webhook_id else None,
             }
+            if not is_user_message(raw):
+                return
             command_text = discord_command_text(message.content)
             if raw["channel_id"] == getattr(getattr(self.service, "config", None), "project_thread_id", None):
                 if _assigned_issues_request(command_text.strip()):
