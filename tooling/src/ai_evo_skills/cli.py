@@ -1861,23 +1861,45 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             f"Write user-facing response prose in {name}. Preserve structured keys, identifiers, and quoted source text.")
     output_adapter = step["with"].get("output_adapter")
     if output_adapter == "discord":
-        envelope["instructions"].append(
-            "The user receives this result in a Discord issue thread. For a discrete decision supported by the "
-            "supervisor output contract, return decision_request with explicit options so the user can choose "
-            "in Discord. Keep decision_request.question to one short question under 1000 characters; put each "
-            "choice and its consequences in its option label and description (at most 80 and 300 characters). "
-            "A recorded selected_option is already the developer's decision: apply it within the authorized "
-            "scope instead of asking the same question again. Do not direct the user to a local terminal for "
-            "that decision. Keep terminal commands only when the workflow has no supported Discord action, "
-            "and explain the actual blocker.")
+        schema = application.get("output_contract", {}).get("schema", {})
+        properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
+        if "clarification_request" in properties:
+            envelope["instructions"].append(
+                "The user receives this result in a Discord issue thread. When asking the developer to choose "
+                "between 2 to 4 defined paths, return status=clarification-required and clarification_request "
+                "with question and options: [{id, label, description}, ...]. The bridge renders those options "
+                "as buttons and adds a Discuss button. This includes confirmation plus a defined alternative, "
+                "such as Confirm and Change assignment. Explain consequences and any details still needed in "
+                "the descriptions; ask for "
+                "those details after the click. Keep response to brief context, without repeating the choices. "
+                "A selected_option in developer_message selects only a discussion path; it does not authorize "
+                "work. For an open question without defined paths, omit clarification_request. When the answer "
+                "gives a supported next step, include next_actions: use run_menu when telling the developer to "
+                "start or resume the issue workflow, or status/plan_info when those views are relevant. The "
+                "run_menu button opens the implementation-mode menu; it does not start work by itself.")
+        elif "decision_request" in properties:
+            envelope["instructions"].append(
+                "The user receives this result in a Discord issue thread. For a discrete decision supported by the "
+                "supervisor output contract, return status=handoff-required and a decision_request object with "
+                "question and options: [{id, label, description}, ...] (2 to 4 distinct options). The bridge renders "
+                "the options as Discord buttons. Keep the question under 1000 characters, each label under 80 and "
+                "each description under 300; explain the consequence and any details still needed in the description. "
+                "Use this even when selecting a path requires a later free-text answer; ask for those details after "
+                "the selection. For a truly open question without defined choices, use the normal input request. "
+                "A recorded selected_option is already the developer's decision: apply it within the authorized "
+                "scope instead of asking the same question again. Do not direct the user to a local terminal for "
+                "that decision. Keep terminal commands only when the workflow has no supported Discord action, "
+                "and explain the actual blocker.")
     elif output_adapter == "cli":
         envelope["instructions"].append(
             "The user receives this result in an interactive CLI session. Use CLI syntax for follow-up actions.")
     if args.conversation_origin:
         envelope["instructions"].append(
             "Format user-facing questions in response/reason as readable Markdown inside the existing JSON string fields. "
-            "When developer input or a decision is needed, start with a short bold question, then a blank line "
-            "and a bullet list of the actual available choices, one per line. Explain the consequence of each choice. "
+            "When a structured clarification_request or decision_request is supported, put the question and "
+            "actual choices there, keeping response/reason for context and evidence. Otherwise, when developer "
+            "input or a decision is needed, start with a short bold question, then a blank line and a bullet "
+            "list of the actual available choices, one per line. Explain the consequence of each choice. "
             "Follow with a separate short context paragraph; keep paths in backticks and execution details separate. "
             "State exactly how to reply only when the supported input contract is known; use literal accepted values "
             "and do not invent numeric shortcuts, inputs, defaults, approvals or automatic resume guarantees. "

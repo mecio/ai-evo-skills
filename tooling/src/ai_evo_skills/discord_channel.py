@@ -11,7 +11,7 @@ from .discord_client import DiscordRestClient
 from .conversation_help import COMMAND_HELP
 
 
-_COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "discuss-choice"))
+_COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "clarify", "discuss-choice"))
 _COMMAND = re.compile(rf"^!\s*({_COMMAND_NAMES})(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
 PROJECT_TOOLBAR_COMMANDS = frozenset({
@@ -136,7 +136,7 @@ class DiscordConversationSink:
                 if (not isinstance(label, str) or not 1 <= len(label) <= 80
                         or not isinstance(command, str) or not (
                             re.fullmatch(
-                                r"!(?:choose [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
+                                r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16})",
                                 command) or re.fullmatch(
                                 r"!revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?",
                                 command) or re.fullmatch(r"!approve-plan [0-9a-f]{64}", command)

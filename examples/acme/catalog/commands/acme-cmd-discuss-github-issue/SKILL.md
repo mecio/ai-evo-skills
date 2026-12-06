@@ -36,10 +36,31 @@ observed facts from proposals. For a question that cannot be answered from local
 `clarification-required`. For work outside this repository or issue, return `out-of-project` or `out-of-issue`.
 For a request to change code or run a workflow, return `action-proposed` with a concrete next step in `response`;
 do not execute the change or claim it occurred. Return `answered` for informational replies.
+When discussing a recorded analysis or breakdown, read its worklog artifact before naming controllers or
+proposing layers. Compare the developer's proposed scope with that artifact and identify any additions or
+omissions. If the artifact is inaccessible, say so and avoid inventing its contents. Do not ask again for a
+breakdown choice that the conversation already records; identify only the unresolved conflict or detail.
 
 ## Expected output
 
 Return only JSON matching [the output schema](references/output.schema.json), with a nonempty `response`.
+
+When `clarification-required` asks the developer to choose between 2–4 defined paths, add a `clarification_request` object. The bridge turns its options into Discord buttons. For example:
+
+```json
+"clarification_request": {
+  "question": "How should the issue be broken down?",
+  "options": [
+    {"id": "layers", "label": "Layer stack", "description": "Choose layers and specify their order in the next answer."},
+    {"id": "subset", "label": "Controller subset", "description": "Choose which controllers remain in this issue in the next answer."},
+    {"id": "other", "label": "Other criterion", "description": "Describe your preferred breakdown in the next answer."}
+  ]
+}
+```
+
+Use distinct IDs, a question under 1000 characters, labels under 80 and descriptions under 300. A click records only the selected path; ask for any still missing details afterward. This also applies to a confirmation with a defined alternative: for example, use `Confermo` and `Cambio assegnazione` when the second path asks which controllers to move. The bridge adds a separate `Parliamone` button to explain the options without choosing. Keep `response` to context and evidence; put the question and choices in `clarification_request`. For an open question without defined paths, leave `clarification_request` out and accept a written answer.
+
+When an answer gives the developer a supported next step, add `next_actions` with one or more of `run_menu`, `status`, and `plan_info`. In particular, if the answer says to explicitly start or resume the issue workflow, include `run_menu`. The bridge shows an **Avvia workflow** button; it opens the existing implementation-mode menu and does not start a profile by itself. Use `status` and `plan_info` only when those commands are relevant to the answer. Do not invent actions or use these buttons as authorization for work.
 
 ## Constraints
 

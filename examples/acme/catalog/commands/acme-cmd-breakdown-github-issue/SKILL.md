@@ -23,11 +23,13 @@ execution-policy:
 inputs:
   issue_analysis: { required: true, description: "Ready technical analysis of the main issue." }
   allowed_modes: { default: '["single","epic","stacked"]', description: "JSON array of modes allowed by the coordinator." }
+  developer_instructions: { default: "", description: "Developer's selected breakdown, if any; compare it with the analysis." }
 ```
 
 ## Procedure
 
 Receive the ready technical analysis. Interpret `allowed_modes` as a nonempty JSON array and choose only among its declared modes. If the necessary mode is excluded, stop instead of artificially degrading the plan. Evaluate cohesion, dependencies, change boundaries, verifiability, and delivery value. Return `mode: single` for unitary work. Suggest `stacked` when work is sequential in the same component and has no independent delivery value: `items` must contain at least two layers `L0`, `L1`, …, with objective, scope, criteria, and planned tests in each `body`, dependencies on earlier layers, and `existing_branch` when known; keep `remote_authorized` false. Suggest `epic` only when items have independent delivery value, ownership, or schedules; propose self-contained sub-issues in that case. Discuss one decision at a time and obtain approval of the list and order. For an epic, ask separately for remote authorization. Do not create issues or apply labels.
+If `developer_instructions` selects a breakdown, validate every item against the analysis and use that selection when valid. If it adds work outside the analysis, stop and identify the conflicting item; do not silently change the scope or revert to `single`. An already approved valid breakdown does not need the same choice asked again.
 
 ## Expected output
 

@@ -1376,9 +1376,35 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name == "clarify":
+            request = store.chat_clarification()
+            question_id, option_id = command.argument.split(" ", 1)
+            if not isinstance(request, dict) or request.get("id") != question_id:
+                return self._reply(message, "error", "Questa domanda non è più attiva.")
+            option = next((item for item in request["options"] if item["id"] == option_id), None)
+            if option is None:
+                return self._reply(message, "error", "Opzione non valida per la domanda corrente.")
+            selected = replace(message, text=json.dumps({
+                "pending_question": request["question"], "selected_option": option,
+                "scope": "This selects only a discussion path. Ask for missing details; do not start a workflow "
+                         "or treat this click as approval or authorization."
+            }, ensure_ascii=False))
+            return self._discuss(store, binding, selected, developer.developer_id,
+                                 metadata["repository"], may_operate=False)
         if command and command.name in {"choose", "discuss-choice"}:
             pending_input = store.get_pending()
             question_id = command.argument.split(" ", 1)[0] if command.argument else ""
+            if command.name == "discuss-choice":
+                chat_request = store.chat_clarification()
+                if isinstance(chat_request, dict) and chat_request.get("id") == question_id:
+                    discussion = replace(message, text=(
+                        "Spiega la domanda pendente e le conseguenze delle opzioni. "
+                        "Non scegliere e non eseguire operazioni.\n\n"
+                        + chat_request["question"] + "\n"
+                        + "\n".join(f"- {item['label']}: {item['description']}"
+                                    for item in chat_request["options"])))
+                    return self._discuss(store, binding, discussion, developer.developer_id,
+                                         metadata["repository"], may_operate=False, inquiry_only=True)
             if (isinstance(pending_input, dict) and pending_input.get("kind") == "supervisor_input"
                     and pending_input.get("profile") == "supervised-draft-prs"
                     and pending_input.get("missing_inputs") == ["submit_authorized"]
@@ -2154,6 +2180,7 @@ class ConversationService:
             inputs["input_overrides"] = json.dumps(overrides, ensure_ascii=False)
         if requested_action is not None:
             inputs["requested_action"] = requested_action
+        store.set_chat_clarification(None)
         phase_before = (self._recovery_phase(store)
                         if requested_action == "resume-interrupted-implementation" else None)
         value = self._run(store, message, actor, self.config.supervisor_command, inputs)
@@ -2308,6 +2335,34 @@ class ConversationService:
             raise ConversationError("invalid chat classification")
         if not isinstance(response, str) or not response.strip():
             raise ConversationError("chat command returned no response")
+        next_actions = value.get("next_actions")
+        if next_actions is not None and (
+                status not in {"answered", "action-proposed"}
+                or not isinstance(next_actions, list) or not 1 <= len(next_actions) <= 3
+                or any(not isinstance(item, str) or item not in {"run_menu", "status", "plan_info"}
+                       for item in next_actions)
+                or len(set(next_actions)) != len(next_actions)):
+            raise ConversationError("invalid chat next actions")
+        clarification = value.get("clarification_request")
+        if clarification is not None:
+            if (status != "clarification-required" or not isinstance(clarification, dict)
+                    or set(clarification) != {"question", "options"}
+                    or not isinstance(clarification["question"], str)
+                    or not 1 <= len(clarification["question"]) <= 1000
+                    or not isinstance(clarification["options"], list)
+                    or not 2 <= len(clarification["options"]) <= 4):
+                raise ConversationError("invalid chat clarification request")
+            ids: set[str] = set()
+            for option in clarification["options"]:
+                if (not isinstance(option, dict) or set(option) != {"id", "label", "description"}
+                        or not isinstance(option["id"], str)
+                        or re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", option["id"]) is None
+                        or option["id"] in ids
+                        or not isinstance(option["label"], str) or not 1 <= len(option["label"]) <= 80
+                        or not isinstance(option["description"], str)
+                        or not 1 <= len(option["description"]) <= 300):
+                    raise ConversationError("invalid chat clarification option")
+                ids.add(option["id"])
         if diagnostics is not None:
             notice = ("Contesto in conflitto: diagnosi in sola lettura; modifiche e workflow restano bloccati."
                       if message.language == "it" else
@@ -2316,6 +2371,21 @@ class ConversationService:
             return self._reply(message, kind, notice + "\n\n" + response[:63_000])
         if inquiry_only:
             return self._reply(message, "assistant_response", response[:64_000])
+        if clarification is not None:
+            clarification = {**clarification, "id": uuid.uuid4().hex[:16]}
+            store.set_chat_clarification(clarification)
+            question = clarification["question"] + "\n\n" + "\n".join(
+                f"- **{option['label']}** — {option['description']}"
+                for option in clarification["options"])
+            question += "\n\n" + response
+            actions = tuple({"label": option["label"],
+                             "command": f"!clarify {clarification['id']} {option['id']}"}
+                            for option in clarification["options"])
+            actions += ({"label": "Parliamone" if message.language == "it" else "Discuss",
+                         "command": f"!discuss-choice {clarification['id']}"},)
+            return self._reply(message, "input_request", question[:64_000],
+                               actions=actions if message.channel.adapter == "discord" else ())
+        store.set_chat_clarification(None)
         if status == "clarification-required":
             return self._reply(message, "input_request", response[:64_000])
         if status == "out-of-project":
@@ -2349,6 +2419,14 @@ class ConversationService:
                     and not references_another_issue(message.text, binding.issue)
                     and not references_another_repository(message.text, repository)
                     and clear_work_request(message.text)):
-                return self._supervise(store, binding, message, actor, profile)
+                return self._supervise(store, binding, message, actor, profile,
+                                       developer_instructions=message.text)
             response += "\nPer avviare il lavoro sulla issue usa /run con il profilo desiderato."
-        return self._reply(message, "assistant_response", response[:64_000])
+        labels = ({"run_menu": "Avvia workflow", "status": "Stato", "plan_info": "Piano"}
+                  if message.language == "it" else
+                  {"run_menu": "Start workflow", "status": "Status", "plan_info": "Plan"})
+        commands = {"run_menu": "!run", "status": "!status", "plan_info": "!plan-info"}
+        actions = tuple({"label": labels[item], "command": commands[item]}
+                        for item in next_actions or ())
+        return self._reply(message, "assistant_response", response[:64_000],
+                           actions=actions if may_operate and message.channel.adapter == "discord" else ())

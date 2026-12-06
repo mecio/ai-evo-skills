@@ -103,6 +103,11 @@ def parse_command(text: str) -> LocalCommand | None:
         if not re.fullmatch(r"[0-9a-f]{16} [a-z][a-z0-9_-]{0,31}", value):
             raise ConversationError("use /choose <question-id> <option-id>")
         return LocalCommand("choose", value)
+    if text.startswith("/clarify "):
+        value = text[9:]
+        if not re.fullmatch(r"[0-9a-f]{16} [a-z][a-z0-9_-]{0,31}", value):
+            raise ConversationError("use /clarify <question-id> <option-id>")
+        return LocalCommand("clarify", value)
     if text.startswith("/discuss-choice "):
         value = text[16:]
         if not re.fullmatch(r"[0-9a-f]{16}", value):

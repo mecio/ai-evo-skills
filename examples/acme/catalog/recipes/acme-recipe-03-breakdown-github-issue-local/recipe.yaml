@@ -5,13 +5,14 @@ inputs:
   issue: { required: true, description: "Main issue number." }
   issue_analysis: { required: true, description: "Ready technical analysis of the main issue." }
   allowed_modes: { default: '["single","stacked"]', description: "Allowed local modes; epic is excluded because it requires remote effects." }
+  developer_instructions: { default: "", description: "Developer's selected breakdown to validate against the analysis." }
   worklog_session_name: { required: true, description: "Canonical path for the phase 03 session." }
   worklog_session_input: { required: true, description: "Immutable JSON of functional inputs." }
 steps:
   - id: breakdown_issue
     uses: acme-cmd-breakdown-github-issue
     executor: "${{ inputs.command_executor }}"
-    with: { issue_analysis: "${{ inputs.issue_analysis }}", allowed_modes: "${{ inputs.allowed_modes }}" }
+    with: { issue_analysis: "${{ inputs.issue_analysis }}", allowed_modes: "${{ inputs.allowed_modes }}", developer_instructions: "${{ inputs.developer_instructions }}" }
   - id: checkpoint_breakdown
     uses: acme-cmd-save-worklog-output
     executor: claude

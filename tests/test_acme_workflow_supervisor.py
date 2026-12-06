@@ -14,6 +14,12 @@ EXAMPLE = ROOT / "examples/acme"
 SCRIPT = EXAMPLE / "scripts/acme-supervisor-github-issue-workflow"
 CONFIG_SCHEMA = json.loads((EXAMPLE / "supervisors/schemas/config.schema.json").read_text(encoding="utf-8"))
 PROFILE_SCHEMA = json.loads((EXAMPLE / "supervisors/schemas/profile.schema.json").read_text(encoding="utf-8"))
+SUPERVISOR_OUTPUT_SCHEMA = json.loads((
+    EXAMPLE / "catalog/commands/acme-cmd-supervise-github-issue-workflow/references/output.schema.json"
+).read_text(encoding="utf-8"))
+DISCUSSION_OUTPUT_SCHEMA = json.loads((
+    EXAMPLE / "catalog/commands/acme-cmd-discuss-github-issue/references/output.schema.json"
+).read_text(encoding="utf-8"))
 
 
 class AcmeWorkflowSupervisorTest(unittest.TestCase):
@@ -42,6 +48,59 @@ class AcmeWorkflowSupervisorTest(unittest.TestCase):
             validated = self.invoke("validate", "--profile", profile_name)
             self.assertEqual(0, validated.returncode, validated.stderr)
             self.assertEqual("valid", json.loads(validated.stdout)["status"])
+
+    def test_local_breakdown_passes_developer_selection_to_command(self) -> None:
+        import yaml
+
+        recipe = yaml.safe_load((EXAMPLE / "catalog/recipes/acme-recipe-03-breakdown-github-issue-local/recipe.yaml")
+                                .read_text(encoding="utf-8"))
+        step = next(item for item in recipe["steps"] if item["id"] == "breakdown_issue")
+        self.assertIn("developer_instructions", recipe["inputs"])
+        self.assertEqual("${{ inputs.developer_instructions }}", step["with"]["developer_instructions"])
+
+    def test_supervisor_output_schema_accepts_guided_handoff(self) -> None:
+        output = {
+            "schema_version": 1, "status": "handoff-required", "issue": 321,
+            "profile": "supervised-local", "reason": "Choose the breakdown scope",
+            "missing_inputs": [], "resume": {"issue": 321, "profile": "supervised-local"},
+            "summary": None, "daily_activity": None,
+            "decision_request": {
+                "question": "How should the issue be broken down?",
+                "options": [
+                    {"id": "layers", "label": "Layer stack", "description": "Specify each layer and its order next."},
+                    {"id": "subset", "label": "Controller subset", "description": "Specify the controllers next."},
+                    {"id": "other", "label": "Other", "description": "Describe a different breakdown next."},
+                ],
+            },
+        }
+        jsonschema.validate(output, SUPERVISOR_OUTPUT_SCHEMA)
+        output["decision_request"]["options"][0]["id"] = "Invalid ID"
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(output, SUPERVISOR_OUTPUT_SCHEMA)
+
+    def test_discussion_output_schema_accepts_button_template(self) -> None:
+        output = {
+            "status": "clarification-required", "response": "No changes recorded.",
+            "clarification_request": {
+                "question": "How should the issue be broken down?",
+                "options": [
+                    {"id": "layers", "label": "Layer stack", "description": "Specify each layer next."},
+                    {"id": "subset", "label": "Controller subset", "description": "Specify controllers next."},
+                ],
+            },
+        }
+        jsonschema.validate(output, DISCUSSION_OUTPUT_SCHEMA)
+        output["clarification_request"]["options"][0]["label"] = "x" * 81
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(output, DISCUSSION_OUTPUT_SCHEMA)
+
+    def test_discussion_output_schema_accepts_next_action_buttons(self) -> None:
+        output = {"status": "answered", "response": "Choose how to restart the workflow.",
+                  "next_actions": ["run_menu", "status"]}
+        jsonschema.validate(output, DISCUSSION_OUTPUT_SCHEMA)
+        output["next_actions"] = ["run_menu", "run_menu"]
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(output, DISCUSSION_OUTPUT_SCHEMA)
 
     def test_assignment_is_exclusive_and_resume_gets_new_run(self) -> None:
         first = self.invoke(

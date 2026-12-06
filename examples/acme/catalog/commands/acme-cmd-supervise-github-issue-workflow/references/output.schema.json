@@ -10,6 +10,29 @@
     "profile": {"type": "string", "minLength": 1},
     "reason": {"type": "string", "minLength": 1},
     "missing_inputs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "decision_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question", "options"],
+      "properties": {
+        "question": {"type": "string", "minLength": 1, "maxLength": 1000},
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "description"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
+              "label": {"type": "string", "minLength": 1, "maxLength": 80},
+              "description": {"type": "string", "minLength": 1, "maxLength": 300}
+            }
+          }
+        }
+      }
+    },
     "resume": {
       "type": ["object", "null"],
       "additionalProperties": false,

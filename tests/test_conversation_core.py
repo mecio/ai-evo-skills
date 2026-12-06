@@ -1185,6 +1185,133 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("error", stale.kind)
         self.assertIn("non è più attiva", stale.text)
 
+    def test_chat_clarification_buttons_select_a_read_only_path(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        self.store.initialize_owner("discord")
+        message = InboundMessage(channel, "chat-question", "alice", "Come scomponiamo la issue?",
+                                 NOW.isoformat(), language="it")
+        with patch.object(service, "_run", return_value={
+                "status": "clarification-required", "response": "Non ho registrato modifiche.",
+                "clarification_request": {"question": "Come ridefiniamo il perimetro?", "options": [
+                    {"id": "layers", "label": "Stack di layer", "description": "Indica layer e ordine dopo il clic."},
+                    {"id": "subset", "label": "Sottoinsieme", "description": "Indica i controller dopo il clic."},
+                    {"id": "other", "label": "Altro criterio", "description": "Descrivi il criterio dopo il clic."}]}}):
+            reply = service._discuss(self.store, binding, message, "alice", "owner/repo", may_operate=True)
+        self.assertEqual("input_request", reply.kind)
+        self.assertEqual(4, len(reply.actions))
+        self.assertEqual("Parliamone", reply.actions[-1]["label"])
+        self.assertIn("Come ridefiniamo", reply.text)
+        client = Mock()
+        client.find_message.return_value = None
+        client.send_message.return_value = "bot-message"
+        DiscordConversationSink(client).send(reply)
+        buttons = client.send_message.call_args.kwargs["components"][0]["components"]
+        self.assertEqual(4, len(buttons))
+        self.assertEqual("ai-evo:command:" + reply.actions[0]["command"], buttons[0]["custom_id"])
+        from ai_evo_skills.discord_gateway import _decision_interaction_raw
+        interaction = SimpleNamespace(
+            id="interaction-1",
+            data={"custom_id": buttons[0]["custom_id"]},
+            message=SimpleNamespace(author=SimpleNamespace(id="bot")),
+            channel=SimpleNamespace(id="thread", parent_id="parent"),
+            guild=SimpleNamespace(id="guild"),
+            user=SimpleNamespace(id="alice", bot=False), created_at=NOW)
+        raw = _decision_interaction_raw(interaction, parent_id="parent", bot_user_id="bot")
+        self.assertEqual(reply.actions[0]["command"], raw["content"])
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        discuss_choice = InboundMessage(channel, "chat-discuss", "alice",
+                                        discord_command_text(reply.actions[-1]["command"]),
+                                        NOW.isoformat(), language="it")
+        with patch.object(service, "_run", return_value={
+                "status": "answered", "response": "La prima opzione mantiene i layer proposti."}) as explain:
+            explanation = service._handle_authorized(
+                self.store, binding, discuss_choice,
+                {"repository": "owner/repo", "assignees": ["alice"]}, identities, developer)
+        self.assertEqual("assistant_response", explanation.kind)
+        self.assertTrue(explain.call_args.kwargs["read_only"])
+        self.assertEqual("inquiry", explain.call_args.kwargs["model_route"])
+        self.assertIsNotNone(self.store.chat_clarification())
+        choice = InboundMessage(channel, "chat-choice", "alice",
+                                discord_command_text(reply.actions[0]["command"]),
+                                NOW.isoformat(), language="it")
+        with patch.object(service, "_run", return_value={
+                "status": "answered", "response": "Indica layer e ordine."}) as run:
+            continued = service._handle_authorized(
+                self.store, binding, choice, {"repository": "owner/repo", "assignees": ["alice"]},
+                identities, developer)
+        self.assertEqual("assistant_response", continued.kind)
+        self.assertTrue(run.call_args.kwargs["read_only"])
+        selected = json.loads(run.call_args.args[4]["developer_message"])
+        self.assertEqual("layers", selected["selected_option"]["id"])
+        self.assertIn("do not start a workflow", selected["scope"])
+        stale = service._handle_authorized(self.store, binding, choice,
+                                           {"repository": "owner/repo", "assignees": ["alice"]},
+                                           identities, developer)
+        self.assertEqual("error", stale.kind)
+        self.assertIn("non è più attiva", stale.text)
+
+    def test_chat_confirmation_offers_confirm_change_and_discuss(self):
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        message = InboundMessage(ChannelRef("discord", "thread"), "layer-confirm", "alice",
+                                 "Confermi la ripartizione?", NOW.isoformat(), language="it")
+        with patch.object(service, "_run", return_value={
+                "status": "clarification-required", "response": "La verifica dei controller è ancora necessaria.",
+                "clarification_request": {
+                    "question": "Confermi questa ripartizione in due layer?",
+                    "options": [
+                        {"id": "confirm", "label": "Confermo", "description": "Mantieni L1 e L2 proposti."},
+                        {"id": "change", "label": "Cambio assegnazione",
+                         "description": "Indica quali controller spostare dopo il clic."}]}}):
+            reply = service._discuss(self.store, binding, message, "alice", "owner/repo", may_operate=True)
+        self.assertEqual(["Confermo", "Cambio assegnazione", "Parliamone"],
+                         [action["label"] for action in reply.actions])
+        self.assertEqual("input_request", reply.kind)
+
+    def test_chat_followup_opens_workflow_menu_without_starting_work(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        self.store.initialize_owner("discord")
+        message = InboundMessage(channel, "followup", "alice", "Come ripartiamo?",
+                                 NOW.isoformat(), language="it")
+        with patch.object(service, "_run", return_value={
+                "status": "answered", "response": "Per ripartire scegli il profilo del workflow.",
+                "next_actions": ["run_menu", "status"]}):
+            reply = service._discuss(self.store, binding, message, "alice", "owner/repo", may_operate=True)
+        self.assertEqual(["Avvia workflow", "Stato"], [action["label"] for action in reply.actions])
+        self.assertEqual(["!run", "!status"], [action["command"] for action in reply.actions])
+        client = Mock()
+        client.find_message.return_value = None
+        client.send_message.return_value = "bot-message"
+        DiscordConversationSink(client).send(reply)
+        self.assertEqual("ai-evo:command:!run",
+                         client.send_message.call_args.kwargs["components"][0]["components"][0]["custom_id"])
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        run = InboundMessage(channel, "run-menu", "alice", discord_command_text("!run"),
+                             NOW.isoformat(), language="it")
+        with patch.object(service, "_supervise") as supervise:
+            menu = service._handle_authorized(self.store, binding, run,
+                                              {"repository": "owner/repo", "assignees": ["alice"]},
+                                              identities, developer)
+        self.assertIn("Scegli la modalità", menu.text)
+        self.assertEqual(3, len(menu.actions))
+        supervise.assert_not_called()
+
     def test_failed_supervisor_choice_keeps_guided_question(self):
         from unittest.mock import Mock
 
@@ -2791,6 +2918,7 @@ else:
         class Agent:
             def __init__(self):
                 self.supervisor_calls = 0
+                self.supervisor_inputs = []
 
             def run(self, turn_id, command, adapter, inputs, artifacts, *, read_only=False,
                     on_start=None, on_finish=None):
@@ -2799,6 +2927,7 @@ else:
                             "proposed_action": {"kind": "run_supervisor", "profile": "supervised-local",
                                                 "issue": 42}}
                 self.supervisor_calls += 1
+                self.supervisor_inputs.append(inputs)
                 return {"status": "completed-local", "issue": 42, "profile": "supervised-local",
                         "reason": "Lavoro eseguito", "missing_inputs": []}
 
@@ -2817,6 +2946,10 @@ else:
         self.assertEqual(0, agent.supervisor_calls)
         self.assertEqual("Lavoro eseguito", send("alice", "m3", "Implementa la issue"))
         self.assertEqual(1, agent.supervisor_calls)
+        self.assertEqual("Implementa la issue", agent.supervisor_inputs[0]["developer_instructions"])
+        request = "Avvia la scomposizione 03 della issue #42 con lo stack L1/L2"
+        self.assertEqual("Lavoro eseguito", send("alice", "m4", request))
+        self.assertEqual(request, agent.supervisor_inputs[1]["developer_instructions"])
 
 
 if __name__ == "__main__":

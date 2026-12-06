@@ -702,6 +702,30 @@ class IssueConversationStore:
         with self.locked():
             return _read_json(self.state_dir / "pending.json")
 
+    def chat_clarification(self) -> dict[str, Any] | None:
+        with self.locked():
+            value = _read_json(self.state_dir / "chat-clarification.json")
+            if value is None:
+                return None
+            if (value.get("schema_version") != 1 or value.get("issue") != self.issue
+                    or not isinstance(value.get("request"), (dict, type(None)))):
+                raise ConversationError("invalid chat clarification state")
+            request = value["request"]
+            if request is not None and (
+                    not isinstance(request.get("id"), str)
+                    or not isinstance(request.get("question"), str)
+                    or not isinstance(request.get("options"), list)
+                    or any(not isinstance(option, dict) or not isinstance(option.get("id"), str)
+                           for option in request["options"])):
+                raise ConversationError("invalid chat clarification state")
+            return request
+
+    def set_chat_clarification(self, request: dict[str, Any] | None) -> None:
+        with self.locked():
+            _private_directory(self.state_dir)
+            _write_json(self.state_dir / "chat-clarification.json", {
+                "schema_version": 1, "issue": self.issue, "request": request})
+
     def plan_revision_draft(self, digest: str) -> dict[str, str]:
         """Return selections for the current canonical plan only."""
         with self.locked():
