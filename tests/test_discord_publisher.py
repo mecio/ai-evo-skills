@@ -282,6 +282,14 @@ class DiscordPublisherTest(unittest.TestCase):
         self.assertIn("Test description 42", starter)
         self.assertEqual("Test description 42", self.state(42)["issue_description"])
 
+    def test_issue_starter_preserves_description_markdown(self) -> None:
+        description = ("Problem statement.\n\n## Scope\n- First item\n- Second item\n\n"
+                       "## Acceptance criteria\n- `pytest` passes.")
+
+        starter = format_issue_starter(42, "Fix checkout", description, None)
+
+        self.assertIn("## Issue #42 · Fix checkout\n\n" + description + "\n\nIssue: `#42`", starter)
+
     def test_issue_starter_precedes_activity_and_later_messages_are_compact(self) -> None:
         self.configure(42)
         self.metadata(

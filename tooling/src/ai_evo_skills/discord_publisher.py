@@ -505,8 +505,7 @@ def _bold_inline(value: Any, limit: int) -> str:
 def _issue_intro(issue: int, title: str, description: str,
                  metadata: IssueMetadata | None) -> list[str]:
     lines = [f"## Issue #{issue} · {_bold_inline(title, 300)}"]
-    compact_description = " ".join(description.split())
-    lines.append(compact_description or "_No description._")
+    lines.append(description.strip() or "_No description._")
     lines.append(f"Issue: `#{issue}`")
     if metadata is not None:
         lines.append(f"Repository: `{_inline(metadata.repository, 200)}`")
@@ -521,12 +520,13 @@ def format_issue_starter(issue: int, title: str, description: str,
     lines = _issue_intro(issue, title, description, metadata)
     lines.append("Choose the conversation language with !language en|it (default: en).")
     lines.append("Choose the issue checkout with !context, then !context <id> before starting work.")
-    fixed = "\n".join((lines[0], *lines[2:]))
-    available = max(0, 2000 - len(fixed) - 1)
-    rendered_description = lines[1][:available].rstrip()
-    if len(lines[1]) > len(rendered_description) and available > 1:
-        rendered_description = rendered_description[:-1].rstrip() + "…"
-    return "\n".join((lines[0], rendered_description, *lines[2:]))
+    prefix = lines[0] + "\n\n"
+    suffix = "\n\n" + "\n".join(lines[2:])
+    available = max(0, 2000 - len(prefix) - len(suffix))
+    rendered_description = lines[1]
+    if len(rendered_description) > available:
+        rendered_description = rendered_description[:available - 1].rstrip() + "…"
+    return prefix + rendered_description + suffix
 
 
 def format_event(event: dict[str, Any], marker: str,

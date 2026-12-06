@@ -60,6 +60,16 @@ class ProjectIssueImportTest(unittest.TestCase):
             command = run.call_args.args[0]
             self.assertEqual("owner/repo", command[command.index("--repo") + 1])
 
+    def test_import_keeps_issue_sections_and_lists_in_thread_starter(self):
+        self.issue["body"] = ("Checkout problem.\n\n## Scope\n- Login\n- Payment\n\n"
+                              "## Acceptance criteria\n- Tests pass.")
+        with patch("ai_evo_skills.project_issue_import.subprocess.run") as run:
+            run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(self.issue))
+            self.service.handle(self.message(1, "/import-issue 51"))
+
+        starter = next(call[3] for call in self.client.calls if call[0] == "create_thread")
+        self.assertIn("\n\n" + self.issue["body"] + "\n\nIssue: `#51`", starter)
+
     def test_existing_worklog_metadata_is_preserved(self):
         path = self.root / "issue-51"
         _private_directory(path)
