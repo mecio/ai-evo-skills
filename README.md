@@ -4,7 +4,7 @@
 
 AI Evo Skills is a project-local system for turning recurring AI instructions into reusable skills and bounded workflows. A team keeps its prompts, project rules and workflow definitions in one catalog, then publishes skills to Codex and Claude Code. Developers supply task inputs instead of copying the same prompt into every conversation.
 
-The core also provides a runtime for recipes that pass results between AI clients. For issue-driven work, a project catalog can add supervised workflows, conversations through a local CLI or Discord, progress reporting and explicit approval of remote effects. The project defines the workflow and its commands; the core validates and runs their contracts. Developer activity and private integration settings stay in a separate work area.
+The core also provides a runtime for recipes that pass results between AI clients. Project-owned profiles and model routing let teams choose the reasoning depth, model and amount of context suited to each task, helping avoid unnecessary token use. For issue-driven work, a project catalog can add supervised workflows, conversations through a local CLI or Discord, progress reporting and explicit approval of remote effects. The project defines the workflow and its commands; the core validates and runs their contracts. Developer activity and private integration settings stay in a separate work area.
 
 Start with the [first-skill walkthrough](docs/first-skill.md), or read [project setup](docs/project-setup.md) for the full three-area layout.
 
@@ -48,9 +48,13 @@ The engine validates contracts, resolves inputs and dependencies, prepares execu
 
 Project commands may call deterministic helper scripts for tasks such as context detection, validation or tests. The project owns their contracts and permissions; recipes do not run arbitrary shell steps. See [commands that use scripts](docs/command-scripts.md).
 
+[Effort profiles](docs/authoring.md#effort-profiles) configure reasoning, repository exploration, repeated context, test breadth and output verbosity. Optional project model routing can choose a model for each command step and reserve deeper reasoning for explicitly selected steps. These controls support more focused execution and potential token savings; the actual usage depends on the task, model and client.
+
 ### Conversations and issue progress
 
 When a project configures issue conversations, its catalog maps the discussion and supervision commands. An authorized developer can use the local conversation CLI or a Discord issue thread to ask questions, inspect status, run catalog skills, steer a supervised workflow and respond to approval requests. The conversation bridge and the Discord activity publisher are separate services: one handles dialogue, the other publishes worklog activity. See [issue conversations](docs/conversation-channels.md) and [Discord publisher](docs/discord-publisher.md).
+
+Conversation settings can select a model and `low`, `medium`, or `high` reasoning effort independently for discussion, read-only inquiry during work, supervision, and project discussion. The settings are separate for Claude and Codex; see [conversation model and reasoning routing](docs/conversation-channels.md#conversation-model-and-reasoning-routing).
 
 The project-owned `.ai-evo-prj/skills/config/progression.yaml` defines ordered stations, their catalog recipes and the target station for each supervisor profile. It can group stations into localized **macro areas**. `progressbar` and the project overview derive their progress from recorded station receipts and the current plan; the percentage is a workflow indicator, not a time estimate. The core does not infer a project's stations from recipe names. See [catalog skill routing and progression](docs/conversation-channels.md#catalog-skill-routing) and the [Acme example](examples/acme/progression.example.yaml).
 
