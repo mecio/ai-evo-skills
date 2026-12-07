@@ -11,6 +11,7 @@ from .agent_runner import CatalogAgentRunner
 from .conversation_binding import resolve_discord_thread
 from .conversation_models import ChannelRef, ConversationError, OutboundMessage
 from .conversation_service import ConversationService
+from .conversation_activity_status import completed_recipe_after_release
 from .conversation_skill_catalog import project_skill_names
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory, _read_json, _write_json
@@ -424,7 +425,9 @@ class DiscordGatewayBridge:
         while True:
             raw = await queue.get()
             try:
-                if raw.get("_interaction"):
+                if raw.get("_auto_continuation"):
+                    await asyncio.to_thread(self.process_auto_continuation, raw)
+                elif raw.get("_interaction"):
                     await asyncio.to_thread(self.process_raw, raw, advance_cursor=False)
                 else:
                     await asyncio.to_thread(self.process_raw, raw)
@@ -433,6 +436,45 @@ class DiscordGatewayBridge:
                 print(f"Discord conversation delivery failed: {str(exc)[:300]}")
             finally:
                 queue.task_done()
+
+    def recovered_continuations(self) -> list[dict[str, Any]]:
+        """Schedule completed checkpoints in their issue worker lanes."""
+        if self.bot_user_id is None:
+            return []
+        ready = []
+        for worklog in discover_issue_worklogs(self.worklog_root):
+            if not worklog.active:
+                continue
+            completed = completed_recipe_after_release(worklog.path, worklog.issue)
+            if completed is None:
+                continue
+            published = load_state(worklog.path / "discord" / "state.json", worklog.issue)
+            thread = published.get("thread")
+            if (not isinstance(thread, dict) or thread.get("channel_id") != self.parent_id
+                    or thread.get("archived") or thread.get("locked")):
+                continue
+            store = IssueConversationStore(self.worklog_root, worklog.issue)
+            state = store.snapshot()
+            if (state["owner_channel"] != "discord" or state["active_work"] is not None
+                    or store.get_pending() is not None or store.cancel_request() is not None):
+                continue
+            key = f"auto-continuation:{worklog.issue}:{completed['session']}"
+            if key not in self._announced:
+                ready.append({"_auto_continuation": True, "_auto_key": key,
+                              "issue": worklog.issue, "channel_id": thread["id"]})
+        return ready
+
+    def process_auto_continuation(self, raw: dict[str, Any]) -> None:
+        binding = resolve_discord_thread(self.worklog_root, self.parent_id, raw["channel_id"])
+        if binding.issue != raw["issue"]:
+            return
+        thread = self.rest.get_thread(raw["channel_id"])
+        if thread["parent_id"] != self.parent_id or thread["archived"] or thread["locked"]:
+            return
+        channel = ChannelRef("discord", raw["channel_id"], self.guild_id, self.parent_id)
+        response = self.service.continue_completed_recipe(binding, channel)
+        if response is not None:
+            self.sink.send(response)
 
     async def _enqueue(self, raw: dict[str, Any]) -> None:
         project_thread = getattr(getattr(self.service, "config", None), "project_thread_id", None)
@@ -529,6 +571,9 @@ class DiscordGatewayBridge:
         while True:
             try:
                 await asyncio.to_thread(self.tick_handoffs)
+                for continuation in await asyncio.to_thread(self.recovered_continuations):
+                    await self._enqueue(continuation)
+                    self._announced.add(continuation["_auto_key"])
                 cycles += 1
                 if cycles % 30 == 0 and self.bot_user_id is not None:
                     for raw in await asyncio.to_thread(self.recover):

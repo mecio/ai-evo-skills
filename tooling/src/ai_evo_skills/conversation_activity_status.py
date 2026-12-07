@@ -43,8 +43,14 @@ def completed_recipe_after_release(issue_root: Path, issue: int) -> dict | None:
     if run_root.is_symlink():
         return None
     run = _small_object(run_root / "run.json")
+    assignment = _small_object(run_root / "assignment.json")
     count = run.get("events") if run else None
-    if (not run or run.get("status") != "released" or run.get("assignment_id") != run_id
+    if (not run or not assignment or run.get("status") != "released"
+            or run.get("assignment_id") != run_id
+            or assignment.get("schema_version") != 1 or assignment.get("issue") != issue
+            or assignment.get("assignment_id") != run_id or assignment.get("status") != "released"
+            or assignment.get("profile") != state.get("profile")
+            or assignment.get("supervisor") != state.get("supervisor")
             or type(count) is not int or not 1 <= count <= 999):
         return None
     last = _small_object(run_root / f"{count:03d}-event.json")
@@ -83,7 +89,8 @@ def completed_recipe_after_release(issue_root: Path, issue: int) -> dict | None:
             or entries[-1].get("outcome") != "succeeded"):
         return None
     return {"recipe": recipe, "recorded_at": activity["recorded_at"],
-            "profile": state.get("profile")}
+            "profile": state.get("profile"), "session": session_name,
+            "supervisor": state.get("supervisor")}
 
 
 def _supervisor_status(root: Path, issue: int, language: str) -> tuple[str | None, str]:

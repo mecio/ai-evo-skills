@@ -21,7 +21,8 @@ from .conversation_router import (clear_work_request, explicit_opposition,
                                   explicit_remote_confirmation, explicit_remote_revocation,
                                   parse_command, references_another_issue,
                                   references_another_repository, explicit_followup_request)
-from .conversation_store import IssueConversationStore, project_ai_selection, redact_text
+from .conversation_store import (IssueConversationStore, _private_directory, _read_json,
+                                 _write_json, project_ai_selection, redact_text)
 from .remote_effects import RemoteEffectGate
 from .process_tree import _birth
 from .supervisor_control import ProjectSupervisorControl
@@ -816,6 +817,9 @@ class ConversationService:
             if state["owner_channel"] != message.channel.channel_key:
                 return lead + ("Request ownership with /take before a new run."
                                if english else "Chiedi il controllo con /take prima del nuovo run.")
+            if message.channel.adapter == "discord":
+                return lead + ("The previous recipe completed after the supervisor was released; the bridge will continue automatically from this checkpoint."
+                               if english else "La recipe precedente è stata completata dopo il rilascio del supervisor; il bridge proseguirà automaticamente da questo checkpoint.")
             prefix = "!" if message.channel.adapter == "discord" else "/"
             return lead + (f"The previous recipe completed after the supervisor was released; use {prefix}run {profile} to continue from its checkpoint."
                            if english else
@@ -905,6 +909,65 @@ class ConversationService:
                         and identities.assignee(developer, metadata))
 
         return store.advance(authorize=allowed)
+
+    def continue_completed_recipe(self, binding: IssueBinding, channel: ChannelRef) -> OutboundMessage | None:
+        """Start the successor of a recovered recipe once, using its recorded supervisor goal."""
+        if binding.adapter != "discord" or channel.adapter != "discord" or channel.conversation_id != binding.conversation_id:
+            return None
+        store = IssueConversationStore(self.worklog_root, binding.issue)
+        completed = completed_recipe_after_release(store.issue_root, binding.issue)
+        if completed is None or completed["profile"] not in {
+                "supervised-local", "supervised-branch-only", "supervised-draft-prs"}:
+            return None
+        state = store.snapshot()
+        if (state["owner_channel"] != "discord" or state["active_work"] is not None
+                or store.get_pending() is not None or store.cancel_request() is not None):
+            return None
+        owner = completed["supervisor"]
+        parts = owner.split(":") if isinstance(owner, str) else []
+        if (len(parts) != 4 or parts[:2] != ["conversation", "discord"]
+                or re.fullmatch(r"[0-9a-f]{32}", parts[3]) is None):
+            return None
+        metadata = read_issue_assignees(store.issue_root, binding.issue)
+        identities = IdentityDirectory.load(self.identities_path)
+        developer = identities.by_developer.get(parts[2])
+        if (developer is None or not developer.may_access(metadata["repository"])
+                or not identities.assignee(developer, metadata)):
+            return None
+        accounts = [external for adapter, external in developer.external_accounts if adapter == "discord"]
+        if len(accounts) != 1:
+            return None
+        key = hashlib.sha256(completed["session"].encode("utf-8")).hexdigest()
+        message = InboundMessage(channel, "auto-" + key[:32], accounts[0],
+                                 "[automatic continuation from completed recipe]",
+                                 datetime.now(timezone.utc).isoformat(), language=store.language(channel))
+        directory = store.state_dir / "auto-continuations"
+        receipt_path = directory / f"{key}.json"
+        with store.locked():
+            if (store._read_control()["active_work"] is not None
+                    or store._read_control()["owner_channel"] != "discord"):
+                return None
+            _private_directory(store.state_dir)
+            _private_directory(directory)
+            if _read_json(receipt_path) is not None:
+                return None
+            if completed_recipe_after_release(store.issue_root, binding.issue) != completed:
+                return None
+            _write_json(receipt_path, {"schema_version": 1, "issue": binding.issue,
+                                       "session": completed["session"], "status": "claimed",
+                                       "profile": completed["profile"],
+                                       "claimed_at": datetime.now(timezone.utc).isoformat()})
+        try:
+            result = self._supervise(store, binding, message, developer.developer_id,
+                                     completed["profile"])
+        except (ConversationError, OSError) as exc:
+            result = self._reply(message, "error", f"Continuazione automatica della issue #{binding.issue} interrotta: {exc}")
+        with store.locked():
+            _write_json(receipt_path, {"schema_version": 1, "issue": binding.issue,
+                                       "session": completed["session"], "status": "finished",
+                                       "profile": completed["profile"], "result_kind": result.kind,
+                                       "finished_at": datetime.now(timezone.utc).isoformat()})
+        return result
 
     def _run(self, store: IssueConversationStore, message: InboundMessage, actor: str,
              command: str, inputs: dict[str, str], *, read_only: bool = False,
@@ -1319,12 +1382,6 @@ class ConversationService:
             completed = (completed_recipe_after_release(store.issue_root, store.issue)
                          if state["active_work"] is None and store.get_pending() is None
                          and store.cancel_request() is None else None)
-            completed_profile = completed.get("profile") if completed else None
-            if (completed_profile in {"supervised-local", "supervised-branch-only", "supervised-draft-prs"}
-                    and message.channel.adapter == "discord" and is_assignee
-                    and owner == message.channel.channel_key):
-                status_actions = ({"label": "Continua workflow" if message.language == "it" else "Continue workflow",
-                                   "command": f"!run {completed_profile}"},)
             checkpoint_resumable = False
             supervisor_state, _ = _supervisor_status(self.worklog_root, binding.issue, message.language)
             unfinished_released = (supervisor_state == "released"
@@ -1456,7 +1513,7 @@ class ConversationService:
                     label = ("**In attesa di una tua risposta**" if message.language == "it"
                              else "**Waiting for your reply**")
                     summary = label + "\n\n" + summary
-            if (not status_actions and message.channel.adapter == "discord"
+            if (not status_actions and completed is None and message.channel.adapter == "discord"
                     and is_assignee and owner == message.channel.channel_key):
                 selected, _ = self._catalog_ai_selection(store, message)
                 status_actions = tuple(

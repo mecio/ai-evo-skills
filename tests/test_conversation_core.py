@@ -595,7 +595,7 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
                                              "started_at": NOW.isoformat()}, "en")
         self.assertIn(f"Turn process: active (PID {os.getpid()})", live)
 
-    def test_completed_recipe_after_released_run_offers_new_run(self) -> None:
+    def test_completed_recipe_after_released_run_auto_continues_once(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock
 
@@ -605,10 +605,12 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         (issue / "supervisor/state.json").write_text(json.dumps({
             "schema_version": 1, "issue": 42, "current_assignment": "run-008",
             "status": "released", "profile": "supervised-draft-prs",
+            "supervisor": "conversation:discord:alice:" + "a" * 32,
             "updated_at": "2026-12-07T17:11:25Z"}))
         (run / "assignment.json").write_text(json.dumps({
             "schema_version": 1, "issue": 42, "assignment_id": "run-008",
-            "status": "released", "profile": "supervised-draft-prs"}))
+            "status": "released", "profile": "supervised-draft-prs",
+            "supervisor": "conversation:discord:alice:" + "a" * 32}))
         (run / "run.json").write_text(json.dumps({
             "schema_version": 1, "assignment_id": "run-008", "status": "released", "events": 1}))
         (run / "001-event.json").write_text(json.dumps({
@@ -638,16 +640,49 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
             {"repository": "owner/repo", "assignees": ["alice"]},
             Mock(assignee=Mock(return_value=True)), SimpleNamespace(developer_id="alice"))
         self.assertIn("recipe precedente è stata completata", response.text)
+        self.assertIn("proseguirà automaticamente", response.text)
         self.assertNotIn("Vecchia domanda del run", response.text)
-        self.assertEqual(("!run supervised-draft-prs",),
-                         tuple(action["command"] for action in response.actions))
+        self.assertFalse(response.actions)
         detail = detailed_progress(issue, 42, None, "it")
         self.assertIn("evento supervisor sopra è storico", detail)
         self.assertIn("project-recipe-04 completata", detail)
+        (issue / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice"]}))
+        discord = issue / "discord"
+        discord.mkdir()
+        (discord / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "thread": {
+                "id": "33333333333333342", "channel_id": "22222222222222222",
+                "name": "issue-42", "archived": False, "locked": False,
+                "confirmed_at": NOW.isoformat()}}))
+        identities = Mock()
+        identities.by_developer = {"alice": SimpleNamespace(
+            developer_id="alice",
+            may_access=lambda repository: repository == "owner/repo",
+            external_accounts=(("discord", "user-1"),))}
+        identities.assignee.return_value = True
+        bridge = DiscordGatewayBridge(self.root, "22222222222222222", "11111111111111111",
+                                      Mock(get_thread=Mock(return_value={
+                                          "parent_id": "22222222222222222", "archived": False,
+                                          "locked": False})), service)
+        bridge.bot_user_id = "66666666666666666"
+        sent = []
+        bridge.sink = SimpleNamespace(send=sent.append)
+        with patch("ai_evo_skills.conversation_service.IdentityDirectory.load", return_value=identities), \
+                patch.object(service, "_supervise", side_effect=lambda store, binding, message, actor, profile:
+                             service._reply(message, "workflow_result", "Review 05 avviata")) as supervise:
+            ready = bridge.recovered_continuations()
+            self.assertEqual(1, len(ready))
+            bridge.process_auto_continuation(ready[0])
+            bridge.process_auto_continuation(ready[0])
+        supervise.assert_called_once()
+        self.assertEqual("supervised-draft-prs", supervise.call_args.args[4])
+        self.assertEqual(["Review 05 avviata"], [item.text for item in sent])
         (session / "session.json").write_text(json.dumps({
             "schema_version": 1, "session_name": name, "recipe_name": "project-recipe-04",
             "status": "incomplete", "entries": [{"complete": False, "outcome": "succeeded"}]}))
         self.assertNotIn("Checkpoint successivo", detailed_progress(issue, 42, None, "it"))
+        self.assertFalse(bridge.recovered_continuations())
 
     def test_station_progress_uses_current_attempt_and_goal(self) -> None:
         write_progression(self.root)
@@ -2728,6 +2763,20 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertEqual("running", started["status"])
         self.assertEqual("stopped", lifecycle.stop()["status"])
         self.assertEqual("stopped", lifecycle.status()["status"])
+
+    def test_restart_refuses_to_stop_bridge_with_active_issue_turn(self) -> None:
+        lifecycle = ConversationLifecycle(self.root)
+        started = lifecycle.start((sys.executable, "-c", "import time; time.sleep(30)"), self.root)
+        self.store.initialize_owner("discord")
+        self.store.start_work("discord", "alice", "turn-1")
+        try:
+            busy = lifecycle.stop(refuse_active=True)
+            self.assertEqual({"status": "busy", "pid": started["pid"],
+                              "recovery_issues": [42]}, busy)
+            self.assertEqual("running", lifecycle.status()["status"])
+        finally:
+            self.store.finish_work("turn-1")
+            lifecycle.stop()
 
     def test_stop_signals_only_verified_issue_owner_process(self) -> None:
         worklog = self.root / "issue-42"

@@ -120,10 +120,10 @@ def detailed_progress(issue_root: Path, issue: int, active_work: dict | None,
     if completed is not None:
         lines.append((f"- Newer checkpoint: {_label(completed['recipe'])} completed at "
                       f"{_label(completed['recorded_at'])}; the supervisor event above is historical. "
-                      "Start a new run to continue from the worklog." if english else
+                      "The continuation starts from the worklog checkpoint." if english else
                       f"- Checkpoint successivo: {_label(completed['recipe'])} completata alle "
                       f"{_label(completed['recorded_at'])}; l'evento supervisor sopra è storico. "
-                      "Avvia un nuovo run per proseguire dal worklog."))
+                      "La continuazione riparte dal checkpoint nel worklog."))
     try:
         attempts = sorted((item for item in issue_root.iterdir()
                            if item.is_dir() and not item.is_symlink()
