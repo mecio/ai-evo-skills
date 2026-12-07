@@ -21,7 +21,7 @@ SCRIPT = re.compile(r"scripts/[A-Za-z0-9_.-]+\Z")
 def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     """Resolve a configured local script in the bound coordinator checkout."""
     if role not in {"plan_validation", "implementation_plan", "plan_revision_choices",
-                    "plan_revision_preflight"}:
+                    "plan_revision_preflight", "plan_revision_base"}:
         raise ConversationError("unknown local handoff")
     index = project / ".ai-evo-prj/skills/config/conversations.yaml"
     try:
@@ -151,6 +151,26 @@ def preflight_plan_revision(project: Path, coordinator: Path, issue: int, digest
             not isinstance(result.get("reason"), str) or not result["reason"]
             or not isinstance(result.get("response"), str) or not result["response"]):
         raise ConversationError("plan revision preflight clarification has an invalid schema")
+    return result
+
+
+def prepare_plan_revision_base(project: Path, coordinator: Path, issue: int, digest: str,
+                               base_branch: str) -> dict[str, Any]:
+    """Let the project verify and record an explicitly selected base before plan confirmation."""
+    script = local_handoff_script(project, coordinator, "plan_revision_base")
+    if not SHA.fullmatch(digest) or not isinstance(base_branch, str) or not base_branch or len(base_branch) > 256:
+        raise ConversationError("invalid plan revision base request")
+    result = _call(script, coordinator, ["prepare", "--issue", str(issue),
+                                         "--expected-sha256", digest, "--base-branch", base_branch])
+    if (result.get("issue") != issue or result.get("status") not in {"ready", "clarification-required"}
+            or result["status"] == "ready" and (
+                result.get("base_branch") != base_branch
+                or not isinstance(result.get("base_oid"), str)
+                or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", result["base_oid"]))
+            or result["status"] == "clarification-required" and (
+                not isinstance(result.get("reason"), str) or not result["reason"]
+                or not isinstance(result.get("response"), str) or not result["response"])):
+        raise ConversationError("plan revision base helper returned an invalid schema")
     return result
 
 

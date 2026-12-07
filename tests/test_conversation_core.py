@@ -1311,6 +1311,75 @@ class ConversationCoreTest(unittest.TestCase):
                 with self.assertRaisesRegex(ConversationError, "invalid supervisor next actions"):
                     service._supervise(self.store, binding, request, "alice", "supervised-local")
 
+    def test_plan_revision_prepares_base_before_offering_one_confirmation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        service.contexts = Mock(project=self.root)
+        service.contexts.bound_issue.return_value = {
+            "coordinator_root": str(self.root), "context_id": "php83"}
+        self.store.initialize_owner("discord")
+        channel = ChannelRef("discord", "thread")
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        digest = "a" * 64
+        branch = "dependency/#41"
+        choices = {"context": ["php83"], "execution_mode": ["stacked"],
+                   "workspace_mode": ["current", "isolated"], "base_branch": [branch]}
+        report = {"markdown_sha256": digest, "mode": "stacked", "plan": {
+            "context": "php83", "execution_mode": "stacked", "workspace_mode": "da definire",
+            "base_branch": "da definire"}}
+
+        def send(command: str, event: str) -> OutboundMessage:
+            return service._handle_authorized(
+                self.store, binding, InboundMessage(channel, event, "alice", command,
+                                                    NOW.isoformat(), language="it"),
+                {"repository": "owner/repo", "assignees": ["alice"]}, identities, developer)
+
+        def mapped(_project, role):
+            return (("cmd", "project-base") if role == "issue_base_record" else
+                    ("recipe", "project-revision"))
+
+        with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), \
+             patch("ai_evo_skills.conversation_service.revision_choices", return_value=choices), \
+             patch("ai_evo_skills.conversation_service.project_handoff_skill", side_effect=mapped), \
+             patch("ai_evo_skills.conversation_service.prepare_plan_revision_base",
+                   return_value={"issue": 42, "status": "ready", "base_branch": branch,
+                                 "base_oid": "b" * 40}) as prepare, \
+             patch("ai_evo_skills.conversation_service.preflight_plan_revision",
+                   return_value={"issue": 42, "status": "ready"}), \
+             patch.object(service, "_invoke_project_skill", return_value=service._reply(
+                 InboundMessage(channel, "revision-result", "alice", "/revise-plan confirm",
+                                NOW.isoformat(), language="it"), "workflow_result", "Piano aggiornato.")) as revise:
+            workspace_pick = (f"/revise-plan pick {digest[:16]} workspace_mode 2 "
+                              f"{hashlib.sha256(b'isolated').hexdigest()[:12]}")
+            first = send(workspace_pick, "workspace-pick")
+            self.assertFalse(any(action["command"] == "!revise-plan confirm"
+                                 for action in first.actions))
+            prepare.assert_not_called()
+            branch_pick = (f"/revise-plan pick {digest[:16]} base_branch 1 "
+                           f"{hashlib.sha256(branch.encode()).hexdigest()[:12]}")
+            second = send(branch_pick, "branch-pick")
+            prepare.assert_called_once_with(self.root, self.root, 42, digest, branch)
+            self.assertIn("base_oid: " + "b" * 40, second.text)
+            self.assertIn("!revise-plan confirm", [action["command"] for action in second.actions])
+            confirmed = send("/revise-plan confirm", "confirm-once")
+            self.assertEqual("workflow_result", confirmed.kind)
+            self.assertEqual(1, revise.call_count)
+            self.assertEqual({}, self.store.plan_revision_draft(digest))
+            prepare.return_value = {"issue": 42, "status": "clarification-required",
+                                    "reason": "base-not-published",
+                                    "response": "Il branch base non è pubblicato."}
+            send(workspace_pick, "workspace-retry")
+            blocked = send(branch_pick, "branch-unpublished")
+            self.assertEqual("input_request", blocked.kind)
+            self.assertNotIn("!revise-plan confirm", [action["command"] for action in blocked.actions])
+            self.assertEqual(1, revise.call_count)
+
     def test_chat_clarification_buttons_select_a_read_only_path(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

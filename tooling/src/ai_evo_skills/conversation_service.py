@@ -29,7 +29,7 @@ from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
 from .conversation_plan_validation import (report_plan, validate_plan, revision_choices, revision_current,
-                                           preflight_plan_revision)
+                                           preflight_plan_revision, prepare_plan_revision_base)
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
@@ -1689,6 +1689,18 @@ class ConversationService:
             prefix = "!" if message.channel.adapter == "discord" else "/"
             def marker(key: str) -> str:
                 return "🟣" if _plan_is_unset(current.get(key)) else "🟢"
+            def confirmation_ready(values: dict[str, str]) -> tuple[bool, str]:
+                candidate = {**current, **values}
+                if (context_selectable and "context" not in values
+                        or any(_plan_is_unset(candidate.get(key))
+                               for key in ("context", "execution_mode", "workspace_mode", "base_branch"))):
+                    return False, say("Completa tutti i metadati prima di confermare.",
+                                      "Complete all metadata before confirming.")
+                checked = preflight_plan_revision(self.contexts.project, coordinator, binding.issue,
+                                                  digest, {"base_branch": candidate["base_branch"]})
+                if checked is not None and checked["status"] == "clarification-required":
+                    return False, checked["response"]
+                return True, ""
             if command.argument is None:
                 context_line = (say(f"Context: da definire; seleziona quello della checkout della issue ({bound_context}).",
                                     f"Context: not set; select the issue checkout context ({bound_context}).")
@@ -1725,13 +1737,16 @@ class ConversationService:
                     if context_selectable and "context" not in draft:
                         lines.append(say("Scegli anche Context prima di confermare la revisione.",
                                          "Choose Context before confirming the revision."))
-                lines.append(say(f"Il branch base deve prima essere dichiarato e verificato in issue-base.json con {base_command}; la scelta qui non registra la dichiarazione.",
-                                 f"Declare and verify the base branch in issue-base.json with {base_command} first; choosing it here does not record the declaration."))
+                lines.append(say(f"La selezione del branch base viene verificata e registrata prima della conferma del piano tramite {base_command}.",
+                                 f"The base branch selection is verified and recorded before plan confirmation through {base_command}."))
                 lines.append(say(f"Scegli i valori e conferma, oppure scrivi {prefix}revise-plan {digest} workspace_mode=<valore> base_branch=<valore>.",
                                  f"Choose values and confirm, or type {prefix}revise-plan {digest} workspace_mode=<value> base_branch=<value>."))
                 actions = [{"label": f"{marker(key)} {labels[key]}", "command": f"!revise-plan choices {key} 1"}
                            for key in labels]
-                if draft and (not context_selectable or "context" in draft):
+                ready, why_not = confirmation_ready(draft) if draft else (False, "")
+                if draft and not ready:
+                    lines.append(why_not)
+                if draft and ready:
                     actions.append({"label": say("Conferma scelte", "Confirm choices"), "command": "!revise-plan confirm"})
                 return self._reply(message, "command_result", "\n".join(lines),
                                    actions=tuple(actions) if message.channel.adapter == "discord" else ())
@@ -1747,8 +1762,8 @@ class ConversationService:
                          say(f"Valore attuale: {_plan_display(current.get(field), 'it')}; selezionato: {draft.get(field, 'nessuno')}; SHA-256: {digest}",
                              f"Current value: {_plan_display(current.get(field), 'en')}; selected: {draft.get(field, 'none')}; SHA-256: {digest}")]
                 if field == "base_branch":
-                    lines.append(say(f"Se manca issue-base.json, registra e verifica prima il branch base con {base_command}. Questa scelta non lo dichiara.",
-                                     f"If issue-base.json is missing, record and verify the base branch with {base_command} first. This choice does not declare it."))
+                    lines.append(say(f"La scelta verifica e registra la base con {base_command} prima di proporre la conferma del piano.",
+                                     f"Selecting a branch verifies and records it through {base_command} before plan confirmation is offered."))
                 actions = []
                 for index in range(start, min(start + 5, len(values))):
                     value = values[index]
@@ -1816,22 +1831,41 @@ class ConversationService:
             if confirm and context_selectable and inputs.get("context") != bound_context:
                 raise ConversationError(say("Scegli Context dalla checkout della issue prima di confermare la revisione.",
                                             "Choose Context from the issue checkout before confirming the revision."))
+            prepared_oid = ""
+            if "base_branch" in inputs:
+                try:
+                    prepared = prepare_plan_revision_base(self.contexts.project, coordinator,
+                                                          binding.issue, digest, inputs["base_branch"])
+                except ConversationError as exc:
+                    if str(exc) != "project handoff is not configured: plan_revision_base":
+                        raise
+                else:
+                    if prepared["status"] == "clarification-required":
+                        lead = say("Registrazione della base in pausa. ", "Base registration paused. ")
+                        return self._reply(message, "input_request", lead + prepared["response"])
+                    prepared_oid = prepared["base_oid"]
             if not confirm:
                 summary = "\n".join(f"{key}: {_plan_display(inputs.get(key, current.get(key)), message.language)}"
                                     for key in choices)
+                if prepared_oid:
+                    summary += f"\nbase_oid: {prepared_oid}"
                 confirmation = (f"{prefix}revise-plan confirm" if picked else
                                 f"{prefix}revise-plan confirm {command.argument}")
+                ready, why_not = confirmation_ready(inputs)
                 actions = (({"label": say("Modifica altro campo", "Edit another field"), "command": "!revise-plan"},
                             *([{"label": say("Conferma revisione", "Confirm revision"), "command": "!revise-plan confirm"}]
-                              if not context_selectable or "context" in inputs else []))
-                           if picked else ())
+                              if ready else [])) if picked else ())
                 draft_label = ("Scelte in bozza; il piano canonico non è ancora stato aggiornato."
                                if message.language == "it" else
                                "Draft choices; the canonical plan has not been updated yet.")
-                finish = say(f"Puoi modificare un altro campo oppure confermare con {confirmation}",
-                             f"You can edit another field or confirm with {confirmation}")
+                finish = (say(f"Puoi modificare un altro campo oppure confermare con {confirmation}",
+                              f"You can edit another field or confirm with {confirmation}")
+                          if ready else why_not)
                 return self._reply(message, "command_result", f"Issue #{binding.issue}; SHA-256: {digest}\n{draft_label}\n{summary}\n{finish}",
                                    actions=actions if message.channel.adapter == "discord" else ())
+            ready, why_not = confirmation_ready(inputs)
+            if not ready:
+                return self._reply(message, "input_request", why_not)
             kind, name = project_handoff_skill(self.contexts.project, "plan_revision")
             if kind != "recipe":
                 raise ConversationError("plan_revision must map to a recipe")

@@ -9,6 +9,7 @@ Questo registro conserva i percorsi che hanno prodotto risposte ripetute o decis
 | [Perimetro inventato nella discussione](issue-12910-scope-drift.md) | Compare `OrderResult` benché assente dall'analisi 02 | Lo stesso test di catalogo verifica la mappa; serve ancora una prova end-to-end della risposta del modello |
 | [Breakdown stacked non consumabile dal piano](issue-12910-stacked-items-layers.md) | La 03 registra `items`, poi `record_plan` richiede `layers` | `test_stacked_items_record_as_layers_and_feed_canonical_plan` in `specs-enabu/tests/test_issue_implementation_plan_publication.py` |
 | [Domanda vecchia nello status](issue-12910-stale-status-question.md) | `!status` ripropone `single/review` dopo che la 03 ha registrato lo stack | `test_newer_supervisor_pause_supersedes_guided_breakdown_question` in `tests/test_conversation_core.py` |
+| [Conferma revisione prematura](issue-12910-revise-plan-base-confirmation.md) | La prima conferma si ferma perché il branch base non è ancora registrato | `test_plan_revision_prepares_base_before_offering_one_confirmation` in `tests/test_conversation_core.py` e `test_prepare_base_records_verified_selection_before_plan_confirmation` in `specs-enabu/tests/test_issue_implementation_plan_publication.py` |
 
 I test di contratto verificano routing, input e schema. Il run reale `run-006` ha verificato il completamento della 03 per #12910; i test non garantiscono da soli che un modello produca sempre la risposta corretta in futuri run.
 
