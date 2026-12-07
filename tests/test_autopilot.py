@@ -135,6 +135,27 @@ class AutopilotTest(unittest.TestCase):
                 gate.authorize("autopilot", "attempt-01", "pr_create", target, version)
             self.assertEqual("approved", gate.status()["status"])
 
+    def test_explicit_push_request_asks_developer_even_with_autopilot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            issue_root = work / "issue-4"
+            issue_root.mkdir(parents=True)
+            (issue_root / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 4, "repository": "owner/repo", "assignees": ["alice"]}))
+            set_enabled(root, 4, True, goal="draft-pr")
+            gate = RemoteEffectGate(root, work, 4)
+            target, version = "owner/repo:refs/heads/feature/issue-4", "b" * 64
+            requested = gate.request("attempt-01", "push_branch", target, version,
+                                     require_explicit=True)
+            self.assertEqual("pending", requested["status"])
+            self.assertNotEqual("autopilot", requested["request_id"])
+            gate.approve(requested["request_id"], "alice")
+            self.assertEqual("approval", gate.authorize(requested["request_id"],
+                             "attempt-01", "push_branch", target, version)["source"])
+
     def test_cli_commands_share_issue_state(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

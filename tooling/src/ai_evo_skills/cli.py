@@ -2476,7 +2476,8 @@ def cmd_conversation_effect(args: argparse.Namespace) -> None:
     root = resolve_worklog_root(project)
     gate = RemoteEffectGate(project, root, args.issue)
     if args.effect_command == "request":
-        value = gate.request(args.attempt, args.effect, args.target, args.resource_version)
+        value = gate.request(args.attempt, args.effect, args.target, args.resource_version,
+                             require_explicit=args.require_explicit_approval)
     elif args.effect_command == "authorize":
         value = gate.authorize(args.request_id, args.attempt, args.effect,
                                args.target, args.resource_version)
@@ -3364,6 +3365,8 @@ def parser() -> argparse.ArgumentParser:
             item.add_argument("--resource-version", required=True)
         if action in {"authorize", "complete"}:
             item.add_argument("--request-id", required=True)
+        if action == "request":
+            item.add_argument("--require-explicit-approval", action="store_true")
         item.set_defaults(func=cmd_conversation_effect)
     autopilot = work_sub.add_parser(
         "autopilot", help="manage authorization for one issue workflow attempt",

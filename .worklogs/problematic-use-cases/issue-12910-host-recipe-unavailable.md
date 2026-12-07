@@ -13,3 +13,7 @@ Il `run-008` è stato registrato come incompleto e rilasciato dopo aver verifica
 ## Recupero ancora necessario
 
 Il core recupera ora automaticamente l'output nativo solo se il comando è terminato con codice zero, l'unico errore è `output-delivery-failed` e lo schema accetta l'artefatto. Il test copre recupero e rifiuto di timeout/output invalido. Occorre ancora rendere osservabile una recipe host lunga: una capability occupata dalla recipe non risponde ai comandi di registrazione e rilascio del supervisor. La pubblicazione del branch resta soggetta al gate remoto e alla relativa autorizzazione.
+
+## Decisione per il push
+
+La modalità `supervised-draft-prs` del piano definisce l'obiettivo della lavorazione, ma un controllo esterno può richiedere un consenso più specifico prima del push. In questo caso il sistema deve creare una richiesta `push_branch` con issue, attempt, target remoto e versione ricavata da OID locale e OID remoto atteso. Il developer riceve la domanda in Discord con il riferimento e un pulsante `Approva push`; l'approvazione è consumata dal gate immediatamente prima dell'effetto. Il core supporta `effect request --require-explicit-approval` per forzare questa domanda anche con autopilot attivo. Un booleano `push_authorized` nel piano non legherebbe il consenso al ref e all'OID effettivi al momento del push.

@@ -151,10 +151,10 @@ class RemoteEffectGate:
         return value["effects"]
 
     def request(self, attempt: str, effect: str, target: str, resource_version: str,
-                *, now: datetime | None = None) -> dict[str, Any]:
+                *, now: datetime | None = None, require_explicit: bool = False) -> dict[str, Any]:
         self._check(attempt, effect, target, resource_version)
         autopilot_allowed = False
-        if effect != "issue_implementation_plan":
+        if effect != "issue_implementation_plan" and not require_explicit:
             try:
                 require_operation(self.project_root, self.issue, attempt, effect, self.issue)
             except (AutopilotDenied, ValueError):

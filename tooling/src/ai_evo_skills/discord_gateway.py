@@ -51,7 +51,7 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
         return None
     command = custom_id[len("ai-evo:command:"):]
     if not (re.fullmatch(
-            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|approve-plan [0-9a-f]{64}|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
+            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|approve [0-9a-f]{24}|approve-plan [0-9a-f]{64}|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
             command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id
             or command in ISSUE_TOOLBAR_COMMANDS and str(channel.id) != project_thread_id):
         return None
@@ -519,7 +519,9 @@ class DiscordGatewayBridge:
                         f"(versione {pending['resource_version']}). "
                         f"Riferimento {pending['request_id']}. "
                         "Un Assignee può rispondere con una conferma esplicita che nomina effetto, issue e tentativo, "
-                        "oppure /approve <riferimento>.", language), key, key))
+                        "oppure /approve <riferimento>.", language), key, key,
+                        actions=({"label": "Approva push" if pending["effect"] == "push_branch" else "Approva",
+                                  "command": f"!approve {pending['request_id']}"},)))
                     self._announced.add(key)
 
     async def _ticker(self) -> None:

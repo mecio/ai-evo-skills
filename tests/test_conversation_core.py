@@ -1807,6 +1807,9 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
             interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!approve invalid"}
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="200", bot_user_id="900"))
+        interaction.data = {"custom_id": "ai-evo:command:!approve " + "a" * 24}
+        self.assertEqual("!approve " + "a" * 24, _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!approve-plan " + "a" * 64}
         self.assertEqual("!approve-plan " + "a" * 64, _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
@@ -3274,6 +3277,33 @@ else:
         bridge.bot_user_id = "66666666666666666"
         bridge.tick_handoffs()
         self.assertEqual([41, 42], service.seen)
+
+    def test_gateway_remote_push_question_has_scoped_approval_button(self) -> None:
+        from types import SimpleNamespace
+        parent, guild = "22222222222222222", "11111111111111111"
+        issue_root = self.root / "issue-42"
+        (issue_root / "attempt-01").mkdir(exist_ok=True)
+        (issue_root / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice"]}))
+        discord = issue_root / "discord"
+        discord.mkdir(exist_ok=True)
+        (discord / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "thread": {
+                "id": "33333333333333342", "channel_id": parent, "name": "issue-42",
+                "archived": False, "locked": False, "confirmed_at": "2026-11-30T12:00:00Z"}}))
+        pending = RemoteEffectGate(self.root.parent, self.root, 42).request(
+            "attempt-01", "push_branch", "owner/repo:refs/heads/issue-42", "a" * 64,
+            require_explicit=True)
+        messages = []
+        bridge = DiscordGatewayBridge(self.root, parent, guild, object(),
+                                      SimpleNamespace(advance_handoff=lambda issue: None))
+        bridge.bot_user_id = "66666666666666666"
+        bridge.sink = SimpleNamespace(send=messages.append)
+        bridge.tick_handoffs()
+        approval = next(message for message in messages if message.kind == "approval_request")
+        self.assertIn("owner/repo:refs/heads/issue-42", approval.text)
+        self.assertEqual(({"label": "Approva push", "command": "!approve " + pending["request_id"]},),
+                         approval.actions)
 
     def test_gateway_parent_creation_uses_separate_cursor_and_skips_old_history(self) -> None:
         parent, guild = "22222222222222222", "11111111111111111"
