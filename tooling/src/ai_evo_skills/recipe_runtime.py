@@ -44,6 +44,11 @@ def validate_request(request: Any) -> None:
         details = '\n'.join(f"- {'.'.join(map(str, e.absolute_path)) or 'request'}: {e.message}" for e in errors)
         raise ExecutionError('invalid recipe runtime request:\n' + details)
     plan = request['plan']
+    weighted = plan.get('progress', {}).get('weights', {})
+    planned_ids = {step['id'] for node in plan['execution']['steps']
+                   for step in (node['steps'] if 'for_each' in node else [node])}
+    if set(weighted) - planned_ids:
+        raise ExecutionError('progress weights must name planned command steps')
     prior: set[str] = set()
     conditional = False
     iterative = False

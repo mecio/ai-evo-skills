@@ -9,6 +9,19 @@
     "version": { "const": "1.0" },
     "name": { "$ref": "#/$defs/recipeName" },
     "inputs": { "$ref": "#/$defs/inputs" },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["weights"],
+      "properties": {
+        "weights": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 100 }
+        }
+      }
+    },
     "input-resolver": {
       "type": "object",
       "additionalProperties": false,

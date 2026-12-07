@@ -153,6 +153,10 @@ area is the active station, or the next incomplete station when no active recipe
 Optional `skip_when` rules can omit a station when a later station starts, a named later station completes, or
 a prior station's JSON artifact records a selected mode. The bar is based on completed session receipts in the
 current attempt, with one extra percentage point for a validated current plan; it is not a time estimate.
+When a current recipe has a verified runtime progress receipt, `!progressbar` adds its weighted completed-step
+fraction within the current station and displays the current command and remaining step count. The recipe's
+optional `progress.weights` live in its `recipe.yaml`; `progression.yaml` remains the station mapping. If the
+plan or journal cannot establish the fraction, the bar keeps the completed-station estimate.
 
 ## CLI
 

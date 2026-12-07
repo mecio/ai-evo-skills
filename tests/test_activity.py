@@ -25,6 +25,7 @@ from ai_evo_skills.cli import cmd_activity_note, cmd_recipe_advance
 from ai_evo_skills.discord_publisher import DiscordPublisher
 from ai_evo_skills.execution import validate_plan
 from ai_evo_skills.recipe_runtime import advance_recipe
+from ai_evo_skills.recipe_progress import read_recipe_progress, save_recipe_progress
 from test_discord_publisher import FakeDiscord
 
 
@@ -220,7 +221,6 @@ class ActivityTest(unittest.TestCase):
         temporary, root = self.repository()
         with temporary:
             self.initialize(root, 'codex')
-            (root / '.ai-evo-work').mkdir()
             self.add_command(root)
             result = self.run_cli(root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex')
             self.assertEqual(0, result.returncode, result.stderr)
@@ -293,7 +293,6 @@ class ActivityTest(unittest.TestCase):
             self.initialize(root, 'codex')
             self.add_command(root)
             work = root / '.ai-evo-work'
-            work.mkdir()
             planned = self.run_cli(
                 root, 'runtime', 'command', 'plan', 'abc-inspect', '--adapter', 'codex',
                 '--activity-issue', '42', '--activity-session', 'issue-42/attempt-01/direct',
@@ -328,11 +327,13 @@ class ActivityTest(unittest.TestCase):
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch('ai_evo_skills.cli.advance_recipe', return_value=transition), \
                 patch('ai_evo_skills.cli.observe_transition', side_effect=OSError('disk full')), \
+                patch('ai_evo_skills.recipe_progress.save_recipe_progress') as save_progress, \
                 patch('sys.stdin', io.StringIO(json.dumps(request))), \
                 redirect_stdout(stdout), redirect_stderr(stderr):
             cmd_recipe_advance(args)
         self.assertEqual(transition, json.loads(stdout.getvalue()))
         self.assertIn('activity logging failed: disk full', stderr.getvalue())
+        save_progress.assert_called_once()
 
     def test_recipe_command_progress_and_retry(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -348,10 +349,17 @@ class ActivityTest(unittest.TestCase):
             request = {'plan': {'recipe': recipe, 'execution': {'steps': [step]}}, 'results': []}
             transition = {'status': 'ready', 'step': step}
             observe_transition(root, 42, session, request, transition)
+            save_recipe_progress(root, 42, session, request, transition)
             observe_transition(root, 42, session, request, transition)
             append(root, 42, session, recipe, command, 'Verifica controller', 'progress', 'note-1')
             request['results'] = [{'step': 'analyze', 'status': 'succeeded', 'output': 'ok'}]
             observe_transition(root, 42, session, request, {'status': 'complete', 'output': 'ok'})
+            save_recipe_progress(root, 42, session, request, {'status': 'complete', 'output': 'ok'})
+            receipt = read_recipe_progress(shared / 'issue-42', session)
+            self.assertEqual((1, 1, 'complete'),
+                             (receipt['completed_weight'], receipt['total_weight'], receipt['status']))
+            save_recipe_progress(root, 42, session, {'plan': request['plan'], 'results': []}, transition)
+            self.assertEqual('complete', read_recipe_progress(shared / 'issue-42', session)['status'])
             directory = shared / 'issue-42/activity'
             events = [json.loads(line) for line in (directory / 'events.jsonl').read_text().splitlines()]
             self.assertEqual([1, 2, 3, 4, 5], [event['sequence'] for event in events])

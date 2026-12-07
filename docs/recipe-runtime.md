@@ -82,6 +82,25 @@ Conditions can skip declared steps; they do not create new steps or repeat a seq
 The coordinator loop below advances this declared sequence. Correction after an execution failure follows
 the session policy and is separate from a successful review producing feedback for a later revision step.
 
+## Optional progress weights
+
+A recipe may assign positive integer weights to its own step IDs. Omitted steps weigh 1:
+
+```yaml
+progress:
+  weights:
+    implement_issue: 8
+    checkpoint_implementation: 1
+```
+
+Catalog validation rejects unknown step IDs. Planning copies the effective weights into the immutable
+execution plan; nested recipe weights multiply along the step path. A `for_each` step gives the same weight
+to every materialized child command. `runtime recipe advance` derives a small progress receipt from each
+validated plan and result journal when issue coordinates are available. The receipt contains counts, weights
+and the current command, never command outputs. Skipped steps leave the denominator, and an unresolved
+`for_each` leaves the internal percentage unavailable until its item count is known. These percentages count
+workflow steps, not elapsed time. The activity feed remains best effort.
+
 ## Authoring a condition
 
 ```yaml

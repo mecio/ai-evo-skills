@@ -782,6 +782,11 @@ def validate_recipes(context: Context) -> list[str]:
             continue
         recipe, seen, prior = skill.recipe, set(), set()
         graph[skill.name] = []
+        weights = recipe.get("progress", {}).get("weights", {})
+        unknown_weights = set(weights) - {step.get("id") for step in recipe.get("steps", [])
+                                          if isinstance(step, dict)}
+        for step_id in sorted(unknown_weights):
+            errors.append(f"{skill.path.parent / 'recipe.yaml'}: progress weight names unknown step {step_id}")
         resolver = recipe.get("input-resolver")
         if isinstance(resolver, dict):
             used = resolver.get("uses")
@@ -2530,6 +2535,11 @@ def cmd_recipe_advance(args: argparse.Namespace) -> None:
             observe_transition(Path.cwd(), coordinates[0], coordinates[1], request, transition)
         except (OSError, ValueError, KeyError) as exc:
             print(f'activity logging failed: {exc}', file=sys.stderr)
+        try:
+            from .recipe_progress import save_recipe_progress
+            save_recipe_progress(Path.cwd(), coordinates[0], coordinates[1], request, transition)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f'recipe progress recording failed: {exc}', file=sys.stderr)
     print(json.dumps(transition, ensure_ascii=False, indent=2))
     if transition["status"] == "failed":
         raise SystemExit(1)
@@ -2951,6 +2961,7 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
         raise EvoError(f"unknown recipe {args.name}")
     initial = resolve_recipe_inputs(context, root, explicit_inputs(root.inputs, args.input))
     plan: list[dict[str, Any]] = []
+    progress_weights: dict[str, int] = {}
     deep_steps: dict[str, str] = {}
     for item in args.deep_step:
         step_id, separator, reason = item.partition("=")
@@ -2963,11 +2974,13 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
         skill: Skill, supplied: dict[str, Any], prefix: str,
         inherited: list[dict[str, Any]], coordinator: str, delegated_scope: bool,
         target: list[dict[str, Any]], template_mode: bool = False,
+        parent_weight: int = 1,
     ) -> Any:
         values = {key: supplied.get(key, spec.get("default")) for key, spec in skill.inputs.items()}
         outputs: dict[str, Any] = {}
         assert skill.recipe is not None
         for step in skill.recipe["steps"]:
+            weight = parent_weight * skill.recipe.get("progress", {}).get("weights", {}).get(step["id"], 1)
             declared_executor = resolve_step_executor(
                 step, values, skill.name,
                 {target["adapter"] for target in context.config["targets"] if target["enabled"]},
@@ -2996,7 +3009,7 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
                 templates: list[dict[str, Any]] = []
                 child_result = expand(
                     child, child_values, full_id, guards, child_coordinator,
-                    delegated_scope or declared != "current", templates, True,
+                    delegated_scope or declared != "current", templates, True, weight,
                 )
                 target.append({
                     "id": full_id,
@@ -3011,7 +3024,7 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
                 child_coordinator = coordinator if declared == "current" else declared
                 outputs[step["id"]] = expand(
                     child, child_values, full_id, guards, child_coordinator,
-                    delegated_scope or declared != "current", target, template_mode,
+                    delegated_scope or declared != "current", target, template_mode, weight,
                 )
             else:
                 executor = declared_executor
@@ -3020,6 +3033,7 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
                 if executor == "current" and (delegated_scope or coordinator != args.adapter):
                     executor = coordinator
                 target.append({"id": full_id, "uses": child.name, "skill_path": str(child.path), "with": child_values, "application": command_application(context, child, args.profile, args.adapter, executor=executor, conversation_origin=args.conversation_origin, model_escalation_reason=deep_steps.pop(full_id, None)), "handoff": resolved_handoff(child, recipe=True)})
+                progress_weights[full_id] = weight
                 if guards:
                     target[-1]["when"] = {"all": guards}
                 outputs[step["id"]] = step_output_reference(full_id)
@@ -3035,6 +3049,8 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
         "execution": {"mode": "sequential", "failure": "fail-fast", "steps": plan},
         "result": result,
     }
+    if any(weight != 1 for weight in progress_weights.values()):
+        payload["progress"] = {"weights": progress_weights}
     if any("when" in step or any("when" in child for child in step.get("steps", [])) for step in plan):
         payload["execution"]["conditions"] = "exact-equals-v1"
     if any("for_each" in step for step in plan):

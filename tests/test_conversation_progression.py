@@ -12,6 +12,8 @@ import yaml
 from ai_evo_skills.conversation_models import ConversationError
 from ai_evo_skills.conversation_progress import station_progress
 from ai_evo_skills.conversation_progression import load_progression
+from ai_evo_skills.activity import observe_transition
+from ai_evo_skills.recipe_progress import save_recipe_progress
 from ai_evo_skills.cli import EvoError, cmd_validate
 from progression_fixture import write_progression
 
@@ -114,6 +116,43 @@ class ProgressionMappingTest(unittest.TestCase):
             "schema_version": 1, "session_name": "issue-42/attempt-01/03-breakdown-attempt-01",
             "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
         self.assertIn("Macro area: development", station_progress(issue, 42, "en", project=self.project))
+
+    def test_progressbar_adds_weighted_current_recipe_fraction(self) -> None:
+        (self.project / ".ai-evo").mkdir()
+        issue = self.project / ".ai-evo-work/issue-42"
+        run = issue / "supervisor/runs/run-001"
+        run.mkdir(parents=True)
+        (issue / "supervisor/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "current_assignment": "run-001",
+            "status": "active", "profile": "supervised-branch-only"}))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-001",
+            "status": "active", "profile": "supervised-branch-only"}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-001", "status": "active", "events": 1}))
+        (run / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "event": {"type": "decision", "decision": {
+                "recipe": "demo-recipe-04-implement-github-issue"}}}))
+        for stage in ("02", "03"):
+            session = issue / f"attempt-01/{stage}-work-attempt-01"
+            session.mkdir(parents=True)
+            (session / "session.json").write_text(json.dumps({
+                "schema_version": 1,
+                "session_name": f"issue-42/attempt-01/{session.name}",
+                "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
+        session_name = "issue-42/attempt-01/04-implement-attempt-01"
+        plan = {"recipe": "demo-recipe-04-implement-github-issue",
+                "progress": {"weights": {"implement": 8}},
+                "execution": {"steps": [{"id": "prepare", "uses": "demo-cmd-prepare"},
+                                        {"id": "implement", "uses": "demo-cmd-implement"},
+                                        {"id": "record", "uses": "demo-cmd-record"}]}}
+        request = {"plan": plan, "results": [{"step": "prepare", "status": "succeeded", "output": "ok"}]}
+        transition = {"status": "ready", "step": {"id": "implement", "uses": "demo-cmd-implement"}}
+        observe_transition(self.project, 42, session_name, request, transition)
+        save_recipe_progress(self.project, 42, session_name, request, transition)
+        report = station_progress(issue, 42, "en", project=self.project)
+        self.assertIn("[██░░░░] 2/6 (35%)", report)
+        self.assertIn("Station 04: 10% (1/3 steps, 2 remaining); current command: demo-cmd-implement", report)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import test_cli as fixtures
 from ai_evo_skills.activity import note_event_id
 from ai_evo_skills.execution import ExecutionError
 from ai_evo_skills.recipe_runtime import advance_recipe
+from ai_evo_skills.recipe_progress import calculate_recipe_progress
 
 
 class RecipeForEachTest(unittest.TestCase):
@@ -73,6 +74,20 @@ class RecipeForEachTest(unittest.TestCase):
     @staticmethod
     def result(step, output, status='succeeded'):
         return {'step': step, 'status': status, 'output': output}
+
+    def test_progress_waits_for_iteration_count_then_weights_each_item(self):
+        with self.project() as (root, path, data):
+            data['progress'] = {'weights': {'items': 3}}
+            plan = self.plan(root, path, data)
+            self.assertEqual(3, plan['progress']['weights']['items.apply'])
+            request = {'plan': plan, 'results': []}
+            initial = calculate_recipe_progress(request, advance_recipe(request))
+            self.assertIsNone(initial['total_weight'])
+            request['results'].append(self.result('produce', '["a", "b"]'))
+            progress = calculate_recipe_progress(request, advance_recipe(request))
+            self.assertEqual((1, 8), (progress['completed_weight'], progress['total_weight']))
+            self.assertEqual((1, 4), (progress['completed_steps'], progress['total_steps']))
+            self.assertEqual('items.0.apply', progress['current_step'])
 
     def test_plan_and_runtime_iterate_sequentially_and_collect_outputs(self):
         with self.project() as (root, path, data):

@@ -293,6 +293,20 @@
         },
         "result": {
           "$ref": "#/$defs/reference"
+        },
+        "progress": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["weights"],
+          "properties": {
+            "weights": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]*(\\.(?:[a-z][a-z0-9_]*|[0-9]+))*$"
+              },
+              "additionalProperties": { "type": "integer", "minimum": 1 }
+            }
+          }
         }
       }
     },

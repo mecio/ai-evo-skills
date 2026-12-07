@@ -8,6 +8,7 @@ from .conversation_activity_status import _label, _small_object
 from .conversation_models import ConversationError
 from .conversation_plan_validation import inspect_plan_validation
 from .conversation_progression import load_progression
+from .recipe_progress import read_recipe_progress
 
 
 def current_plan_validation(contexts, issue: int) -> dict | None:
@@ -226,6 +227,7 @@ def station_progress(issue_root: Path, issue: int, language: str,
     # A new correction or review can invalidate later receipts. The latest
     # supervisor decision is the current upper bound while the run is open.
     current = None
+    current_recipe = None
     event_count = run.get("events")
     if type(event_count) is int and 0 < event_count <= 999 and state.get("status") != "completed":
         for number in range(event_count, 0, -1):
@@ -238,6 +240,7 @@ def station_progress(issue_root: Path, issue: int, language: str,
                 recipe = event["decision"].get("recipe")
             if isinstance(recipe, str) and recipe in recipe_stations:
                 current = recipe_stations[recipe]
+                current_recipe = recipe
                 if event.get("type") != "recipe-result" or event.get("status") != "succeeded":
                     completed = {stage for stage in completed if order[stage] < order[current]}
                 break
@@ -261,12 +264,49 @@ def station_progress(issue_root: Path, issue: int, language: str,
     applicable = [stage for stage in station_ids[:order[target] + 1] if stage not in skipped]
     done = sum(stage in completed for stage in applicable)
     width = len(applicable)
+    fraction = 0.0
+    step_line = ""
+    activity = (_small_object(issue_root / "activity/current.json")
+                if not (issue_root / "activity").is_symlink() else None)
+    if (current in applicable and current not in completed and current_recipe
+            and activity and activity.get("issue") == issue
+            and activity.get("recipe") == current_recipe
+            and isinstance(activity.get("session"), str)):
+        session_name = activity["session"]
+        if session_name.startswith(f"issue-{issue}/{attempt.name}/"):
+            receipt = read_recipe_progress(issue_root, session_name)
+            if (receipt and receipt["issue"] == issue and receipt["recipe"] == current_recipe
+                    and receipt["status"] in {"ready", "skipped", "failed", "complete"}):
+                total_weight = receipt["total_weight"]
+                if total_weight is not None and total_weight > 0:
+                    raw_fraction = receipt["completed_weight"] / total_weight
+                    fraction = min(0.99, raw_fraction)
+                    stage_percent = round(100 * raw_fraction)
+                    remaining = receipt["total_steps"] - receipt["completed_steps"]
+                    heading = "Station" if english else "Stazione"
+                    step_label = "steps" if english else "step"
+                    left_label = "remaining" if english else "rimanenti"
+                    step_line = (f"\n{heading} {current}: {stage_percent}% "
+                                 f"({receipt['completed_steps']}/{receipt['total_steps']} {step_label}, "
+                                 f"{remaining} {left_label})")
+                    if receipt["current_command"]:
+                        step_line += ("; current command: " if english else "; comando corrente: ")
+                        step_line += receipt["current_command"]
+                elif receipt["current_command"]:
+                    step_line = (f"\nStation {current}: step total unresolved; current command: "
+                                 if english else
+                                 f"\nStazione {current}: numero di step da risolvere; comando corrente: ")
+                    step_line += receipt["current_command"]
+    if not step_line and current in applicable and current not in completed:
+        step_line = (f"\nStation {current}: internal progress unavailable."
+                     if english else f"\nStazione {current}: avanzamento interno non disponibile.")
     approved = (isinstance(plan_validation, dict)
                 and plan_validation.get("issue") == issue
                 and plan_validation.get("attempt") == int(attempt.name[8:])
                 and isinstance(plan_validation.get("validation"), dict)
                 and plan_validation["validation"].get("status") == "approved")
-    percent = min(100, round(done * 100 / width) + int(approved))
+    percent = min(100 if done == width else 99,
+                  round((done + fraction) * 100 / width) + int(approved))
     bar = "█" * done + "░" * (width - done)
     goal = progression["profiles"][profile]["label_en" if english else "label_it"]
     area_line = ""
@@ -284,6 +324,7 @@ def station_progress(issue_root: Path, issue: int, language: str,
     line = f"{title}: {goal} ({target})"
     line += area_line
     line += f"\n[{bar}] {done}/{width} ({percent}%)"
+    line += step_line
     line += "\n" + "  ".join(labels)
     line += "\n" + ("✓ completed · skipped ▶ current ○ pending. Station count plus 1 point for a validated current plan; not a time estimate."
                     if english else "✓ completata · saltata ▶ corrente ○ da fare. Conteggio delle stazioni più 1 punto per il piano corrente validato; non stima del tempo.")

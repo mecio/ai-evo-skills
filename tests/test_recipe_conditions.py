@@ -11,6 +11,7 @@ import yaml
 import test_cli as fixtures
 from ai_evo_skills.execution import ExecutionError, validate_plan
 from ai_evo_skills.recipe_runtime import advance_recipe, skipped_output
+from ai_evo_skills.recipe_progress import calculate_recipe_progress
 
 
 class RecipeConditionsTest(unittest.TestCase):
@@ -77,6 +78,29 @@ class RecipeConditionsTest(unittest.TestCase):
                 self.assert_ready_step(transition['step'])
                 results.append(self.result(sid, sid))
             self.assertEqual('aggregate', advance_recipe({'plan': plan, 'results': results})['output'])
+
+    def test_progress_weights_follow_plan_and_exclude_skipped_step(self):
+        with self.project() as (root, path, data):
+            data['progress'] = {'weights': {'unit': 8, 'aggregate': 2}}
+            plan = self.plan(root, path, data)
+            self.assertEqual(8, plan['progress']['weights']['unit'])
+            results = [self.result('detect', 'php72'), self.result('legacy', 'ok')]
+            transition = advance_recipe({'plan': plan, 'results': results})
+            self.assertEqual('skipped', transition['status'])
+            results.append(transition['result'])
+            request = {'plan': plan, 'results': results}
+            progress = calculate_recipe_progress(request, advance_recipe(request))
+            self.assertEqual((2, 4), (progress['completed_weight'], progress['total_weight']))
+            self.assertEqual((2, 3), (progress['completed_steps'], progress['total_steps']))
+            self.assertEqual('aggregate', progress['current_step'])
+
+    def test_progress_weight_cannot_reference_unknown_step(self):
+        with self.project() as (root, path, data):
+            data['progress'] = {'weights': {'missing': 5}}
+            path.write_text(yaml.safe_dump(data))
+            result = self.run_cli(root, 'catalog', 'validate')
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn('progress weight names unknown step missing', result.stderr)
 
     def test_input_condition_and_exact_comparison_for_both_adapters(self):
         with self.project() as (root, path, data):
