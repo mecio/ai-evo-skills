@@ -668,6 +668,14 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         bridge.bot_user_id = "66666666666666666"
         sent = []
         bridge.sink = SimpleNamespace(send=sent.append)
+        receipts = issue / "conversations/auto-continuations"
+        receipts.mkdir()
+        receipt = receipts / (hashlib.sha256(name.encode()).hexdigest() + ".json")
+        receipt.write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "session": name,
+            "profile": "supervised-draft-prs", "status": "claimed",
+            "bridge_pid": 99999999, "bridge_start_ticks": 1}))
+        receipt.chmod(0o600)
         with patch("ai_evo_skills.conversation_service.IdentityDirectory.load", return_value=identities), \
                 patch.object(service, "_supervise", side_effect=lambda store, binding, message, actor, profile:
                              service._reply(message, "workflow_result", "Review 05 avviata")) as supervise:
@@ -678,6 +686,7 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         supervise.assert_called_once()
         self.assertEqual("supervised-draft-prs", supervise.call_args.args[4])
         self.assertEqual(["Review 05 avviata"], [item.text for item in sent])
+        self.assertEqual("finished", json.loads(receipt.read_text())["status"])
         (session / "session.json").write_text(json.dumps({
             "schema_version": 1, "session_name": name, "recipe_name": "project-recipe-04",
             "status": "incomplete", "entries": [{"complete": False, "outcome": "succeeded"}]}))

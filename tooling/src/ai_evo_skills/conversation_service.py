@@ -943,19 +943,32 @@ class ConversationService:
                                  datetime.now(timezone.utc).isoformat(), language=store.language(channel))
         directory = store.state_dir / "auto-continuations"
         receipt_path = directory / f"{key}.json"
+        bridge_pid = os.getpid()
+        bridge_ticks = _birth(bridge_pid)
+        if bridge_ticks is None:
+            return None
         with store.locked():
-            if (store._read_control()["active_work"] is not None
-                    or store._read_control()["owner_channel"] != "discord"):
+            control = store._read_control()
+            if control["active_work"] is not None or control["owner_channel"] != "discord":
                 return None
             _private_directory(store.state_dir)
             _private_directory(directory)
-            if _read_json(receipt_path) is not None:
-                return None
+            previous = _read_json(receipt_path)
+            if previous is not None:
+                previous_pid, previous_ticks = previous.get("bridge_pid"), previous.get("bridge_start_ticks")
+                if (previous.get("schema_version") != 1 or previous.get("issue") != binding.issue
+                        or previous.get("session") != completed["session"]
+                        or previous.get("profile") != completed["profile"]
+                        or previous.get("status") != "claimed"
+                        or type(previous_pid) is not int or type(previous_ticks) is not int
+                        or _birth(previous_pid) == str(previous_ticks).encode("ascii")):
+                    return None
             if completed_recipe_after_release(store.issue_root, binding.issue) != completed:
                 return None
             _write_json(receipt_path, {"schema_version": 1, "issue": binding.issue,
                                        "session": completed["session"], "status": "claimed",
                                        "profile": completed["profile"],
+                                       "bridge_pid": bridge_pid, "bridge_start_ticks": int(bridge_ticks),
                                        "claimed_at": datetime.now(timezone.utc).isoformat()})
         try:
             result = self._supervise(store, binding, message, developer.developer_id,
