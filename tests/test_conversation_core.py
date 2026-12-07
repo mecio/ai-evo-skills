@@ -24,6 +24,7 @@ from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
 from ai_evo_skills.conversation_response_templates import discord_response_templates
 from ai_evo_skills.conversation_activity_status import workflow_status
+from ai_evo_skills.conversation_plan_validation import apply_plan_revision
 from ai_evo_skills.conversation_progress import detailed_progress, station_progress
 from ai_evo_skills.conversation_model_routing import ModelRouting, default_value
 from ai_evo_skills.conversation_language import translate
@@ -54,6 +55,84 @@ class ConversationCoreTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
+
+    def test_generic_plan_revision_apply_handoff_uses_project_script(self):
+        project = self.root / "neutral-project"
+        config = project / ".ai-evo-prj/skills/config"
+        scripts = project / ".ai-evo-prj/scripts"
+        config.mkdir(parents=True)
+        scripts.mkdir(parents=True)
+        (config / "conversations.yaml").write_text(
+            "handoffs:\n  plan_revision_apply: {kind: local-script, path: scripts/plan-apply, protocol: 1}\n")
+        script = scripts / "plan-apply"
+        script.write_text("""#!/usr/bin/env python3
+import argparse, json
+from pathlib import Path
+p = argparse.ArgumentParser()
+p.add_argument('operation')
+p.add_argument('--issue', type=int)
+p.add_argument('--expected-sha256')
+p.add_argument('--workspace-mode')
+p.add_argument('--base-branch')
+a = p.parse_args()
+assert a.operation == 'apply'
+receipt = {'issue': a.issue, 'previous_sha256': a.expected_sha256,
+           'markdown_sha256': 'b' * 64, 'plan_json_sha256': 'c' * 64,
+           'metadata': {'workspace_mode': a.workspace_mode, 'base_branch': a.base_branch}}
+path = Path('applied.json')
+if path.exists():
+    assert json.loads(path.read_text()) == receipt
+else:
+    path.write_text(json.dumps(receipt))
+print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
+""")
+        script.chmod(0o755)
+        values = {"workspace_mode": "isolated", "base_branch": "dependency/base"}
+        first = apply_plan_revision(project, project, 42, "a" * 64, values)
+        second = apply_plan_revision(project, project, 42, "a" * 64, values)
+        self.assertEqual(first, second)
+        self.assertEqual("applied", first["status"])
+        self.assertEqual(first["receipt"], json.loads((project / "applied.json").read_text()))
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        service.contexts = Mock(project=project)
+        service.contexts.bound_issue.return_value = {
+            "coordinator_root": str(project), "context_id": "php83"}
+        self.store.initialize_owner("discord")
+        self.store.select_plan_revision_value("a" * 64, "workspace_mode", "isolated")
+        self.store.select_plan_revision_value("a" * 64, "base_branch", "dependency/base")
+        old = {"markdown_sha256": "a" * 64, "mode": "stacked", "plan": {
+            "context": "php83", "execution_mode": "stacked", "workspace_mode": "da definire",
+            "base_branch": "da definire"}}
+        updated = {**old, "markdown_sha256": "b" * 64, "plan_json_sha256": "c" * 64,
+                   "validation": {"status": "required"},
+                   "plan": {**old["plan"], "workspace_mode": "isolated",
+                            "base_branch": "dependency/base"}}
+        message = InboundMessage(ChannelRef("discord", "thread"), "apply", "alice",
+                                 "/revise-plan confirm", NOW.isoformat(), language="it")
+        with patch("ai_evo_skills.conversation_service.report_plan", side_effect=[old, updated]), \
+             patch("ai_evo_skills.conversation_service.revision_choices", return_value={
+                 "context": ["php83"], "execution_mode": ["stacked"],
+                 "workspace_mode": ["isolated"], "base_branch": ["dependency/base"]}), \
+             patch("ai_evo_skills.conversation_service.project_handoff_skill",
+                   return_value=("cmd", "base")), \
+             patch("ai_evo_skills.conversation_service.prepare_plan_revision_base",
+                   return_value={"issue": 42, "status": "ready", "base_branch": "dependency/base",
+                                 "base_oid": "d" * 40}), \
+             patch("ai_evo_skills.conversation_service.preflight_plan_revision",
+                   return_value={"issue": 42, "status": "ready"}), \
+             patch.object(service, "_plan_next_step", return_value=("", ())), \
+             patch.object(service, "_invoke_project_skill") as delegated:
+            reply = service._handle_authorized(
+                self.store, IssueBinding(42, self.root / "issue-42", "discord", "thread"),
+                message, {"repository": "owner/repo", "assignees": ["alice"]},
+                Mock(assignee=Mock(return_value=True)), SimpleNamespace(developer_id="alice"))
+        delegated.assert_not_called()
+        self.assertEqual("workflow_result", reply.kind)
+        self.assertIn("Piano #42 revisionato", reply.text)
+        self.assertEqual({}, self.store.plan_revision_draft("a" * 64))
 
     def test_core_discord_response_templates_follow_contract_fields(self) -> None:
         fragments = discord_response_templates({
@@ -1346,7 +1425,7 @@ class ConversationCoreTest(unittest.TestCase):
             return (("cmd", "project-base") if role == "issue_base_record" else
                     ("recipe", "project-revision"))
 
-        with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), \
+        with patch("ai_evo_skills.conversation_service.report_plan", return_value=report) as plan_report, \
              patch("ai_evo_skills.conversation_service.revision_choices", return_value=choices), \
              patch("ai_evo_skills.conversation_service.project_handoff_skill", side_effect=mapped), \
              patch("ai_evo_skills.conversation_service.prepare_plan_revision_base",
@@ -1354,6 +1433,7 @@ class ConversationCoreTest(unittest.TestCase):
                                  "base_oid": "b" * 40}) as prepare, \
              patch("ai_evo_skills.conversation_service.preflight_plan_revision",
                    return_value={"issue": 42, "status": "ready"}), \
+             patch("ai_evo_skills.conversation_service.apply_plan_revision", return_value=None), \
              patch.object(service, "_invoke_project_skill", return_value=service._reply(
                  InboundMessage(channel, "revision-result", "alice", "/revise-plan confirm",
                                 NOW.isoformat(), language="it"), "workflow_result", "Piano aggiornato.")) as revise:
@@ -1373,6 +1453,14 @@ class ConversationCoreTest(unittest.TestCase):
             self.assertEqual("workflow_result", confirmed.kind)
             self.assertEqual(1, revise.call_count)
             self.assertEqual({}, self.store.plan_revision_draft(digest))
+            plan_report.return_value = {**report, "markdown_sha256": "c" * 64,
+                                        "plan": {**report["plan"], "workspace_mode": "isolated",
+                                                 "base_branch": branch}}
+            repeated = send("/revise-plan confirm", "confirm-again")
+            self.assertEqual("command_result", repeated.kind)
+            self.assertIn("!plan-info", repeated.text)
+            self.assertEqual(1, revise.call_count)
+            plan_report.return_value = report
             prepare.return_value = {"issue": 42, "status": "clarification-required",
                                     "reason": "base-not-published",
                                     "response": "Il branch base non è pubblicato."}
@@ -1381,6 +1469,50 @@ class ConversationCoreTest(unittest.TestCase):
             self.assertEqual("input_request", blocked.kind)
             self.assertNotIn("!revise-plan confirm", [action["command"] for action in blocked.actions])
             self.assertEqual(1, revise.call_count)
+
+    def test_plan_revision_reports_updated_plan_after_invalid_agent_output(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        service.contexts = Mock(project=self.root)
+        service.contexts.bound_issue.return_value = {
+            "coordinator_root": str(self.root), "context_id": "php83"}
+        self.store.initialize_owner("discord")
+        digest = "a" * 64
+        branch = "dependency/#41"
+        self.store.select_plan_revision_value(digest, "workspace_mode", "isolated")
+        self.store.select_plan_revision_value(digest, "base_branch", branch)
+        old = {"markdown_sha256": digest, "mode": "stacked", "plan": {
+            "context": "php83", "execution_mode": "stacked", "workspace_mode": "da definire",
+            "base_branch": "da definire"}}
+        new = {**old, "markdown_sha256": "b" * 64,
+               "plan": {**old["plan"], "workspace_mode": "isolated", "base_branch": branch}}
+        message = InboundMessage(ChannelRef("discord", "thread"), "bad-output", "alice",
+                                 "/revise-plan confirm", NOW.isoformat(), language="it")
+        with patch("ai_evo_skills.conversation_service.report_plan", side_effect=[old, new]), \
+             patch("ai_evo_skills.conversation_service.revision_choices", return_value={
+                 "context": ["php83"], "execution_mode": ["stacked"],
+                 "workspace_mode": ["isolated"], "base_branch": [branch]}), \
+             patch("ai_evo_skills.conversation_service.project_handoff_skill",
+                   side_effect=lambda _project, role: ("cmd", "base") if role == "issue_base_record"
+                   else ("recipe", "revision")), \
+             patch("ai_evo_skills.conversation_service.prepare_plan_revision_base",
+                   return_value={"issue": 42, "status": "ready", "base_branch": branch,
+                                 "base_oid": "c" * 40}), \
+             patch("ai_evo_skills.conversation_service.preflight_plan_revision",
+                   return_value={"issue": 42, "status": "ready"}), \
+             patch.object(service, "_invoke_project_skill",
+                          side_effect=ConversationError("invalid-output: expected a single JSON object")):
+            reply = service._handle_authorized(
+                self.store, IssueBinding(42, self.root / "issue-42", "discord", "thread"),
+                message, {"repository": "owner/repo", "assignees": ["alice"]},
+                Mock(assignee=Mock(return_value=True)), SimpleNamespace(developer_id="alice"))
+        self.assertEqual("input_request", reply.kind)
+        self.assertIn("piano locale è stato aggiornato", reply.text)
+        self.assertIn("!plan-info", [action["command"] for action in reply.actions])
+        self.assertEqual({}, self.store.plan_revision_draft(digest))
 
     def test_chat_clarification_buttons_select_a_read_only_path(self):
         from types import SimpleNamespace

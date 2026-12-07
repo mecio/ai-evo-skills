@@ -21,7 +21,7 @@ SCRIPT = re.compile(r"scripts/[A-Za-z0-9_.-]+\Z")
 def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     """Resolve a configured local script in the bound coordinator checkout."""
     if role not in {"plan_validation", "implementation_plan", "plan_revision_choices",
-                    "plan_revision_preflight", "plan_revision_base"}:
+                    "plan_revision_preflight", "plan_revision_base", "plan_revision_apply"}:
         raise ConversationError("unknown local handoff")
     index = project / ".ai-evo-prj/skills/config/conversations.yaml"
     try:
@@ -171,6 +171,43 @@ def prepare_plan_revision_base(project: Path, coordinator: Path, issue: int, dig
                 not isinstance(result.get("reason"), str) or not result["reason"]
                 or not isinstance(result.get("response"), str) or not result["response"])):
         raise ConversationError("plan revision base helper returned an invalid schema")
+    return result
+
+
+def apply_plan_revision(project: Path, coordinator: Path, issue: int, digest: str,
+                        selections: dict[str, str]) -> dict[str, Any] | None:
+    """Apply a project revision through a deterministic handoff when configured."""
+    try:
+        script = local_handoff_script(project, coordinator, "plan_revision_apply")
+    except ConversationError as exc:
+        if str(exc) == "project handoff is not configured: plan_revision_apply":
+            return None
+        raise
+    if not SHA.fullmatch(digest) or not selections or set(selections) - {
+            "context", "execution_mode", "workspace_mode", "base_branch"}:
+        raise ConversationError("invalid plan revision application request")
+    args = ["apply", "--issue", str(issue), "--expected-sha256", digest]
+    for key, value in selections.items():
+        if not isinstance(value, str) or not value or len(value) > 256:
+            raise ConversationError("invalid plan revision application value")
+        args.extend(("--" + key.replace("_", "-"), value))
+    result = _call(script, coordinator, args)
+    status = result.get("status")
+    if result.get("issue") != issue or status not in {"applied", "delegate", "clarification-required"}:
+        raise ConversationError("plan revision application returned an invalid schema")
+    if status == "applied":
+        receipt = result.get("receipt")
+        if (not isinstance(receipt, dict) or receipt.get("issue") != issue
+                or receipt.get("previous_sha256") != digest
+                or any(not isinstance(receipt.get(key), str) or not SHA.fullmatch(receipt[key])
+                       for key in ("markdown_sha256", "plan_json_sha256"))
+                or not isinstance(receipt.get("metadata"), dict)
+                or any(receipt["metadata"].get(key) != value for key, value in selections.items())):
+            raise ConversationError("plan revision application receipt is invalid")
+    elif status == "clarification-required" and (
+            not isinstance(result.get("reason"), str) or not result["reason"]
+            or not isinstance(result.get("response"), str) or not result["response"]):
+        raise ConversationError("plan revision application clarification is invalid")
     return result
 
 

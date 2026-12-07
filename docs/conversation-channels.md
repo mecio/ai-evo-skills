@@ -132,6 +132,7 @@ The bridge owns the public command names and the authorization checks. The appli
 | `!revise-plan` choices | `handoffs.plan_revision_choices`, with `kind: local-script`, `path`, and `protocol: 1` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!revise-plan` preflight | Optional `handoffs.plan_revision_preflight`, with `kind: local-script`, `path`, and `protocol: 1`; returns `ready` or a JSON clarification before the recipe starts | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!revise-plan` base preparation | Optional `handoffs.plan_revision_base`, with `kind: local-script`, `path`, and `protocol: 1`; verifies and records the selected base before offering plan confirmation | `.ai-evo-prj/skills/config/conversations.yaml` |
+| `!revise-plan` deterministic application | Optional `handoffs.plan_revision_apply`, with `kind: local-script`, `path`, and `protocol: 1`; applies verified local metadata and returns the script receipt, or delegates a workflow that still needs a recipe | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!revise-plan` confirmed revision | `handoffs.plan_revision`, with `kind: recipe` and a validated `name` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | Discussion in the `issue-project` thread | Optional `commands.project_discussion` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!new-issue` design and creation steps | `creation_step_command` and `creation_command` | Private `.ai-evo-work/conversations/config.json` |

@@ -11,6 +11,7 @@ Questo registro conserva i percorsi che hanno prodotto risposte ripetute o decis
 | [Domanda vecchia nello status](issue-12910-stale-status-question.md) | `!status` ripropone `single/review` dopo che la 03 ha registrato lo stack | `test_newer_supervisor_pause_supersedes_guided_breakdown_question` in `tests/test_conversation_core.py` |
 | [Conferma revisione prematura](issue-12910-revise-plan-base-confirmation.md) | La prima conferma si ferma perché il branch base non è ancora registrato | `test_plan_revision_prepares_base_before_offering_one_confirmation` in `tests/test_conversation_core.py` e `test_prepare_base_records_verified_selection_before_plan_confirmation` in `specs-enabu/tests/test_issue_implementation_plan_publication.py` |
 | [Recipe di revisione senza permesso per choices](issue-12910-revise-plan-choices-permission.md) | La conferma si ferma dopo aver tentato `choices`, mentre la capability consente solo `revise` | `test_plan_revision_recipe_uses_only_granted_revise_operation` in `specs-enabu/tests/test_conversation_catalog.py` |
+| [Piano aggiornato ma risposta non valida](issue-12910-revise-plan-invalid-output.md) | `revise` modifica il piano, poi la risposta in prosa causa `invalid-output` e una conferma successiva trova la bozza superata | `test_generic_plan_revision_apply_handoff_uses_project_script` nel core e `test_local_revision_apply_is_deterministic_and_retryable` in `specs-enabu`; restano i test del recupero precedente |
 
 I test di contratto verificano routing, input e schema. Il run reale `run-006` ha verificato il completamento della 03 per #12910; i test non garantiscono da soli che un modello produca sempre la risposta corretta in futuri run.
 
@@ -19,7 +20,9 @@ Comandi mirati:
 ```bash
 cd /home/devel/Documenti/git/repo/torostudio/ai-evo-skills
 PYTHONPATH=tests:tooling/src .venv/bin/python -m unittest test_conversation_core.ConversationCoreTest.test_service_never_runs_other_issue_or_non_assignee_proposal test_conversation_core.ConversationCoreTest.test_guided_handoff_accepts_one_scoped_choice_and_rejects_stale_click
+PYTHONPATH=tests:tooling/src .venv/bin/python -m unittest test_conversation_core.ConversationCoreTest.test_generic_plan_revision_apply_handoff_uses_project_script test_conversation_core.ConversationCoreTest.test_plan_revision_reports_updated_plan_after_invalid_agent_output
 
 cd /home/devel/Documenti/git/repo/evolvendo/specs-enabu
 python3 -m unittest tests.test_conversation_catalog.ConversationCatalogTest.test_issue_12910_stacked_breakdown_contract tests.test_issue_implementation_plan_publication.ImplementationPlanPublicationTest.test_stacked_items_record_as_layers_and_feed_canonical_plan
+python3 -m unittest tests.test_issue_implementation_plan_publication.ImplementationPlanPublicationTest.test_local_revision_apply_is_deterministic_and_retryable tests.test_issue_implementation_plan_publication.ImplementationPlanPublicationTest.test_ordinary_revision_apply_delegates_before_writing
 ```

@@ -29,7 +29,8 @@ from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
 from .conversation_plan_validation import (report_plan, validate_plan, revision_choices, revision_current,
-                                           preflight_plan_revision, prepare_plan_revision_base)
+                                           preflight_plan_revision, prepare_plan_revision_base,
+                                           apply_plan_revision)
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
@@ -1806,6 +1807,13 @@ class ConversationService:
                 confirm = True
                 inputs = draft
                 if not inputs:
+                    if all(not _plan_is_unset(current.get(key)) for key in
+                           ("context", "execution_mode", "workspace_mode", "base_branch")):
+                        return self._reply(message, "command_result",
+                                           say("Nessuna bozza da confermare: il piano corrente ha già tutte le impostazioni. Usa !plan-info per leggere il digest corrente e il passo di validazione.",
+                                               "No draft to confirm: the current plan has all settings. Use !plan-info to read its current digest and validation step."),
+                                           actions=({"label": say("Piano", "Plan"), "command": "!plan-info"},)
+                                           if message.channel.adapter == "discord" else ())
                     raise ConversationError(say("Nessuna scelta da confermare. Usa /revise-plan per iniziare.",
                                                 "There are no choices to confirm. Use /revise-plan to start."))
             else:
@@ -1871,9 +1879,6 @@ class ConversationService:
             ready, why_not = confirmation_ready(inputs)
             if not ready:
                 return self._reply(message, "input_request", why_not)
-            kind, name = project_handoff_skill(self.contexts.project, "plan_revision")
-            if kind != "recipe":
-                raise ConversationError("plan_revision must map to a recipe")
             preflight = preflight_plan_revision(self.contexts.project, coordinator, binding.issue, digest, inputs)
             if preflight is not None and preflight["status"] == "clarification-required":
                 lead = (f"Revisione del piano #{binding.issue} in pausa. " if message.language == "it"
@@ -1881,8 +1886,62 @@ class ConversationService:
                 hint = ("Le scelte restano in bozza." if message.language == "it" else
                         "Your choices remain in the draft.")
                 return self._reply(message, "input_request", lead + preflight["response"] + "\n" + hint)
-            result = self._invoke_project_skill(store, binding, message, developer.developer_id,
-                                                name, kind=kind, inputs={"expected_sha256": digest, **inputs})
+            try:
+                applied = apply_plan_revision(self.contexts.project, coordinator, binding.issue,
+                                              digest, inputs)
+            except ConversationError:
+                updated = report_plan(self.contexts.project, coordinator, binding.issue)
+                candidate = {**current, **inputs}
+                plan = updated.get("plan")
+                if (updated.get("markdown_sha256") == digest or not isinstance(plan, dict)
+                        or any(plan.get(key) != candidate.get(key) for key in
+                               ("context", "execution_mode", "workspace_mode", "base_branch"))):
+                    raise
+                store.clear_plan_revision_draft()
+                return self._reply(message, "input_request",
+                                   say("Il piano locale è stato aggiornato, ma la ricevuta non è verificata. Usa !plan-info per controllare il nuovo digest prima di proseguire.",
+                                       "The local plan was updated, but its receipt is unverified. Use !plan-info to check the new digest before continuing."),
+                                   actions=({"label": say("Piano", "Plan"), "command": "!plan-info"},)
+                                   if message.channel.adapter == "discord" else ())
+            if applied is not None and applied["status"] == "clarification-required":
+                return self._reply(message, "input_request", applied["response"])
+            if applied is not None and applied["status"] == "applied":
+                updated = report_plan(self.contexts.project, coordinator, binding.issue)
+                receipt = applied["receipt"]
+                if (updated.get("markdown_sha256") != receipt["markdown_sha256"]
+                        or updated.get("plan_json_sha256") != receipt["plan_json_sha256"]):
+                    raise ConversationError("Il report del piano non corrisponde alla revisione appena registrata.")
+                store.clear_plan_revision_draft()
+                status = updated["validation"]["status"]
+                summary = say(f"Piano #{binding.issue} revisionato. Validazione: {status}.",
+                              f"Plan #{binding.issue} revised. Validation: {status}.")
+                next_step, actions = self._plan_next_step(store, message, updated)
+                if next_step:
+                    summary += "\n\n" + next_step
+                return self._reply(message, "workflow_result", summary,
+                                   actions=actions if message.channel.adapter == "discord" else ())
+            kind, name = project_handoff_skill(self.contexts.project, "plan_revision")
+            if kind != "recipe":
+                raise ConversationError("plan_revision must map to a recipe")
+            try:
+                result = self._invoke_project_skill(store, binding, message, developer.developer_id,
+                                                    name, kind=kind, inputs={"expected_sha256": digest, **inputs})
+            except ConversationError as exc:
+                if "invalid-output" not in str(exc):
+                    raise
+                updated = report_plan(self.contexts.project, coordinator, binding.issue)
+                candidate = {**current, **inputs}
+                plan = updated.get("plan")
+                if (updated.get("markdown_sha256") == digest or not isinstance(plan, dict)
+                        or any(plan.get(key) != candidate.get(key) for key in
+                               ("context", "execution_mode", "workspace_mode", "base_branch"))):
+                    raise
+                store.clear_plan_revision_draft()
+                return self._reply(message, "input_request",
+                                   say("Il piano locale è stato aggiornato, ma l'output della recipe non è verificato. Usa !plan-info per controllare il nuovo digest e la validazione prima di proseguire.",
+                                       "The local plan was updated, but the recipe output is unverified. Use !plan-info to check the new digest and validation before continuing."),
+                                   actions=({"label": say("Piano", "Plan"), "command": "!plan-info"},)
+                                   if message.channel.adapter == "discord" else ())
             if result.kind != "input_request":
                 store.clear_plan_revision_draft()
             return result

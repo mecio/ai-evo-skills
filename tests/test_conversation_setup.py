@@ -93,6 +93,19 @@ class ConversationSetupTest(unittest.TestCase):
         self.assertEqual("scripts/demo-supervisor-github-issue-workflow",
                          _catalog_commands(self.project)[2])
 
+    def test_plan_revision_apply_handoff_requires_local_executable(self) -> None:
+        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        with index.open("a") as stream:
+            stream.write("handoffs:\n  plan_revision_apply: {kind: local-script, "
+                         "path: scripts/demo-plan-apply, protocol: 1}\n")
+        with self.assertRaisesRegex(ConversationSetupError, "plan_revision_apply"):
+            _catalog_commands(self.project)
+        script = self.project / ".ai-evo-prj/scripts/demo-plan-apply"
+        script.write_text("#!/bin/sh\n")
+        script.chmod(0o755)
+        self.assertEqual("scripts/demo-supervisor-github-issue-workflow",
+                         _catalog_commands(self.project)[2])
+
     @staticmethod
     def prompt(question: str) -> str:
         return "123456789012345678" if question.startswith("Discord user ID") else ""
