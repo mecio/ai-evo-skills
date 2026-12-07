@@ -9,6 +9,10 @@
     "issue": {"type": "integer", "minimum": 1},
     "profile": {"type": "string", "minLength": 1},
     "reason": {"type": "string", "minLength": 1},
+    "next_actions": {
+      "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true,
+      "items": {"enum": ["plan_info", "revise_plan", "run_menu", "status"]}
+    },
     "missing_inputs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
     "decision_request": {
       "type": "object",
@@ -46,5 +50,10 @@
       "type": ["object", "null"]
     },
     "daily_activity": {"type": "null"}
-  }
+  },
+  "allOf": [
+    {"if": {"required": ["next_actions"]},
+     "then": {"properties": {"status": {"const": "handoff-required"}},
+              "not": {"required": ["decision_request"]}}}
+  ]
 }

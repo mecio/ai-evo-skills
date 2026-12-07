@@ -275,6 +275,16 @@ class ConversationService:
         )
 
     @staticmethod
+    def _supervisor_next_actions(names: list[str], language: str) -> tuple[dict[str, str], ...]:
+        labels = ({"plan_info": "Piano", "revise_plan": "Completa piano",
+                   "run_menu": "Avvia workflow", "status": "Stato"} if language == "it" else
+                  {"plan_info": "Plan", "revise_plan": "Complete plan",
+                   "run_menu": "Start workflow", "status": "Status"})
+        commands = {"plan_info": "!plan-info", "revise_plan": "!revise-plan",
+                    "run_menu": "!run", "status": "!status"}
+        return tuple({"label": labels[name], "command": commands[name]} for name in names)
+
+    @staticmethod
     def _last_supervisor_pause(store: IssueConversationStore) -> dict[str, Any] | None:
         """Read the latest released supervisor pause as an advisory, never as effect authority."""
         root = store.issue_root / "supervisor"
@@ -307,24 +317,44 @@ class ConversationService:
                 return None
             recorded = read(run_root / f"{sequence:03d}-event.json")
             event = recorded.get("event")
+            event_type = (event.get("event_type", event.get("type"))
+                          if isinstance(event, dict) else None)
             if (recorded.get("sequence") != sequence or not isinstance(event, dict)
-                    or event.get("type") not in {"handoff", "waiting"}):
+                    or event_type not in {"handoff", "waiting"}):
                 return None
             report = event.get("report")
-            if event["type"] == "handoff" and not isinstance(report, dict):
+            if event_type == "handoff" and report is not None and not isinstance(report, dict):
                 return None
-            missing = report.get("missing_inputs", []) if isinstance(report, dict) else []
+            missing = (report.get("missing_inputs", []) if isinstance(report, dict)
+                       else event.get("missing_inputs", []))
             reason = event.get("reason") or (report.get("reason") if isinstance(report, dict) else None)
             if (isinstance(report, dict) and report.get("issue") != store.issue
+                    or event.get("issue", store.issue) != store.issue
                     or not isinstance(reason, str) or not reason
                     or not isinstance(missing, list)
                     or any(not isinstance(item, str) or not item for item in missing)):
                 return None
-            return {"event_type": event["type"], "profile": state.get("profile"),
-                    "status": report.get("status") if isinstance(report, dict) else None,
+            return {"event_type": event_type, "profile": state.get("profile"),
+                    "recorded_at": recorded.get("recorded_at"),
+                    "status": report.get("status") if isinstance(report, dict) else event.get("status"),
                     "reason": reason, "missing_inputs": missing}
         except (OSError, ValueError, UnicodeError, KeyError):
             return None
+
+    def _current_supervisor_notice(self, store: IssueConversationStore) -> dict[str, Any] | None:
+        """Ignore a saved question superseded by the latest supervisor pause."""
+        notice = store.supervisor_notice()
+        if notice is None or not notice["waiting"]:
+            return notice
+        pause = self._last_supervisor_pause(store)
+        if pause is None:
+            return notice
+        try:
+            question_at = datetime.fromisoformat(notice["question_at"].replace("Z", "+00:00"))
+            pause_at = datetime.fromisoformat(pause["recorded_at"].replace("Z", "+00:00"))
+        except (KeyError, AttributeError, ValueError):
+            return notice
+        return None if pause_at > question_at else notice
 
     @staticmethod
     def _interrupted_supervisor_profile(store: IssueConversationStore) -> str:
@@ -1235,7 +1265,7 @@ class ConversationService:
                     checkpoint_resumable = True
             waiting_for_input = False
             if state["active_work"] is None:
-                notice = store.supervisor_notice()
+                notice = self._current_supervisor_notice(store)
                 pending_input = store.get_pending()
                 if (isinstance(pending_input, dict)
                         and pending_input.get("kind") == "supervisor_input"
@@ -1287,6 +1317,18 @@ class ConversationService:
                             summary += (f" Risoluzione: usa /run {pause['profile']} per riprendere dal worklog."
                                         if message.language == "it" else
                                         f" Resolution: use /run {pause['profile']} to resume from the worklog.")
+                        elif (pause["status"] == "manual-assessment-required"
+                              and "plan-settings-required" in pause["reason"]):
+                            prefix = "!" if message.channel.adapter == "discord" else "/"
+                            summary += (f" Prossimo passo: usa {prefix}plan-info, poi {prefix}revise-plan "
+                                        "per completare modalità workspace e branch base; valida il nuovo digest."
+                                        if message.language == "it" else
+                                        f" Next: use {prefix}plan-info, then {prefix}revise-plan to complete "
+                                        "workspace mode and base branch; validate the new digest.")
+                            if (message.channel.adapter == "discord" and is_assignee
+                                    and owner == message.channel.channel_key):
+                                status_actions = self._supervisor_next_actions(
+                                    ["plan_info", "revise_plan"], message.language)
                         elif pause["missing_inputs"]:
                             summary += (f" Risolvi gli input mancanti: {', '.join(pause['missing_inputs'])}."
                                         if message.language == "it" else
@@ -1297,9 +1339,12 @@ class ConversationService:
                                         " Resolve the reported blocker before resuming with /run.")
                 if notice is not None and notice["waiting"]:
                     waiting_for_input = True
-                    label = ("**In attesa di una tua decisione**" if message.language == "it"
-                             else "**Waiting for your decision**")
                     guided = notice.get("decision_request")
+                    navigation = isinstance(notice.get("next_actions"), list)
+                    label = (("**Passo disponibile**" if message.language == "it" else "**Next step available**")
+                             if navigation else
+                             ("**In attesa di una tua decisione**" if message.language == "it"
+                              else "**Waiting for your decision**"))
                     notice_reason = (guided["question"] if isinstance(guided, dict)
                                      and isinstance(guided.get("question"), str) else
                                      self._status_reason(store, message, developer.developer_id,
@@ -1317,6 +1362,11 @@ class ConversationService:
                                 for option in options)
                             status_actions += ({"label": "Discutiamone" if message.language == "it" else "Discuss",
                                                 "command": f"!discuss-choice {guided['id']}"},)
+                    elif (message.channel.adapter == "discord" and is_assignee
+                          and owner == message.channel.channel_key
+                          and isinstance(notice.get("next_actions"), list)):
+                        status_actions = self._supervisor_next_actions(
+                            notice["next_actions"], message.language)
                     summary = label + "\n\n" + notice_reason[:48_000] + "\n\n" + summary
                 elif waiting_for_input:
                     label = ("**In attesa di una tua risposta**" if message.language == "it"
@@ -1447,7 +1497,7 @@ class ConversationService:
                     return self._reply(message, "error", "Opzione non valida per la domanda corrente.")
                 return self._supervise(store, binding, message, developer.developer_id,
                                        pending_input["profile"], {"workspace_mode": option_id})
-            notice = store.supervisor_notice()
+            notice = self._current_supervisor_notice(store)
             request = notice.get("decision_request") if notice and notice.get("waiting") else None
             if (not isinstance(request, dict) or request.get("id") != question_id
                     or notice.get("attempt") != _attempt(store.issue_root)):
@@ -1861,7 +1911,7 @@ class ConversationService:
                 return self._reply(message, "input_request", f"Specifica il valore di {missing[0]}.")
             return self._supervise(store, binding, message, developer.developer_id,
                                    pending_input["profile"], {missing[0]: answer})
-        notice = store.supervisor_notice()
+        notice = self._current_supervisor_notice(store)
         # Short explicit decisions are scoped to the saved question, never interpreted as shell commands.
         decision = message.text.strip().casefold().rstrip(".")
         decisions = {"scartarli", "scarta i file", "scarta i file non tracciati", "discard them",
@@ -2254,6 +2304,14 @@ class ConversationService:
                     raise ConversationError("invalid supervisor decision option")
                 ids.add(option["id"])
             decision = {**decision, "id": uuid.uuid4().hex[:16]}
+        next_actions = value.get("next_actions")
+        if next_actions is not None and (
+                status != "handoff-required" or decision is not None
+                or not isinstance(next_actions, list) or not 1 <= len(next_actions) <= 3
+                or any(not isinstance(item, str) or item not in {
+                    "plan_info", "revise_plan", "run_menu", "status"} for item in next_actions)
+                or len(set(next_actions)) != len(next_actions)):
+            raise ConversationError("invalid supervisor next actions")
         if (requested_action == "resume-interrupted-implementation"
                 and status == "incomplete" and missing in (None, []) and decision is None
                 and _continued_segments < 8 and store.cancel_request() is None):
@@ -2270,7 +2328,7 @@ class ConversationService:
         store.set_pending(None)
         waiting = status == "handoff-required" or bool(missing)
         store.set_supervisor_notice(reason, waiting=waiting, profile=profile,
-                                    decision_request=decision)
+                                    decision_request=decision, next_actions=next_actions)
         if message.language == "it":
             store.save_status_translation(reason, "it", reason)
         kind = "input_request" if waiting else "workflow_result"
@@ -2293,7 +2351,9 @@ class ConversationService:
             actions += ({"label": "Discutiamone" if message.language == "it" else "Discuss",
                          "command": f"!discuss-choice {decision['id']}"},)
             return self._reply(message, kind, question, actions=actions)
-        return self._reply(message, kind, reason[:64_000])
+        actions = self._supervisor_next_actions(next_actions, message.language) if next_actions else ()
+        return self._reply(message, kind, reason[:64_000],
+                           actions=actions if message.channel.adapter == "discord" else ())
 
     def _discuss(self, store: IssueConversationStore, binding: IssueBinding,
                  message: InboundMessage, actor: str, repository: str,

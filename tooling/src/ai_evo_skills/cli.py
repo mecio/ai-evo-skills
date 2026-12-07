@@ -53,6 +53,7 @@ from .conversation_identity import IdentityDirectory
 from .conversation_crypto import encrypt_identities, decrypt_identities
 from .conversation_models import ChannelRef, ConversationError, InboundMessage
 from .conversation_service import ConversationConfig, ConversationService
+from .conversation_response_templates import discord_response_templates
 from .conversation_progression import load_progression
 from .conversation_context import ConversationContexts
 from .conversation_setup import (ConversationSetupError, guided_setup as guided_conversation_setup,
@@ -2013,6 +2014,7 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
     if output_adapter == "discord":
         schema = application.get("output_contract", {}).get("schema", {})
         properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
+        envelope["instructions"].extend(discord_response_templates(properties))
         if "clarification_request" in properties:
             envelope["instructions"].append(
                 "The user receives this result in a Discord issue thread. When asking the developer to choose "
@@ -2040,6 +2042,14 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
                 "scope instead of asking the same question again. Do not direct the user to a local terminal for "
                 "that decision. Keep terminal commands only when the workflow has no supported Discord action, "
                 "and explain the actual blocker.")
+            if "next_actions" in properties:
+                envelope["instructions"].append(
+                    "For a handoff with a supported next step rather than a developer decision, use the "
+                    "next_actions array from the output schema. Choose only the listed command identifiers, "
+                    "for example plan_info and revise_plan when plan settings are missing. The bridge renders "
+                    "these as buttons; they navigate to existing commands and do not approve a plan or start "
+                    "implementation. Do not combine next_actions with decision_request, and never infer an "
+                    "action from a free-text suggestion.")
     elif output_adapter == "cli":
         envelope["instructions"].append(
             "The user receives this result in an interactive CLI session. Use CLI syntax for follow-up actions.")

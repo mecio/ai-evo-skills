@@ -1,0 +1,23 @@
+# Casi d'uso problematici
+
+Questo registro conserva i percorsi che hanno prodotto risposte ripetute o decisioni errate nel bridge conversazionale. Prima di cambiare routing, handoff o cataloghi, controllare il caso pertinente e mantenere il suo controllo di regressione.
+
+| Caso | Sintomo | Controllo automatico |
+| --- | --- | --- |
+| [Richiesta operativa persa](conversation-request-lost.md) | Il supervisor riparte dalla domanda iniziale dopo una richiesta esplicita | `test_service_never_runs_other_issue_or_non_assignee_proposal` in `tests/test_conversation_core.py` |
+| [Scelta stacked non eseguibile](issue-12910-stacked-breakdown.md) | La 03 offre solo `single` o `review` e non registra lo stack | `test_issue_12910_stacked_breakdown_contract` in `specs-enabu/tests/test_conversation_catalog.py` |
+| [Perimetro inventato nella discussione](issue-12910-scope-drift.md) | Compare `OrderResult` benché assente dall'analisi 02 | Lo stesso test di catalogo verifica la mappa; serve ancora una prova end-to-end della risposta del modello |
+| [Breakdown stacked non consumabile dal piano](issue-12910-stacked-items-layers.md) | La 03 registra `items`, poi `record_plan` richiede `layers` | `test_stacked_items_record_as_layers_and_feed_canonical_plan` in `specs-enabu/tests/test_issue_implementation_plan_publication.py` |
+| [Domanda vecchia nello status](issue-12910-stale-status-question.md) | `!status` ripropone `single/review` dopo che la 03 ha registrato lo stack | `test_newer_supervisor_pause_supersedes_guided_breakdown_question` in `tests/test_conversation_core.py` |
+
+I test di contratto verificano routing, input e schema. Il run reale `run-006` ha verificato il completamento della 03 per #12910; i test non garantiscono da soli che un modello produca sempre la risposta corretta in futuri run.
+
+Comandi mirati:
+
+```bash
+cd /home/devel/Documenti/git/repo/torostudio/ai-evo-skills
+PYTHONPATH=tests:tooling/src .venv/bin/python -m unittest test_conversation_core.ConversationCoreTest.test_service_never_runs_other_issue_or_non_assignee_proposal test_conversation_core.ConversationCoreTest.test_guided_handoff_accepts_one_scoped_choice_and_rejects_stale_click
+
+cd /home/devel/Documenti/git/repo/evolvendo/specs-enabu
+python3 -m unittest tests.test_conversation_catalog.ConversationCatalogTest.test_issue_12910_stacked_breakdown_contract tests.test_issue_implementation_plan_publication.ImplementationPlanPublicationTest.test_stacked_items_record_as_layers_and_feed_canonical_plan
+```

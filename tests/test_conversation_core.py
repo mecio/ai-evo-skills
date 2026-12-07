@@ -22,6 +22,7 @@ from ai_evo_skills.conversation_store import redact_text
 from ai_evo_skills.conversation_router import explicit_opposition, explicit_remote_confirmation, parse_command
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
+from ai_evo_skills.conversation_response_templates import discord_response_templates
 from ai_evo_skills.conversation_activity_status import workflow_status
 from ai_evo_skills.conversation_progress import detailed_progress, station_progress
 from ai_evo_skills.conversation_model_routing import ModelRouting, default_value
@@ -53,6 +54,24 @@ class ConversationCoreTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
+
+    def test_core_discord_response_templates_follow_contract_fields(self) -> None:
+        fragments = discord_response_templates({
+            "decision_request": {}, "next_actions": {}, "unrelated": {}})
+        self.assertEqual(2, len(fragments))
+        self.assertIn('"decision_request"', fragments[0])
+        self.assertIn('"next_actions"', fragments[1])
+        self.assertNotIn("clarification_request", "\n".join(fragments))
+        for fragment in fragments:
+            payload = json.loads(fragment.split("\n", 1)[1])
+            if "next_actions" in payload:
+                payload["next_actions"] = ["plan_info", "revise_plan"]
+            self.assertEqual(1, len(payload))
+        clarification = discord_response_templates({"clarification_request": {}})
+        self.assertEqual(1, len(clarification))
+        self.assertIn('"clarification_request"', clarification[0])
+        json.loads(clarification[0].split("\n", 1)[1])
+        self.assertEqual([], discord_response_templates({"unrelated": {}}))
 
     def test_resume_continues_verified_recovery_segments_without_another_command(self) -> None:
         service = ConversationService(self.root, self.root / "identities.json",
@@ -1194,6 +1213,40 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("error", stale.kind)
         self.assertIn("non è più attiva", stale.text)
 
+    def test_supervisor_next_actions_render_and_survive_status(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        self.store.initialize_owner("discord")
+        request = InboundMessage(channel, "next-actions", "alice", "/run", NOW.isoformat(), language="it")
+        output = {"issue": 42, "profile": "supervised-local", "status": "handoff-required",
+                  "reason": "Completa le impostazioni del piano.", "missing_inputs": [],
+                  "next_actions": ["plan_info", "revise_plan"]}
+        with patch.object(service, "_run", return_value=output):
+            reply = service._supervise(self.store, binding, request, "alice", "supervised-local")
+        self.assertEqual(("!plan-info", "!revise-plan"),
+                         tuple(action["command"] for action in reply.actions))
+        identities = Mock()
+        identities.assignee.return_value = True
+        status = service._handle_authorized(
+            IssueConversationStore(self.root, 42), binding,
+            InboundMessage(channel, "next-actions-status", "alice", "/status",
+                           NOW.isoformat(), language="it"),
+            {"repository": "owner/repo", "assignees": ["alice"]},
+            identities, SimpleNamespace(developer_id="alice"))
+        self.assertEqual(reply.actions, status.actions)
+        self.assertIn("Passo disponibile", status.text)
+        for invalid in (["revise_plan", "revise_plan"], ["approve_plan"],
+                        ["plan_info", {"command": "!run"}]):
+            with self.subTest(invalid=invalid), patch.object(service, "_run", return_value={
+                    **output, "next_actions": invalid}):
+                with self.assertRaisesRegex(ConversationError, "invalid supervisor next actions"):
+                    service._supervise(self.store, binding, request, "alice", "supervised-local")
+
     def test_chat_clarification_buttons_select_a_read_only_path(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -1343,6 +1396,56 @@ class ConversationCoreTest(unittest.TestCase):
         notice = self.store.supervisor_notice()
         self.assertTrue(notice["waiting"])
         self.assertEqual("673a57c8d6ff4299", notice["decision_request"]["id"])
+
+    def test_newer_supervisor_pause_supersedes_guided_breakdown_question(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        self.store.initialize_owner("discord")
+        self.store.set_supervisor_notice("Vecchia scelta single/review", waiting=True,
+                                         profile="supervised-local", decision_request={
+                                             "id": "673a57c8d6ff4299", "question": "Single o review?",
+                                             "options": [
+                                                 {"id": "single", "label": "Single", "description": "Un branch"},
+                                                 {"id": "review", "label": "Review", "description": "Rivedere"}]})
+        question_at = datetime.fromisoformat(self.store.supervisor_notice()["question_at"])
+        supervisor = self.root / "issue-42/supervisor"
+        run = supervisor / "runs/run-006"
+        run.mkdir(parents=True)
+        (supervisor / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "status": "released",
+            "current_assignment": "run-006", "profile": "supervised-local",
+            "updated_at": (question_at + timedelta(seconds=2)).isoformat()}))
+        (run / "run.json").write_text(json.dumps({"status": "released", "events": 1}))
+        (run / "001-event.json").write_text(json.dumps({
+            "sequence": 1, "recorded_at": (question_at + timedelta(seconds=1)).isoformat(),
+            "event": {"event_type": "handoff", "status": "manual-assessment-required",
+                      "reason": "plan-settings-required: completa le impostazioni del piano.",
+                      "missing_inputs": []}}))
+        channel = ChannelRef("discord", "thread")
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        identities = Mock()
+        identities.assignee.return_value = True
+        metadata = {"repository": "owner/repo", "assignees": ["alice"]}
+        developer = SimpleNamespace(developer_id="alice")
+        status = service._handle_authorized(self.store, binding,
+                                            InboundMessage(channel, "status-new", "alice", "/status",
+                                                           question_at.isoformat(), language="it"),
+                                            metadata, identities, developer)
+        self.assertIn("completa le impostazioni del piano", status.text)
+        self.assertIn("!plan-info, poi !revise-plan", status.text)
+        self.assertNotIn("Single o review", status.text)
+        self.assertEqual(("!plan-info", "!revise-plan"),
+                         tuple(action["command"] for action in status.actions))
+        old_choice = service._handle_authorized(self.store, binding,
+                                                InboundMessage(channel, "old-choice", "alice",
+                                                               "/choose 673a57c8d6ff4299 single",
+                                                               question_at.isoformat(), language="it"),
+                                                metadata, identities, developer)
+        self.assertEqual("error", old_choice.kind)
+        self.assertIn("non è più attiva", old_choice.text)
 
     def test_discord_sink_attaches_guided_buttons_only_to_last_part(self):
         from unittest.mock import Mock

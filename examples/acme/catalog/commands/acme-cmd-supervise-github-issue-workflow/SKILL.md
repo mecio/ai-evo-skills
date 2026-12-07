@@ -60,6 +60,14 @@ For a choice in a Discord conversation, add this object to the `handoff-required
 
 Use stable, distinct option IDs; keep the question under 1000 characters, labels under 80, and descriptions under 300. The bridge renders each option as a button and provides a separate Discuss button. On the next invocation, treat `developer_instructions.selected_option` as the selected path, recheck current evidence, and ask only for details still missing. Do not treat the click as authorization for a remote effect.
 
+For a handoff with supported navigation rather than a choice, use this template instead of prose commands:
+
+```json
+"next_actions": ["plan_info", "revise_plan"]
+```
+
+Use only `plan_info`, `revise_plan`, `run_menu`, or `status` and include the field only with `handoff-required`, without `decision_request`. The bridge turns these identifiers into buttons for existing commands; a button does not approve the plan or authorize remote effects. Verify the current report before selecting actions.
+
 ## Constraints
 
 - Do not infer authorization, decisions, or missing inputs.
