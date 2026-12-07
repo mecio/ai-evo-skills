@@ -14,6 +14,7 @@ from .conversation_store import _private_directory, _read_json, _write_json
 
 ROUTES = ("discussion", "inquiry", "supervisor", "project_discussion")
 ADAPTERS = ("claude", "codex")
+REASONING_LEVELS = ("low", "medium", "high")
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 
 
@@ -27,13 +28,15 @@ def default_value(adapter: str) -> dict[str, Any]:
     if adapter not in ADAPTERS:
         raise ConversationError("unknown model adapter")
     return {"schema_version": 1, "adapter": adapter,
-            "routes": {route: None for route in ROUTES}}
+            "routes": {route: None for route in ROUTES},
+            "reasoning": {route: None for route in ROUTES}}
 
 
 @dataclass(frozen=True)
 class ModelRouting:
     adapter: str
     routes: dict[str, str | None]
+    reasoning: dict[str, str | None] | None = None
 
     @classmethod
     def load(cls, root: Path, adapter: str, *, repair_permissions: bool = False) -> ModelRouting:
@@ -42,20 +45,30 @@ class ModelRouting:
         if value is None:
             value = default_value(adapter)  # Existing installations retain native model selection until setup.
         routes = value.get("routes")
-        if (set(value) != {"schema_version", "adapter", "routes"}
+        reasoning = value.get("reasoning", {route: None for route in ROUTES})
+        if (set(value) not in ({"schema_version", "adapter", "routes"},
+                               {"schema_version", "adapter", "routes", "reasoning"})
                 or type(value["schema_version"]) is not int or value["schema_version"] != 1
                 or value["adapter"] != adapter or not isinstance(routes, dict)
                 or set(routes) != set(ROUTES)
                 or any(model is not None and (not isinstance(model, str)
                                               or MODEL_NAME.fullmatch(model) is None)
-                       for model in routes.values())):
+                       for model in routes.values())
+                or not isinstance(reasoning, dict) or set(reasoning) != set(ROUTES)
+                or any(level is not None and level not in REASONING_LEVELS
+                       for level in reasoning.values())):
             raise ConversationError(f"invalid model routing for {adapter}")
-        return cls(adapter, routes)
+        return cls(adapter, routes, reasoning)
 
     def model(self, route: str) -> str | None:
         if route not in ROUTES:
             raise ConversationError("unknown model routing role")
         return self.routes[route]
+
+    def reasoning_level(self, route: str) -> str | None:
+        if route not in ROUTES:
+            raise ConversationError("unknown model routing role")
+        return (self.reasoning or {}).get(route)
 
 
 def ensure_default(root: Path, adapter: str) -> bool:

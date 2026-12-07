@@ -245,6 +245,11 @@ argument takes effect. Commands listed in `current_mode_commands` remain in the 
 their resolved executor is `current`; use this only for commands that must hold a live dialogue. A conversation
 turn is already delegated and still receives the routed model. The project must list every catalog command
 when enforcement is enabled. The model route does not change the command's capability policy.
+
+For conversation turns without an enforced catalog command route, the bridge can override the model and
+reasoning effort by conversation role in its adapter-specific `model-routing.json`. An enforced catalog
+route supplies both choices for that command. The conversation bridge can select a separate catalog AI for direct issue skill invocations and supervisor-planned recipes; explicit recipe step executors still take precedence. See [conversation model and reasoning routing](conversation-channels.md#conversation-model-and-reasoning-routing).
+
 For a command listed in `escalations.deep.commands`, `runtime command plan --deep-reason TEXT` selects the
 deep model for that one invocation. For a recipe, pass `runtime recipe plan --deep-step STEP_ID=REASON` for each
 eligible command step requiring the deeper model. A missing reason, unknown step, or ineligible command is

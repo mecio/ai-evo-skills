@@ -374,6 +374,29 @@ class CliIntegrationTest(unittest.TestCase):
                 "steps": [{"id": "inspect", "uses": "abc-inspect"}],
                 "outputs": {"result": {"value": "${{ steps.inspect.output }}"}},
             }), encoding="utf-8")
+            with patch.dict(CLI_ENV, {"AI_EVO_CATALOG_ADAPTER": "claude"}):
+                routed = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow",
+                                      "--adapter", "codex", "--conversation-origin")
+                self.assertEqual(0, routed.returncode, routed.stderr)
+                self.assertEqual("claude", json.loads(routed.stdout)["profile"]["adapter"])
+                routed_without_flag = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow",
+                                                   "--adapter", "codex")
+                self.assertEqual(0, routed_without_flag.returncode, routed_without_flag.stderr)
+                self.assertEqual("claude", json.loads(routed_without_flag.stdout)["profile"]["adapter"])
+                explicit = yaml.safe_load((recipe / "recipe.yaml").read_text())
+                explicit["steps"][0]["executor"] = "codex"
+                (recipe / "recipe.yaml").write_text(yaml.safe_dump(explicit), encoding="utf-8")
+                delegated = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow",
+                                         "--adapter", "codex", "--conversation-origin")
+                self.assertEqual(0, delegated.returncode, delegated.stderr)
+                self.assertEqual("codex", json.loads(delegated.stdout)["execution"]["steps"][0]
+                                 ["application"]["executor"])
+                del explicit["steps"][0]["executor"]
+                (recipe / "recipe.yaml").write_text(yaml.safe_dump(explicit), encoding="utf-8")
+            ordinary = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow",
+                                    "--adapter", "codex")
+            self.assertEqual(0, ordinary.returncode, ordinary.stderr)
+            self.assertEqual("codex", json.loads(ordinary.stdout)["profile"]["adapter"])
             deep_recipe = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow",
                                        "--adapter", "claude", "--deep-step", "inspect=cross-component invariants")
             self.assertEqual(0, deep_recipe.returncode, deep_recipe.stderr)

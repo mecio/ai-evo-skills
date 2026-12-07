@@ -353,8 +353,10 @@ class ConversationSetupTest(unittest.TestCase):
         self.assertEqual(0o600, routing.stat().st_mode & 0o777)
         customized = json.loads(routing.read_text())
         customized["routes"]["inquiry"] = "claude-haiku-test"
+        customized["reasoning"]["inquiry"] = "low"
         routing.write_text(json.dumps(customized))
         self.assertEqual("claude-haiku-test", ModelRouting.load(self.root, "claude").model("inquiry"))
+        self.assertEqual("low", ModelRouting.load(self.root, "claude").reasoning_level("inquiry"))
         identity = IdentityDirectory.load(directory / "identities.json").developers[0]
         self.assertEqual(("demo/project",), identity.repository_allowlist)
         self.assertFalse(identity.can_create_issue)
@@ -364,6 +366,27 @@ class ConversationSetupTest(unittest.TestCase):
         self.assertEqual([], result["created"])
         self.assertEqual(before, (github_path.read_bytes(), discord_path.read_bytes()))
         self.assertEqual(customized, json.loads(routing.read_text()))
+
+    def test_existing_model_routing_without_reasoning_remains_valid(self) -> None:
+        routing = self.root / "integrations/connectors/codex/model-routing.json"
+        routing.parent.mkdir(mode=0o700, parents=True)
+        legacy = default_value("codex")
+        del legacy["reasoning"]
+        routing.write_text(json.dumps(legacy))
+        routing.chmod(0o600)
+        loaded = ModelRouting.load(self.root, "codex")
+        self.assertIsNone(loaded.reasoning_level("discussion"))
+        self.assertEqual(legacy, json.loads(routing.read_text()))
+
+    def test_invalid_reasoning_level_is_rejected(self) -> None:
+        routing = self.root / "integrations/connectors/codex/model-routing.json"
+        routing.parent.mkdir(mode=0o700, parents=True)
+        value = default_value("codex")
+        value["reasoning"]["inquiry"] = "maximum"
+        routing.write_text(json.dumps(value))
+        routing.chmod(0o600)
+        with self.assertRaisesRegex(ConversationError, "invalid model routing for codex"):
+            ModelRouting.load(self.root, "codex")
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_invalid_discord_id_does_not_write_configuration(self, _preflight) -> None:

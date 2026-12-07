@@ -62,6 +62,7 @@ class AgentPort(Protocol):
     def run(self, turn_id: str, command: str, adapter: str, inputs: dict[str, str],
             artifacts: Path, *, read_only: bool = False,
             model: str | None = None,
+            catalog_adapter: str | None = None,
             on_start: Any = None, on_finish: Any = None,
             project_root: Path | None = None,
             conversation_required: bool = False,
@@ -171,6 +172,12 @@ class ConversationService:
                       message: InboundMessage) -> tuple[str, str | None]:
         default, revision = project_ai_selection(self.worklog_root, self.config.ai_adapter)
         return store.ai_adapter(message.channel, default, revision=revision), revision
+
+    def _catalog_ai_selection(self, store: IssueConversationStore,
+                              message: InboundMessage) -> tuple[str, str | None]:
+        default, revision = project_ai_selection(self.worklog_root, self.config.ai_adapter,
+                                                 kind="catalog")
+        return store.ai_adapter(message.channel, default, revision=revision, kind="catalog"), revision
 
     def _plan_completion_required(self, issue: int, coordinator: Path) -> bool:
         """Guard projects using the plan revision contract before approval or stage 04."""
@@ -904,6 +911,11 @@ class ConversationService:
             model = routing.model(route)
             if model is not None:
                 run_options["model"] = model
+            reasoning = routing.reasoning_level(route)
+            if reasoning is not None:
+                run_options["reasoning"] = reasoning
+            if command == self.config.supervisor_command:
+                run_options["catalog_adapter"] = self._catalog_ai_selection(store, message)[0]
             if execution_root is not None:
                 run_options["project_root"] = execution_root
                 run_options["conversation_required"] = diagnostics is None
@@ -1102,22 +1114,35 @@ class ConversationService:
             prefix = "!" if message.channel.adapter == "discord" else "/"
             text = command_list(language=message.language, prefix=prefix)
             return self._reply(message, "command_result", text)
-        if command and command.name == "switch-ai":
+        if command and command.name in {"switch-ai", "switch-ai-core", "switch-ai-catalog"}:
+            kind = "catalog" if command.name == "switch-ai-catalog" else "core"
+            current, revision = (self._catalog_ai_selection(store, message) if kind == "catalog"
+                                 else self._ai_selection(store, message))
+            if command.argument is None and command.name != "switch-ai":
+                project_default, _ = project_ai_selection(self.worklog_root, self.config.ai_adapter,
+                                                          kind=kind)
+                scope_it = "questa issue" if kind == "catalog" else "questa conversazione"
+                scope_en = "this issue" if kind == "catalog" else "this conversation"
+                response = (f"IA {kind} corrente per {scope_it}: {current}; default del progetto: {project_default}."
+                            if message.language == "it" else
+                            f"Current {kind} AI for {scope_en}: {current}; project default: {project_default}.")
+                return self._reply(message, "command_result", response)
             if not is_assignee or owner != message.channel.channel_key:
                 return self._reply(message, "error", "Solo l'Assignee titolare può cambiare IA."
                                    if message.language == "it" else "Only the owning Assignee may switch AI.")
             if store.snapshot()["active_work"] is not None:
                 return self._reply(message, "error", "Attendi la fine del turno operativo prima di cambiare IA."
                                    if message.language == "it" else "Wait for the active work turn before switching AI.")
-            current, revision = self._ai_selection(store, message)
             selected = command.argument or ("claude" if current == "codex" else "codex")
             ModelRouting.load(self.worklog_root, selected)
-            store.set_ai_adapter(message.channel, selected, require_idle=True, revision=revision)
+            store.set_ai_adapter(message.channel, selected, require_idle=True,
+                                 revision=revision, kind=kind)
+            switch = "switch-ai-catalog" if kind == "catalog" else "switch-ai-core"
             actions = tuple({"label": f"{name.title()}{' ✓' if name == selected else ''}",
-                             "command": f"!switch-ai {name}"} for name in ("codex", "claude"))
-            response = (f"IA della conversazione: {selected}. Il transcript resta disponibile ai prossimi turni."
+                             "command": f"!{switch} {name}"} for name in ("codex", "claude"))
+            response = (f"IA {'del catalogo' if kind == 'catalog' else 'del core'} per questa issue: {selected}. Il transcript resta disponibile ai prossimi turni."
                         if message.language == "it" else
-                        f"Conversation AI: {selected}. The transcript remains available to future turns.")
+                        f"{'Catalog' if kind == 'catalog' else 'Core'} AI for this issue: {selected}. The transcript remains available to future turns.")
             return self._reply(message, "command_result", response,
                                actions=actions if message.channel.adapter == "discord" else ())
         if command and command.name == "context":
@@ -1241,12 +1266,12 @@ class ConversationService:
             if message.language == "it":
                 summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "
                            f"turno attivo: {active}; richieste in coda: {len(state['queue'])}; "
-                           f"IA del dialogo: {self._ai_selection(store, message)[0]}; "
+                           f"IA core: {self._ai_selection(store, message)[0]}; IA catalogo: {self._catalog_ai_selection(store, message)[0]}; "
                            f"lingua: italiano (it); autopilot: {autopilot_label}.")
             else:
                 summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversation: Owner channel: {state['owner_channel'] or 'none'}; "
                            f"active turn: {active}; queued requests: {len(state['queue'])}; "
-                           f"Conversation AI: {self._ai_selection(store, message)[0]}; "
+                           f"Core AI: {self._ai_selection(store, message)[0]}; catalog AI: {self._catalog_ai_selection(store, message)[0]}; "
                            f"language: English (en); autopilot: {autopilot_label}.")
             summary += f"{remote}{missing_assignees}\n{workflow_status(self.worklog_root, binding.issue, message.language)}"
             recovery_hint = self._status_recovery_hint(store, state, message, is_assignee=is_assignee)
@@ -1377,7 +1402,7 @@ class ConversationService:
                 selected, _ = self._ai_selection(store, message)
                 status_actions = tuple(
                     {"label": f"{name.title()}{' ✓' if name == selected else ''}",
-                     "command": f"!switch-ai {name}"} for name in ("codex", "claude"))
+                     "command": f"!switch-ai-core {name}"} for name in ("codex", "claude"))
             return self._reply(message, "input_request" if waiting_for_input else "command_result",
                                summary, actions=status_actions)
         if not is_assignee:
@@ -2117,7 +2142,7 @@ class ConversationService:
         try:
             result = self.agent.invoke_skill(
                 turn_id, name, matches[0], binding.issue,
-                self._ai_selection(store, message)[0],
+                self._catalog_ai_selection(store, message)[0],
                 store.state_dir / "artifacts" / turn_id,
                 project_root=Path(selected["coordinator_root"]),
                 **({"inputs": inputs} if inputs is not None else {}),

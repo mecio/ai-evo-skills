@@ -33,11 +33,16 @@ def redact_text(value: str) -> str:
     return value
 
 
-def project_ai_selection(root: Path, default: str) -> tuple[str, str | None]:
+def project_ai_selection(root: Path, default: str, *, kind: str = "core") -> tuple[str, str | None]:
     """Return the project-wide AI and its switch revision, if any."""
     if default not in {"codex", "claude"}:
         raise ConversationError("invalid default AI adapter")
-    value = _read_json(root / "conversations" / "ai-adapter.json")
+    if kind not in {"core", "catalog"}:
+        raise ConversationError("invalid AI selection kind")
+    directory = root / "conversations"
+    value = _read_json(directory / f"ai-adapter-{kind}.json")
+    if value is None:
+        value = _read_json(directory / "ai-adapter.json")  # Pre-split selection.
     if value is None:
         return default, None
     if (not isinstance(value, dict) or set(value) != {"schema_version", "adapter", "revision"}
@@ -49,14 +54,14 @@ def project_ai_selection(root: Path, default: str) -> tuple[str, str | None]:
     return value["adapter"], value["revision"]
 
 
-def set_project_ai_selection(root: Path, adapter: str) -> str:
+def set_project_ai_selection(root: Path, adapter: str, *, kind: str = "core") -> str:
     if adapter not in {"codex", "claude"}:
         raise ConversationError("invalid project AI adapter")
-    project_ai_selection(root, adapter)
+    project_ai_selection(root, adapter, kind=kind)
     directory = root / "conversations"
     _private_directory(directory)
     revision = uuid.uuid4().hex
-    _write_json(directory / "ai-adapter.json", {
+    _write_json(directory / f"ai-adapter-{kind}.json", {
         "schema_version": 1, "adapter": adapter, "revision": revision})
     return revision
 
@@ -306,12 +311,30 @@ class IssueConversationStore:
             _write_json(path, value)
 
     def ai_adapter(self, channel: ChannelRef, default: str,
-                   *, revision: str | None = None) -> str:
+                   *, revision: str | None = None, kind: str = "core") -> str:
         if default not in {"codex", "claude"}:
             raise ConversationError("invalid default AI adapter")
         key = self._language_key(channel)
         with self.locked():
-            value = _read_json(self.state_dir / "ai-adapters.json")
+            if kind not in {"core", "catalog"}:
+                raise ConversationError("invalid AI selection kind")
+            if kind == "catalog":
+                issue_choice = _read_json(self.state_dir / "catalog-ai.json")
+                if issue_choice is not None:
+                    if (not isinstance(issue_choice, dict)
+                            or set(issue_choice) != {"schema_version", "adapter", "revision"}
+                            or type(issue_choice["schema_version"]) is not int
+                            or issue_choice["schema_version"] != 1
+                            or issue_choice["adapter"] not in {"codex", "claude"}
+                            or (issue_choice["revision"] is not None
+                                and (not isinstance(issue_choice["revision"], str)
+                                     or re.fullmatch(r"[0-9a-f]{32}", issue_choice["revision"]) is None))):
+                        raise ConversationError("invalid issue catalog AI selection")
+                    return (issue_choice["adapter"] if issue_choice["revision"] == revision
+                            else default)
+            value = _read_json(self.state_dir / f"ai-adapters-{kind}.json")
+            if value is None:
+                value = _read_json(self.state_dir / "ai-adapters.json")
             if value is None:
                 return default
             if (not isinstance(value, dict) or set(value) != {"schema_version", "channels"}
@@ -338,7 +361,7 @@ class IssueConversationStore:
             and re.fullmatch(r"[0-9a-f]{32}", value["revision"]) is not None)
 
     def set_ai_adapter(self, channel: ChannelRef, adapter: str, *, require_idle: bool = False,
-                       revision: str | None = None) -> None:
+                       revision: str | None = None, kind: str = "core") -> None:
         if adapter not in {"codex", "claude"}:
             raise ConversationError("invalid conversation AI adapter")
         key = self._language_key(channel)
@@ -346,8 +369,19 @@ class IssueConversationStore:
             if require_idle and self._read_control()["active_work"] is not None:
                 raise ConversationError("active work turn prevents switching AI")
             _private_directory(self.state_dir)
-            path = self.state_dir / "ai-adapters.json"
-            value = _read_json(path) or {"schema_version": 1, "channels": {}}
+            if kind not in {"core", "catalog"}:
+                raise ConversationError("invalid AI selection kind")
+            if revision is not None and not re.fullmatch(r"[0-9a-f]{32}", revision):
+                raise ConversationError("invalid project AI revision")
+            if kind == "catalog":
+                _write_json(self.state_dir / "catalog-ai.json", {
+                    "schema_version": 1, "adapter": adapter, "revision": revision})
+                return
+            path = self.state_dir / f"ai-adapters-{kind}.json"
+            value = _read_json(path)
+            if value is None:
+                value = _read_json(self.state_dir / "ai-adapters.json")
+            value = value or {"schema_version": 1, "channels": {}}
             if (not isinstance(value, dict) or set(value) != {"schema_version", "channels"}
                     or type(value["schema_version"]) is not int
                     or value["schema_version"] != 1
@@ -356,8 +390,6 @@ class IssueConversationStore:
                            or not self._valid_ai_choice(selected)
                            for item, selected in value["channels"].items())):
                 raise ConversationError("invalid conversation AI adapters")
-            if revision is not None and not re.fullmatch(r"[0-9a-f]{32}", revision):
-                raise ConversationError("invalid project AI revision")
             value["channels"][key] = adapter if revision is None else {
                 "adapter": adapter, "revision": revision}
             _write_json(path, value)

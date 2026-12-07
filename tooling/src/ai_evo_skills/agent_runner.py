@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .conversation_models import ConversationError
-from .conversation_model_routing import MODEL_NAME
+from .conversation_model_routing import MODEL_NAME, REASONING_LEVELS
 from .process_tree import _birth
 
 
@@ -160,6 +160,8 @@ class CatalogAgentRunner:
     def run(self, turn_id: str, command: str, adapter: str, inputs: Mapping[str, str],
             artifacts: Path, *, read_only: bool = False,
             model: str | None = None,
+            reasoning: str | None = None,
+            catalog_adapter: str | None = None,
             project_root: Path | None = None,
             conversation_required: bool = False,
             conversation_draft_id: str | None = None,
@@ -169,6 +171,10 @@ class CatalogAgentRunner:
             raise ConversationError("invalid conversation command")
         if model is not None and (not isinstance(model, str) or MODEL_NAME.fullmatch(model) is None):
             raise ConversationError("invalid conversation model")
+        if reasoning is not None and reasoning not in REASONING_LEVELS:
+            raise ConversationError("invalid conversation reasoning")
+        if catalog_adapter is not None and catalog_adapter not in {"codex", "claude"}:
+            raise ConversationError("invalid catalog adapter")
         if any(not isinstance(k, str) or not isinstance(v, str) for k, v in inputs.items()):
             raise ConversationError("invalid command inputs")
         execution_root = project_root.resolve(strict=True) if project_root is not None else self.project_root
@@ -185,6 +191,9 @@ class CatalogAgentRunner:
         environment = dict(os.environ)
         environment.pop("AI_EVO_CONVERSATION_REQUIRED", None)
         environment.pop("AI_EVO_CONVERSATION_DRAFT_ID", None)
+        environment.pop("AI_EVO_CATALOG_ADAPTER", None)
+        if catalog_adapter is not None:
+            environment["AI_EVO_CATALOG_ADAPTER"] = catalog_adapter
         if conversation_required:
             environment["AI_EVO_CONVERSATION_REQUIRED"] = "1"
         if conversation_draft_id is not None:
@@ -215,15 +224,43 @@ class CatalogAgentRunner:
         if (not isinstance(application, dict) or application.get("mode") != "delegated"
                 or "output_contract" not in application or application.get("executor") != adapter):
             raise ConversationError("conversation command needs a delegated structured output contract")
-        if model is not None:
+        if model is not None or reasoning is not None:
             options = application.get("cli_arguments")
             if not isinstance(options, list) or not all(isinstance(item, str) for item in options):
                 raise ConversationError("conversation plan has invalid model arguments")
             # A catalog-enforced command route takes precedence over the generic
             # conversation role route. The planner, not the incoming message,
             # supplies the catalog model.
-            if not any(item in {"--model", "-m"} or item.startswith("--model=") for item in options):
-                application["cli_arguments"] = [*options, "--model", model]
+            catalog_model = any(item in {"--model", "-m"} or item.startswith("--model=")
+                                for item in options)
+            if not catalog_model:
+                options = list(options)
+                if model is not None:
+                    options.extend(["--model", model])
+                if reasoning is not None:
+                    if adapter == "claude":
+                        if "--effort" in options:
+                            index = options.index("--effort")
+                            if index + 1 >= len(options):
+                                raise ConversationError("conversation plan has invalid effort arguments")
+                            options[index + 1] = reasoning
+                        else:
+                            options.extend(["--effort", reasoning])
+                    else:
+                        effort_option = 'model_reasoning_effort='
+                        if not any(item.startswith(effort_option) for item in options):
+                            options.extend(["-c", f'model_reasoning_effort="{reasoning}"'])
+                    profile = application.get("profile")
+                    if isinstance(profile, dict):
+                        instructions = profile.get("instructions")
+                        if isinstance(instructions, list) and instructions and isinstance(instructions[0], str):
+                            instructions[0] = f"Use {reasoning} reasoning effort."
+                        delegated = profile.get("delegated_cli_arguments")
+                        if adapter == "claude" and isinstance(delegated, list) and "--effort" in delegated:
+                            index = delegated.index("--effort")
+                            if index + 1 < len(delegated):
+                                delegated[index + 1] = reasoning
+                application["cli_arguments"] = options
         if response_language is not None or output_adapter is not None:
             if not isinstance(plan.get("with"), dict):
                 raise ConversationError("conversation command plan lacks inputs")
@@ -318,6 +355,7 @@ class CatalogAgentRunner:
         environment = dict(os.environ)
         environment["AI_EVO_CONVERSATION_REQUIRED"] = "1"
         environment.pop("AI_EVO_CONVERSATION_DRAFT_ID", None)
+        environment.pop("AI_EVO_CATALOG_ADAPTER", None)
         request = {"name": name, "kind": kind, "issue": issue, "adapter": adapter,
                    "inputs": inputs or {},
                    "artifacts": str(artifacts), "timeout": self.timeout}

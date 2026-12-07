@@ -241,28 +241,37 @@ def handle_project(service, binding, message):
         elif text == "/usage":
             response = usage_status(project_ai_selection(service.worklog_root, config.ai_adapter)[0],
                                     italian=message.language == "it")
-        elif (command := parse_command(text)) is not None and command.name == "switch-ai":
-            current, _ = project_ai_selection(service.worklog_root, config.ai_adapter)
-            selected = command.argument or ("claude" if current == "codex" else "codex")
-            ModelRouting.load(service.worklog_root, selected)
-            set_project_ai_selection(service.worklog_root, selected)
-            response = (f"IA del progetto e di tutte le issue: {selected}. I transcript restano disponibili."
-                        if message.language == "it" else
-                        f"Project and all issue AIs: {selected}. Transcripts remain available.")
-            if binding.adapter == "discord":
-                actions = tuple({"label": f"!switch-ai {name}",
-                                 "command": f"!switch-ai {name}"} for name in ("codex", "claude"))
+        elif (command := parse_command(text)) is not None and command.name in {
+                "switch-ai", "switch-ai-core", "switch-ai-catalog"}:
+            selection_kind = "catalog" if command.name == "switch-ai-catalog" else "core"
+            current, _ = project_ai_selection(service.worklog_root, config.ai_adapter, kind=selection_kind)
+            if command.argument is None and command.name != "switch-ai":
+                response = (f"IA {selection_kind} predefinita per il progetto: {current}."
+                            if message.language == "it" else
+                            f"Current project default {selection_kind} AI: {current}.")
+            else:
+                selected = command.argument or ("claude" if current == "codex" else "codex")
+                ModelRouting.load(service.worklog_root, selected)
+                set_project_ai_selection(service.worklog_root, selected, kind=selection_kind)
+                switch = "switch-ai-catalog" if selection_kind == "catalog" else "switch-ai-core"
+                response = (f"IA {'del catalogo' if selection_kind == 'catalog' else 'del core'} per il progetto e tutte le issue: {selected}. I transcript restano disponibili."
+                            if message.language == "it" else
+                            f"{'Catalog' if selection_kind == 'catalog' else 'Core'} AI for the project and all issues: {selected}. Transcripts remain available.")
+                if binding.adapter == "discord":
+                    actions = tuple({"label": f"!{switch} {name}",
+                                     "command": f"!{switch} {name}"} for name in ("codex", "claude"))
         elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
             response = "Language updated."
         elif text == "/status":
             response = (f"issue-project: project {config.project_repository}; AI: "
-                        f"{project_ai_selection(service.worklog_root, config.ai_adapter)[0]}. "
+                        f"{project_ai_selection(service.worklog_root, config.ai_adapter)[0]}; "
+                        f"catalog AI: {project_ai_selection(service.worklog_root, config.ai_adapter, kind='catalog')[0]}. "
                         "Read-only discussion. Use /help for commands.")
         elif text == "/toolbar" and binding.adapter == "discord":
             italian = message.language == "it"
             commands = (
-                "!issues", "!overview", "!usage", "!switch-ai codex", "!switch-ai claude",
+                "!issues", "!overview", "!usage", "!switch-ai-core", "!switch-ai-catalog", "!switch-ai-core codex", "!switch-ai-core claude", "!switch-ai-catalog codex", "!switch-ai-catalog claude",
                 "!context", "!skill recipe", "!skill cmd", "!status", "!help",
                 "!language it", "!language en",
             )
@@ -286,7 +295,8 @@ def handle_project(service, binding, message):
                             f"- {prefix}status — Mostra lo stato del progetto.\n"
                             f"- {prefix}overview — Mostra stato, avanzamento e PID IA delle issue.\n"
                             f"- {prefix}usage — Mostra la percentuale d'uso IA rimanente, se disponibile.\n"
-                            f"- {prefix}switch-ai [codex|claude] — Cambia IA per tutte le issue, mantenendo i transcript.\n"
+                            f"- {prefix}switch-ai-core [codex|claude] — Cambia IA del dialogo e supervisor per tutte le issue.\n"
+                            f"- {prefix}switch-ai-catalog [codex|claude] — Cambia IA predefinita del lavoro del catalogo per tutte le issue.\n"
                             f"- {prefix}help — Mostra questo elenco.")
                 if binding.adapter == "discord":
                     response += ("\n- !toolbar — Mostra i comandi come pulsanti."
@@ -305,7 +315,8 @@ def handle_project(service, binding, message):
                             f"- {prefix}status — Show project status.\n"
                             f"- {prefix}overview — Show issue status, progress and AI PID.\n"
                             f"- {prefix}usage — Show the remaining AI usage percentage, when available.\n"
-                            f"- {prefix}switch-ai [codex|claude] — Switch AI for all issues and keep their transcripts.\n"
+                            f"- {prefix}switch-ai-core [codex|claude] — Switch conversation and supervisor AI for all issues.\n"
+                            f"- {prefix}switch-ai-catalog [codex|claude] — Switch default catalog work AI for all issues.\n"
                             f"- {prefix}help — Show this list.")
                 if binding.adapter == "discord":
                     response += ("\n- !toolbar — Show commands as buttons."
@@ -351,8 +362,11 @@ def handle_project(service, binding, message):
             routing = (service.model_routing if ai_adapter == config.ai_adapter else
                        ModelRouting.load(service.worklog_root, ai_adapter))
             model = routing.model("project_discussion")
+            reasoning = routing.reasoning_level("project_discussion")
             if model is not None:
                 options["model"] = model
+            if reasoning is not None:
+                options["reasoning"] = reasoning
             result = service.agent.run(turn, config.project_chat_command, ai_adapter, {
                 "repository": config.project_repository, "developer_id": developer.developer_id,
                 "developer_message": message.text, "conversation_context": json.dumps(context),

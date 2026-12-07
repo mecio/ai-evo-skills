@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from ai_evo_skills.conversation_models import ChannelRef, InboundMessage, ConversationError
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
+from ai_evo_skills.conversation_model_routing import ModelRouting, default_value
 from ai_evo_skills.project_conversation import ProjectBinding, ProjectConversationStore
 from progression_fixture import write_progression
 
@@ -51,6 +52,17 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual(self.root, kwargs["project_root"])
         self.assertFalse((self.root / "issue-0").exists())
 
+    def test_project_discussion_uses_role_model_and_reasoning(self):
+        routing = default_value("codex")
+        routing["routes"]["project_discussion"] = "gpt-project"
+        routing["reasoning"]["project_discussion"] = "high"
+        self.service.model_routing = ModelRouting("codex", routing["routes"], routing["reasoning"])
+        self.send("/context dev")
+        self.send("Explain project")
+        options = self.agent.run.call_args.kwargs
+        self.assertEqual("gpt-project", options["model"])
+        self.assertEqual("high", options["reasoning"])
+
     def test_switch_ai_preserves_project_history_and_updates_toolbar(self):
         from ai_evo_skills.conversation_store import IssueConversationStore, project_ai_selection
         for issue in (42, 43):
@@ -89,6 +101,74 @@ class ProjectConversationTest(unittest.TestCase):
         global_adapter, revision = project_ai_selection(self.root, "codex")
         self.assertEqual("claude", first.ai_adapter(first_channel, global_adapter, revision=revision))
         self.assertEqual("claude", second.ai_adapter(second_channel, global_adapter, revision=revision))
+
+    def test_project_core_and_catalog_ai_switches_are_independent(self):
+        from ai_evo_skills.conversation_store import project_ai_selection, IssueConversationStore
+
+        (self.root / "issue-42").mkdir()
+        issue = IssueConversationStore(self.root, 42)
+        channel = ChannelRef("cli", "issue-42")
+        self.assertIn("claude", self.send("/switch-ai-catalog claude").text)
+        self.assertEqual("codex", project_ai_selection(self.root, "codex")[0])
+        catalog, revision = project_ai_selection(self.root, "codex", kind="catalog")
+        self.assertEqual("claude", issue.ai_adapter(channel, catalog, revision=revision, kind="catalog"))
+        issue.set_ai_adapter(channel, "codex", revision=revision, kind="catalog")
+        self.assertEqual("codex", issue.ai_adapter(channel, catalog, revision=revision, kind="catalog"))
+        self.send("/switch-ai-catalog codex")
+        catalog, revision = project_ai_selection(self.root, "codex", kind="catalog")
+        self.assertEqual("codex", issue.ai_adapter(channel, catalog, revision=revision, kind="catalog"))
+        self.send("/switch-ai-catalog claude")
+        catalog, revision = project_ai_selection(self.root, "codex", kind="catalog")
+        self.assertEqual("claude", issue.ai_adapter(channel, catalog, revision=revision, kind="catalog"))
+        self.send("/switch-ai-core claude")
+        self.send("/switch-ai-core codex")
+        self.assertEqual("codex", project_ai_selection(self.root, "codex")[0])
+        self.assertEqual("claude", project_ai_selection(self.root, "codex", kind="catalog")[0])
+        self.send("/context dev")
+        self.send("Explain project")
+        self.assertEqual("codex", self.agent.run.call_args.args[2])
+
+    def test_switch_commands_without_argument_report_current_choice_and_help_paths(self):
+        for kind in ("core", "catalog"):
+            path = self.root / "conversations" / f"ai-adapter-{kind}.json"
+            self.assertIn(f"Current project default {kind} AI: codex",
+                          self.send(f"/switch-ai-{kind}").text)
+            self.assertFalse(path.exists())
+            help_text = self.send(f"/switch-ai-{kind} --help").text
+            self.assertIn(".ai-evo-work/conversations/config.json", help_text)
+            self.assertIn(f".ai-evo-work/conversations/ai-adapter-{kind}.json", help_text)
+        self.assertIn(".ai-evo-work/issue-<number>/conversations/catalog-ai.json",
+                      self.send("/switch-ai-catalog --help").text)
+        self.assertIn(".ai-evo-work/issue-<number>/conversations/ai-adapters-core.json",
+                      self.send("/switch-ai-core --help").text)
+        self.send("/switch-ai-core claude")
+        self.assertIn("claude", self.send("/switch-ai-core").text)
+        self.assertEqual("claude", json.loads((self.root / "conversations/ai-adapter-core.json").read_text())["adapter"])
+
+    def test_legacy_ai_selection_remains_default_for_both_kinds(self):
+        from ai_evo_skills.conversation_store import project_ai_selection, IssueConversationStore
+
+        directory = self.root / "conversations"
+        directory.mkdir(mode=0o700)
+        (directory / "ai-adapter.json").write_text(json.dumps({
+            "schema_version": 1, "adapter": "claude", "revision": "a" * 32}))
+        (directory / "ai-adapter.json").chmod(0o600)
+        (self.root / "issue-42").mkdir()
+        issue = IssueConversationStore(self.root, 42)
+        channel = ChannelRef("cli", "issue-42")
+        legacy = issue.state_dir / "ai-adapters.json"
+        legacy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        legacy.write_text(json.dumps({"schema_version": 1, "channels": {
+            issue._language_key(channel): {"adapter": "codex", "revision": "a" * 32}}}))
+        legacy.chmod(0o600)
+        for kind in ("core", "catalog"):
+            selected, revision = project_ai_selection(self.root, "codex", kind=kind)
+            self.assertEqual(("claude", "a" * 32), (selected, revision))
+            self.assertEqual("codex", issue.ai_adapter(channel, selected, revision=revision, kind=kind))
+        self.send("/switch-ai-core codex")
+        self.assertEqual("claude", project_ai_selection(self.root, "codex", kind="catalog")[0])
+        self.assertEqual("codex", issue.ai_adapter(channel, "claude", revision="a" * 32,
+                                                    kind="catalog"))
 
     def test_assigned_issue_list_needs_no_checkout_and_uses_mapped_login(self):
         self.assertIn("/issues", self.send("/issues --help").text)
@@ -332,8 +412,8 @@ class ProjectConversationTest(unittest.TestCase):
 
         help_text = send(1, "!help")
         self.assertIn("!issues [tag ...] — Filter assigned issues", help_text)
-        self.assertIn("!switch-ai [codex|claude] — Switch AI for all issues", help_text)
-        self.assertIn("switch the AI for all issues", send(6, "!switch-ai --help"))
+        self.assertIn("!switch-ai-core [codex|claude] — Switch conversation and supervisor AI", help_text)
+        self.assertIn("switch conversation and supervisor AI", send(6, "!switch-ai-core --help"))
         self.assertIn("!new-issue — Start guided issue creation", help_text)
         self.assertIn("draft approval and publication authorization", help_text)
         self.assertIn("!issue <number> — Show GitHub issue details", help_text)
@@ -345,8 +425,8 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("!issue <numero> — Mostra i dettagli", italian)
         self.assertIn("!import-issue <numero> — Importa una issue", italian)
         self.assertIn("!issues [tag ...] — Filtra le issue", italian)
-        self.assertIn("!switch-ai [codex|claude] — Cambia IA per tutte le issue", italian)
-        self.assertIn("cambia l'IA per tutte le issue", send(7, "!switch-ai --help"))
+        self.assertIn("!switch-ai-catalog [codex|claude] — Cambia IA predefinita", italian)
+        self.assertIn("cambia l'IA predefinita", send(7, "!switch-ai-catalog --help"))
         self.assertIn("!import-issue <numero>", send(5, "!import-issue --help"))
         self.contexts.candidates.assert_not_called()
         self.agent.run.assert_not_called()
@@ -388,29 +468,31 @@ class ProjectConversationTest(unittest.TestCase):
         binding = ProjectBinding("discord", "123")
         reply = self.service.handle(binding, message)[0]
         self.assertEqual("command_result", reply.kind)
-        self.assertEqual(12, len(reply.actions))
+        self.assertEqual(16, len(reply.actions))
         self.assertEqual("!issues", reply.actions[0]["command"])
         self.assertIn("!usage", [action["command"] for action in reply.actions])
+        self.assertIn({"label": "!switch-ai-core", "command": "!switch-ai-core"}, reply.actions)
+        self.assertIn({"label": "!switch-ai-catalog", "command": "!switch-ai-catalog"}, reply.actions)
         self.assertTrue(all(action["label"] == action["command"] for action in reply.actions))
-        self.assertIn({"label": "!switch-ai codex", "command": "!switch-ai codex"}, reply.actions)
+        self.assertIn({"label": "!switch-ai-core codex", "command": "!switch-ai-core codex"}, reply.actions)
         self.assertIn("!issue <number>", reply.text)
         self.assertEqual(reply.actions, self.service.handle(binding, message)[0].actions)
         switched = self.service.handle(binding, InboundMessage(
             channel, "switch-1", "user-1", "/switch-ai claude",
             "2026-12-02T12:00:01+00:00"))[0]
-        self.assertIn({"label": "!switch-ai claude", "command": "!switch-ai claude"}, switched.actions)
+        self.assertIn({"label": "!switch-ai-core claude", "command": "!switch-ai-core claude"}, switched.actions)
         self.assertIn("AI: claude", self.send("/status").text)
         updated = self.service.handle(binding, InboundMessage(
             channel, "toolbar-2", "user-1", "/toolbar",
             "2026-12-02T12:00:02+00:00"))[0]
-        self.assertIn({"label": "!switch-ai claude", "command": "!switch-ai claude"}, updated.actions)
+        self.assertIn({"label": "!switch-ai-core claude", "command": "!switch-ai-core claude"}, updated.actions)
 
         client = Mock()
         client.find_message.return_value = None
         client.send_message.return_value = "500"
         DiscordConversationSink(client).send(reply)
         rows = client.send_message.call_args.kwargs["components"]
-        self.assertEqual([5, 5, 2], [len(row["components"]) for row in rows])
+        self.assertEqual([5, 5, 5, 1], [len(row["components"]) for row in rows])
         self.assertEqual("ai-evo:command:!issues", rows[0]["components"][0]["custom_id"])
 
         interaction = SimpleNamespace(
@@ -422,6 +504,12 @@ class ProjectConversationTest(unittest.TestCase):
             response=SimpleNamespace(send_message=AsyncMock()))
         self.assertIsNone(_decision_interaction_raw(
             interaction, parent_id="456", bot_user_id="999", project_thread_id="124"))
+        for command in ("!switch-ai-core", "!switch-ai-catalog"):
+            interaction.data = {"custom_id": "ai-evo:command:" + command}
+            self.assertEqual(command, _decision_interaction_raw(
+                interaction, parent_id="456", bot_user_id="999",
+                project_thread_id="123")["content"])
+        interaction.data = {"custom_id": "ai-evo:command:!issues"}
         bridge = DiscordGatewayBridge(self.root, "456", "789", Mock(), self.service)
         bridge.bot_user_id = "999"
         bridge._enqueue = AsyncMock()
@@ -634,7 +722,7 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual("Creation dialogue", send(1001, "!new-issue").text)
         self.assertEqual("Creation dialogue", send(1002, "Approvo il testo della bozza").text)
         self.assertEqual("Creation dialogue", send(1003, "Autorizzo la creazione della issue").text)
-        self.assertIn("claude", send(1004, "!switch-ai claude").text)
+        self.assertIn("claude", send(1004, "!switch-ai-core claude").text)
         self.assertEqual("Imported issue", send(1005, "!import-issue 51").text)
         self.assertEqual(["/status", "/new-issue", "Approvo il testo della bozza",
                           "Autorizzo la creazione della issue", "/import-issue 51"], seen)

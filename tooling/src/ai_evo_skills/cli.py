@@ -2936,6 +2936,13 @@ def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str
 
 
 def cmd_recipe_plan(args: argparse.Namespace) -> None:
+    # A supervisor may run on the core AI while coordinating catalog work on
+    # another AI. The bridge injects this only into the supervisor subprocess.
+    catalog_adapter = os.environ.get("AI_EVO_CATALOG_ADAPTER")
+    if catalog_adapter is not None:
+        if catalog_adapter not in {"codex", "claude"}:
+            raise EvoError("invalid conversation catalog adapter")
+        args.adapter = catalog_adapter
     context = validated_context()
     if diagnostic := recipe_name_error(args.name, context.config["namespace"]):
         raise EvoError(diagnostic)

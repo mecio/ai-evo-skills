@@ -283,7 +283,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("error", switch(other, "other", "claude").kind)
         reply = switch(channel, "first")
         self.assertIn("claude", reply.text)
-        self.assertIn({"label": "Claude ✓", "command": "!switch-ai claude"}, reply.actions)
+        self.assertIn({"label": "Claude ✓", "command": "!switch-ai-core claude"}, reply.actions)
         self.assertEqual("claude", self.store.ai_adapter(channel, "codex"))
         self.assertEqual("codex", self.store.ai_adapter(other, "codex"))
         reloaded = IssueConversationStore(self.root, 42)
@@ -304,6 +304,94 @@ class ConversationCoreTest(unittest.TestCase):
             channel, "after-checkpoint", "alice", "Question", NOW.isoformat()),
             "alice", "chat", {}, read_only=True, lock_work=False)
         self.assertEqual("codex", agent.run.call_args.args[2])
+
+    def test_issue_core_and_catalog_ai_switches_are_independent(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        channel = ChannelRef("discord", "thread-1")
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
+        agent = Mock()
+        agent.run.return_value = {"status": "answered"}
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        identities = Mock()
+        identities.assignee.return_value = True
+        self.store.initialize_owner(channel.channel_key)
+
+        def switch(command):
+            message = InboundMessage(channel, command.strip("/").replace(" ", "-"),
+                                     "alice", command, NOW.isoformat())
+            return service._handle_authorized(self.store, binding, message,
+                                              {"repository": "owner/repo"}, identities,
+                                              SimpleNamespace(developer_id="alice"))
+
+        self.assertEqual("command_result", switch("/switch-ai-catalog claude").kind)
+        self.assertIn("claude", switch("/switch-ai-catalog").text)
+        self.assertEqual("codex", service._ai_selection(self.store, InboundMessage(
+            channel, "check", "alice", "", NOW.isoformat()))[0])
+        self.assertEqual("claude", service._catalog_ai_selection(self.store, InboundMessage(
+            channel, "check", "alice", "", NOW.isoformat()))[0])
+        cli_channel = ChannelRef("cli", "issue-42")
+        self.assertEqual("claude", service._catalog_ai_selection(self.store, InboundMessage(
+            cli_channel, "check-cli", "alice", "", NOW.isoformat()))[0])
+        self.assertEqual("command_result", switch("/switch-ai-core claude").kind)
+        self.assertEqual("command_result", switch("/switch-ai-core codex").kind)
+        self.assertEqual("claude", service._catalog_ai_selection(self.store, InboundMessage(
+            channel, "check", "alice", "", NOW.isoformat()))[0])
+        service._run(self.store, InboundMessage(channel, "turn", "alice", "", NOW.isoformat()),
+                     "alice", "chat", {}, read_only=True, lock_work=False)
+        self.assertEqual("codex", agent.run.call_args.args[2])
+        service._run(self.store, InboundMessage(channel, "supervisor", "alice", "", NOW.isoformat()),
+                     "alice", "supervise", {})
+        self.assertEqual("codex", agent.run.call_args.args[2])
+        self.assertEqual("claude", agent.run.call_args.kwargs["catalog_adapter"])
+
+    def test_issue_switch_without_argument_reports_choices_without_writing(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        channel = ChannelRef("discord", "thread-1")
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        self.store.initialize_owner(channel.channel_key)
+        for kind in ("core", "catalog"):
+            message = InboundMessage(channel, f"show-{kind}", "alice",
+                                     f"/switch-ai-{kind}", NOW.isoformat())
+            reply = service._handle_authorized(self.store, binding, message,
+                                               {"repository": "owner/repo"}, identities, developer)
+            scope = "this issue" if kind == "catalog" else "this conversation"
+            self.assertIn(f"Current {kind} AI for {scope}: codex", reply.text)
+            path = self.store.state_dir / ("catalog-ai.json" if kind == "catalog"
+                                           else "ai-adapters-core.json")
+            self.assertFalse(path.exists())
+            help_message = InboundMessage(channel, f"help-{kind}", "alice",
+                                          f"/switch-ai-{kind} --help", NOW.isoformat())
+            help_text = service._command_help(help_message, f"switch-ai-{kind}").text
+            self.assertIn(".ai-evo-work/conversations/config.json", help_text)
+
+    def test_direct_issue_skill_uses_catalog_ai_selection(self) -> None:
+        from unittest.mock import Mock
+        channel = ChannelRef("discord", "thread-1")
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
+        contexts = Mock()
+        contexts.project = self.root
+        contexts.bound_issue.return_value = {"coordinator_root": str(self.root)}
+        agent = Mock()
+        agent.invoke_skill.return_value = {"output": "done"}
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"),
+                                      agent, contexts)
+        self.store.initialize_owner(channel.channel_key)
+        self.store.set_ai_adapter(channel, "claude", kind="catalog")
+        message = InboundMessage(channel, "skill-turn", "alice", "/sample", NOW.isoformat())
+        with patch("ai_evo_skills.conversation_service.project_skill_names", return_value=["sample"]):
+            reply = service._invoke_project_skill(self.store, binding, message, "alice", "sample",
+                                                  kind="cmd")
+        self.assertIn("done", reply.text)
+        self.assertEqual("claude", agent.invoke_skill.call_args.args[4])
 
     def test_unreadable_issue_metadata_returns_error_reply(self) -> None:
         service = ConversationService(self.root, self.root / "identities.json",
@@ -347,26 +435,28 @@ class ConversationCoreTest(unittest.TestCase):
         value = default_value("claude")
         value["routes"]["inquiry"] = "claude-fast"
         value["routes"]["supervisor"] = "claude-strong"
+        value["reasoning"]["inquiry"] = "low"
+        value["reasoning"]["supervisor"] = "high"
 
         class Agent:
             def __init__(self):
-                self.models = []
+                self.options = []
 
             def run(self, _turn, _command, _adapter, _inputs, _artifacts, **options):
-                self.models.append(options.get("model"))
+                self.options.append((options.get("model"), options.get("reasoning")))
                 return {"status": "answered"}
 
         agent = Agent()
         service = ConversationService(self.root, self.root / "identities.json",
                                       ConversationConfig("chat", "supervise", "claude"), agent,
-                                      model_routing=ModelRouting("claude", value["routes"]))
+                                      model_routing=ModelRouting("claude", value["routes"], value["reasoning"]))
         message = InboundMessage(ChannelRef("discord", "thread-1"), "model-route", "user-1",
                                  "Question?", NOW.isoformat())
         service._run(self.store, message, "alice", "chat", {}, read_only=True,
                      lock_work=False, model_route="inquiry")
         self.store.initialize_owner("discord")
         service._run(self.store, message, "alice", "supervise", {})
-        self.assertEqual(["claude-fast", "claude-strong"], agent.models)
+        self.assertEqual([("claude-fast", "low"), ("claude-strong", "high")], agent.options)
 
     def test_workflow_status_separates_last_event_from_unfinished_step(self) -> None:
         path = self.root / "issue-42/activity/events.jsonl"
@@ -1526,6 +1616,9 @@ class ConversationCoreTest(unittest.TestCase):
         interaction.data = {"custom_id": "ai-evo:command:!switch-ai claude"}
         self.assertEqual("!switch-ai claude", _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
+        interaction.data = {"custom_id": "ai-evo:command:!switch-ai-catalog claude"}
+        self.assertEqual("!switch-ai-catalog claude", _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!revise-plan choices base_branch 1"}
         self.assertEqual("!revise-plan choices base_branch 1", _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
@@ -1837,7 +1930,7 @@ class ConversationCoreTest(unittest.TestCase):
                 self.forced_missing_inputs = None
 
             def run(self, turn_id, command, adapter, inputs, artifacts, *, read_only=False,
-                    on_start=None, on_finish=None):
+                    on_start=None, on_finish=None, catalog_adapter=None):
                 self.calls.append((command, inputs, read_only))
                 if read_only:
                     response = ("Reply about the issue." if inputs["response_language"] == "en"
@@ -1907,8 +2000,8 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("supervised-branch-only", reply.text)
         self.assertEqual("command-help", parse_command("/autopilot enable --help").name)
         status_reply = send("msg-0", "/status")[0]
-        self.assertIn("Conversation AI: codex", status_reply.text)
-        self.assertIn({"label": "Codex ✓", "command": "!switch-ai codex"}, status_reply.actions)
+        self.assertIn("Core AI: codex; catalog AI: codex", status_reply.text)
+        self.assertIn({"label": "Codex ✓", "command": "!switch-ai-core codex"}, status_reply.actions)
         idle_status = send("msg-0-workflow", "/status")[0].text
         self.assertIn("- 🔵 Conversation: Owner channel: discord; active turn: no", idle_status)
         self.assertIn("- ⚪ Workflow: no recorded activity", idle_status)
@@ -1922,11 +2015,12 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("`!progress` — Show the run", help_text)
         self.assertIn("`!progressbar` — Estimate completed stations", help_text)
         self.assertIn("`!queue` — Show waiting Discord messages", help_text)
-        self.assertIn("`!switch-ai [codex|claude]`", help_text)
-        self.assertIn("switch the AI for all issues; in an issue thread, switch only that issue", help_text)
+        self.assertIn("`!switch-ai-core [codex|claude]`", help_text)
+        self.assertIn("`!switch-ai-catalog [codex|claude]`", help_text)
+        self.assertIn("switch conversation and supervisor ai for all issues", help_text.lower())
         self.assertNotIn("!new-issue", help_text)
         from ai_evo_skills.conversation_help import ISSUE_COMMAND_ORDER
-        self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "usage", "toolbar", "new-issue", "issue", "import-issue"},
+        self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "usage", "toolbar", "new-issue", "issue", "import-issue", "switch-ai"},
                          set(ISSUE_COMMAND_ORDER))
         for name in ISSUE_COMMAND_ORDER:
             self.assertEqual(1, len(re.findall(rf"`!{name}(?:`| )", help_text)))
@@ -1938,7 +2032,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("`!progress` — Mostra run", italian_help)
         self.assertIn("`!progressbar` — Stima le stazioni", italian_help)
         italian_status = send("msg-status-it", "/status")[0].text
-        self.assertIn("IA del dialogo: codex", italian_status)
+        self.assertIn("IA core: codex; IA catalogo: codex", italian_status)
         self.assertIn("lingua: italiano (it)", italian_status)
         self.assertEqual("Usa /language en oppure /language it.",
                          send("msg-language-invalid", "/language fr")[0].text)
@@ -2241,7 +2335,7 @@ class ConversationCoreTest(unittest.TestCase):
         service = IssueCreationService(self.root, identities, config, fake)
         channel = ChannelRef("discord", "12345678901234567", "guild", "12345678901234567")
         from ai_evo_skills.conversation_store import set_project_ai_selection
-        set_project_ai_selection(self.root, "claude")
+        set_project_ai_selection(self.root, "claude", kind="catalog")
         def message(number, content):
             return InboundMessage(channel, str(number), "user-1", content, "2026-11-30T12:00:00Z")
         with patch.object(service.agent, "run", side_effect=AssertionError("Help must not invoke AI")):
@@ -2591,6 +2685,7 @@ print(json.dumps({'application': {'mode': 'delegated', 'executor': 'codex',
         fake = project / "fake-cli"
         fake.write_text("""#!/usr/bin/env python3
 import json
+import os
 import sys
 if sys.argv[1:4] == ['runtime', 'command', 'plan']:
     assert '--input' not in sys.argv
@@ -2601,8 +2696,9 @@ if sys.argv[1:4] == ['runtime', 'command', 'plan']:
         'execution_policy': {'workspace': 'read-only', 'network': 'disabled', 'capabilities': []}}}))
 else:
     plan = json.load(sys.stdin)
+    assert os.environ['AI_EVO_CATALOG_ADAPTER'] == 'claude'
     assert plan['application']['mode'] == 'delegated'
-    assert plan['application']['cli_arguments'] == ['--model', 'gpt-fast']
+    assert plan['application']['cli_arguments'] == ['--model', 'gpt-fast', '-c', 'model_reasoning_effort="low"']
     assert plan['with']['response_language'] == 'it'
     assert plan['with']['output_adapter'] == 'discord'
     assert '--conversation-origin' in sys.argv
@@ -2612,11 +2708,15 @@ else:
         runner = CatalogAgentRunner(project, executable=(str(fake),))
         result = runner.run("turn-1", "chat-command", "codex", {"issue": "42", "response_language": "it",
                                                                   "output_adapter": "discord"},
-                            project / "artifacts" / "turn-1", read_only=True, model="gpt-fast")
+                            project / "artifacts" / "turn-1", read_only=True,
+                            model="gpt-fast", reasoning="low", catalog_adapter="claude")
         self.assertEqual("ok", result.value["response"])
         with self.assertRaisesRegex(ConversationError, "invalid conversation model"):
             runner.run("turn-2", "chat-command", "codex", {"issue": "42"},
                        project / "artifacts" / "turn-2", model="--unsafe")
+        with self.assertRaisesRegex(ConversationError, "invalid conversation reasoning"):
+            runner.run("turn-2", "chat-command", "codex", {"issue": "42"},
+                       project / "artifacts" / "turn-2", reasoning="extreme")
 
     def test_catalog_runner_keeps_enforced_command_model_over_role_model(self) -> None:
         project = self.root / "project"
@@ -2626,18 +2726,44 @@ else:
 import json, sys
 if 'plan' in sys.argv:
     print(json.dumps({'with': {}, 'application': {'mode': 'delegated', 'executor': 'claude',
-        'cli_arguments': ['--model', 'sonnet'],
+        'cli_arguments': ['--model', 'sonnet', '--effort', 'medium'],
         'output_contract': {'format': 'json-object', 'schema': {'type': 'object'}},
         'execution_policy': {'workspace': 'read-only', 'network': 'disabled', 'capabilities': []}}}))
 else:
     plan = json.load(sys.stdin)
-    assert plan['application']['cli_arguments'] == ['--model', 'sonnet']
+    assert plan['application']['cli_arguments'] == ['--model', 'sonnet', '--effort', 'medium']
     print(json.dumps({'status': 'answered', 'response': 'ok'}))
 """)
         fake.chmod(0o700)
         runner = CatalogAgentRunner(project, executable=(str(fake),))
         result = runner.run("turn-1", "chat-command", "claude", {},
-                            project / "artifacts" / "turn-1", model="opus")
+                            project / "artifacts" / "turn-1", model="opus", reasoning="high")
+        self.assertEqual("ok", result.value["response"])
+
+    def test_catalog_runner_applies_role_reasoning_to_claude_profile(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        fake = project / "fake-cli"
+        fake.write_text("""#!/usr/bin/env python3
+import json, sys
+if 'plan' in sys.argv:
+    print(json.dumps({'with': {}, 'application': {'mode': 'delegated', 'executor': 'claude',
+        'cli_arguments': ['--effort', 'medium'],
+        'profile': {'instructions': ['Use medium reasoning effort.'],
+                    'delegated_cli_arguments': ['--effort', 'medium']},
+        'output_contract': {'format': 'json-object', 'schema': {'type': 'object'}},
+        'execution_policy': {'workspace': 'read-only', 'network': 'disabled', 'capabilities': []}}}))
+else:
+    plan = json.load(sys.stdin)
+    assert plan['application']['cli_arguments'] == ['--effort', 'high']
+    assert plan['application']['profile']['instructions'][0] == 'Use high reasoning effort.'
+    assert plan['application']['profile']['delegated_cli_arguments'] == ['--effort', 'high']
+    print(json.dumps({'status': 'answered', 'response': 'ok'}))
+""")
+        fake.chmod(0o700)
+        runner = CatalogAgentRunner(project, executable=(str(fake),))
+        result = runner.run("turn-1", "chat-command", "claude", {},
+                            project / "artifacts" / "turn-1", reasoning="high")
         self.assertEqual("ok", result.value["response"])
 
     def test_catalog_runner_reports_verified_native_usage_exhaustion(self) -> None:
@@ -3033,12 +3159,13 @@ else:
                 self.supervisor_inputs = []
 
             def run(self, turn_id, command, adapter, inputs, artifacts, *, read_only=False,
-                    on_start=None, on_finish=None):
+                    on_start=None, on_finish=None, catalog_adapter=None):
                 if read_only:
                     return {"status": "action-proposed", "response": "Posso procedere.",
                             "proposed_action": {"kind": "run_supervisor", "profile": "supervised-local",
                                                 "issue": 42}}
                 self.supervisor_calls += 1
+                assert catalog_adapter == "codex"
                 self.supervisor_inputs.append(inputs)
                 return {"status": "completed-local", "issue": 42, "profile": "supervised-local",
                         "reason": "Lavoro eseguito", "missing_inputs": []}
