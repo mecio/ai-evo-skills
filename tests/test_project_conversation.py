@@ -416,6 +416,10 @@ class ProjectConversationTest(unittest.TestCase):
         from ai_evo_skills.discord_gateway import _decision_interaction_raw
         from ai_evo_skills.conversation_models import OutboundMessage
         self.assertIn("!switch-ai-catalog", ISSUE_TOOLBAR_COMMANDS)
+        self.assertIn("!switch-ai-catalog codex", ISSUE_TOOLBAR_COMMANDS)
+        self.assertIn("!switch-ai-catalog claude", ISSUE_TOOLBAR_COMMANDS)
+        self.assertNotIn("!queue", ISSUE_TOOLBAR_COMMANDS)
+        self.assertEqual(25, len(ISSUE_TOOLBAR_COMMANDS))
         self.assertFalse(any(command.startswith("!switch-ai-core") for command in ISSUE_TOOLBAR_COMMANDS))
         client = Mock()
         client.find_message.return_value = None

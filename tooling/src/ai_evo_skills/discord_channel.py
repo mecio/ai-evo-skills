@@ -19,10 +19,10 @@ PROJECT_TOOLBAR_COMMANDS = frozenset({
     "!status", "!new-issue", "!help", "!language it", "!language en",
 })
 ISSUE_TOOLBAR_COMMANDS = (
-    "!status", "!progress", "!progressbar", "!plan-info", "!plan-progress", "!approve-plan", "!revise-plan", "!queue",
+    "!status", "!progress", "!progressbar", "!plan-info", "!plan-progress", "!approve-plan", "!revise-plan",
     "!context", "!run", "!resume", "!stop", "!take", "!oppose",
     "!autopilot status", "!autopilot enable", "!autopilot disable",
-    "!switch-ai-catalog", "!skill recipe", "!skill cmd",
+    "!switch-ai-catalog", "!switch-ai-catalog codex", "!switch-ai-catalog claude", "!skill recipe", "!skill cmd",
     "!help", "!language it", "!language en", "!rebase-branch",
 )
 _KIND_SYMBOL = {

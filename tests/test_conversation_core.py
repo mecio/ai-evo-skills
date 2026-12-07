@@ -340,6 +340,8 @@ class ConversationCoreTest(unittest.TestCase):
                                            {"repository": "owner/repo"}, identities,
                                            SimpleNamespace(developer_id="alice"))
         self.assertIn("Current catalog AI for this issue: codex", reply.text)
+        self.assertIn({"label": "Codex ✓", "command": "!switch-ai-catalog codex"}, reply.actions)
+        self.assertIn({"label": "Claude", "command": "!switch-ai-catalog claude"}, reply.actions)
         self.assertFalse((self.store.state_dir / "catalog-ai.json").exists())
         help_message = InboundMessage(channel, "help-catalog", "alice",
                                       "/switch-ai-catalog --help", NOW.isoformat())

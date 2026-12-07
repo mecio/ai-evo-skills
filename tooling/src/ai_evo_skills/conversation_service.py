@@ -1127,7 +1127,12 @@ class ConversationService:
                 response = (f"IA catalogo corrente per questa issue: {current}; default del progetto: {project_default}."
                             if message.language == "it" else
                             f"Current catalog AI for this issue: {current}; project default: {project_default}.")
-                return self._reply(message, "command_result", response)
+                actions = tuple({"label": f"{name.title()}{' ✓' if name == current else ''}",
+                                 "command": f"!switch-ai-catalog {name}"}
+                                for name in ("codex", "claude"))
+                return self._reply(message, "command_result", response,
+                                   actions=actions if message.channel.adapter == "discord"
+                                   and is_assignee and owner == message.channel.channel_key else ())
             if not is_assignee or owner != message.channel.channel_key:
                 return self._reply(message, "error", "Solo l'Assignee titolare può cambiare IA."
                                    if message.language == "it" else "Only the owning Assignee may switch AI.")
