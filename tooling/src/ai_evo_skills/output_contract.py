@@ -109,6 +109,28 @@ def decode_result(raw, schema):
     return value
 
 
+def recover_failed_delivery(artifacts_dir, schema):
+    """Revalidate native output after a successful command lost its result pipe."""
+    artifacts = Path(artifacts_dir)
+    diagnostic_path = artifacts / "diagnostic.json"
+    output_path = artifacts / "native.stdout"
+    if artifacts.is_symlink() or diagnostic_path.is_symlink() or output_path.is_symlink():
+        raise ExecutionError("unsafe output recovery artifacts")
+    try:
+        if diagnostic_path.stat().st_size > 64 * 1024 or output_path.stat().st_size > 512 * 1024:
+            raise ExecutionError("output recovery artifacts exceed size limits")
+        diagnostic = strict_json(diagnostic_path.read_text(encoding="utf-8"))
+        if (not isinstance(diagnostic, dict) or diagnostic.get("code") != "output-delivery-failed"
+                or diagnostic.get("native_exit_code") != 0 or diagnostic.get("exit_code") != 1):
+            raise ExecutionError("output recovery requires a completed native command and failed delivery")
+        value = decode_result(output_path.read_bytes(), schema)
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ExecutionError(f"cannot recover delivered output: {exc}") from exc
+    if isinstance(value, dict) and value.get("status") in schema.get("x-ai-evo-stop-statuses", []):
+        raise ExecutionError("paused command output cannot be recovered as success")
+    return value
+
+
 def execute_structured(argv, *, contract, artifacts_dir=None, **kwargs):
     # A fresh directory per attempt prevents accidental loss of previous evidence.
     if artifacts_dir:

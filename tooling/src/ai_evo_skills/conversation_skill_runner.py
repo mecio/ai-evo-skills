@@ -31,7 +31,19 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
     arguments = ("runtime", "command", "execute", "--conversation-origin", "--timeout", str(timeout))
     if "output_contract" in step["application"]:
         arguments += ("--artifacts-dir", str(directory / f"step-{index:03d}"))
-    output = _call(arguments, supplied=step, timeout=timeout + 45)
+    try:
+        output = _call(arguments, supplied=step, timeout=timeout + 45)
+    except RuntimeError:
+        contract = step["application"].get("output_contract")
+        if not isinstance(contract, dict) or not isinstance(contract.get("schema"), dict):
+            raise
+        from .execution import ExecutionError
+        from .output_contract import recover_failed_delivery
+        try:
+            value = recover_failed_delivery(directory / f"step-{index:03d}", contract["schema"])
+        except ExecutionError:
+            raise
+        output = json.dumps(value, ensure_ascii=False, allow_nan=False)
     if len(output) > 512 * 1024:
         raise RuntimeError("skill output exceeds 512 KiB; inspect private conversation artifacts")
     return output

@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -22,6 +23,28 @@ VALUE = {"status": "ready", "items": ["evidence"]}
 
 
 class OutputContractTest(unittest.TestCase):
+    def test_recovers_completed_native_output_after_broken_delivery_only(self):
+        from ai_evo_skills.output_contract import recover_failed_delivery
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory = root / "step"
+            directory.mkdir()
+            raw = b'```json\n' + json.dumps(VALUE).encode() + b'\n```\n'
+            (directory / "native.stdout").write_bytes(raw)
+            diagnostic = directory / "diagnostic.json"
+            diagnostic.write_text(json.dumps({"code": "output-delivery-failed",
+                                              "native_exit_code": 0, "exit_code": 1}))
+            self.assertEqual(VALUE, recover_failed_delivery(directory, SCHEMA))
+            diagnostic.write_text(json.dumps({"code": "execution-timeout",
+                                              "native_exit_code": None, "exit_code": 124}))
+            with self.assertRaisesRegex(ExecutionError, "requires a completed native command"):
+                recover_failed_delivery(directory, SCHEMA)
+            diagnostic.write_text(json.dumps({"code": "output-delivery-failed",
+                                              "native_exit_code": 0, "exit_code": 1}))
+            (directory / "native.stdout").write_text('{"status":"ready","items":[]}')
+            with self.assertRaisesRegex(ExecutionError, "output schema violation"):
+                recover_failed_delivery(directory, SCHEMA)
+
     repository = fixtures.CliIntegrationTest.repository
     initialize = fixtures.CliIntegrationTest.initialize
     add_command = fixtures.CliIntegrationTest.add_command

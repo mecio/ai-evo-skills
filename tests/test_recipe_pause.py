@@ -6,10 +6,31 @@ import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
-from ai_evo_skills.conversation_skill_runner import _record_worklog_transition, execute_resolved_recipe
+from ai_evo_skills.conversation_skill_runner import _execute_step, _record_worklog_transition, execute_resolved_recipe
 from ai_evo_skills.cli import cmd_command_execute
 
 class RecipePauseTest(unittest.TestCase):
+    def test_host_recovers_valid_native_output_when_only_delivery_failed(self):
+        schema = {'type': 'object', 'additionalProperties': False,
+                  'required': ['branch'], 'properties': {'branch': {'type': 'string'}}}
+        step = {'application': {'mode': 'delegated', 'output_contract': {'schema': schema}}}
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            artifacts = directory / 'step-001'
+            artifacts.mkdir()
+            (artifacts / 'native.stdout').write_text('```json\n{"branch":"issue-42"}\n```\n')
+            diagnostic = artifacts / 'diagnostic.json'
+            diagnostic.write_text(json.dumps({'code': 'output-delivery-failed',
+                                              'native_exit_code': 0, 'exit_code': 1}))
+            with patch('ai_evo_skills.conversation_skill_runner._call',
+                       side_effect=RuntimeError('output delivery failed')) as call:
+                self.assertEqual({'branch': 'issue-42'}, json.loads(_execute_step(step, directory, 1, 30)))
+                self.assertEqual(1, call.call_count)
+                diagnostic.write_text(json.dumps({'code': 'execution-timeout',
+                                                  'native_exit_code': None, 'exit_code': 124}))
+                with self.assertRaisesRegex(Exception, 'completed native command'):
+                    _execute_step(step, directory, 1, 30)
+
     def test_conversation_command_records_mapped_worklog_without_delegation(self):
         step = {'uses': 'project-save', 'application': {}}
         output = io.StringIO()
