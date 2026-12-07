@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import stat
+from datetime import datetime
 from pathlib import Path
 
 from .discord_publisher import EventReader, PublisherError
@@ -23,6 +24,66 @@ def _small_object(path: Path) -> dict | None:
         return value if isinstance(value, dict) else None
     except (OSError, ValueError, UnicodeError):
         return None
+
+
+def completed_recipe_after_release(issue_root: Path, issue: int) -> dict | None:
+    """Find a completed, durable recipe newer than the released supervisor run."""
+    supervisor = issue_root / "supervisor"
+    activity_root = issue_root / "activity"
+    if any(path.is_symlink() for path in (issue_root, supervisor, supervisor / "runs", activity_root)):
+        return None
+    state = _small_object(supervisor / "state.json")
+    if (not state or state.get("schema_version") != 1 or state.get("issue") != issue
+            or state.get("status") != "released"):
+        return None
+    run_id = state.get("current_assignment")
+    if not isinstance(run_id, str) or re.fullmatch(r"run-[0-9]{3,}", run_id) is None:
+        return None
+    run_root = supervisor / "runs" / run_id
+    if run_root.is_symlink():
+        return None
+    run = _small_object(run_root / "run.json")
+    count = run.get("events") if run else None
+    if (not run or run.get("status") != "released" or run.get("assignment_id") != run_id
+            or type(count) is not int or not 1 <= count <= 999):
+        return None
+    last = _small_object(run_root / f"{count:03d}-event.json")
+    activity = _small_object(activity_root / "current.json")
+    if (not last or last.get("sequence") != count or not activity
+            or activity.get("schema_version") != 1 or activity.get("issue") != issue
+            or activity.get("status") != "completed"):
+        return None
+    session_name = activity.get("session")
+    recipe = activity.get("recipe")
+    if (not isinstance(session_name, str) or not isinstance(recipe, str) or not recipe
+            or not session_name.startswith(f"issue-{issue}/attempt-")
+            or re.fullmatch(rf"issue-{issue}/attempt-[0-9]{{2,}}(?:/[A-Za-z0-9_-]+)+", session_name) is None
+            or activity.get("event_id") != f"{session_name}:recipe:complete"):
+        return None
+    try:
+        completed_at = datetime.fromisoformat(activity["recorded_at"].replace("Z", "+00:00"))
+        released_at = datetime.fromisoformat(state["updated_at"].replace("Z", "+00:00"))
+        event_at = datetime.fromisoformat(last["recorded_at"].replace("Z", "+00:00"))
+        if completed_at <= max(released_at, event_at):
+            return None
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return None
+    worklog_root = issue_root.parent
+    session_root = worklog_root / session_name
+    if any(path.is_symlink() for path in (session_root, *list(session_root.parents)[:len(Path(session_name).parts) - 1])):
+        return None
+    receipt = _small_object(session_root / "session.json")
+    if (not receipt or receipt.get("schema_version") != 1
+            or receipt.get("session_name") != session_name or receipt.get("recipe_name") != recipe
+            or receipt.get("status") != "completed"):
+        return None
+    entries = receipt.get("entries")
+    if (not isinstance(entries, list) or not entries or not isinstance(entries[-1], dict)
+            or entries[-1].get("complete") is not True
+            or entries[-1].get("outcome") != "succeeded"):
+        return None
+    return {"recipe": recipe, "recorded_at": activity["recorded_at"],
+            "profile": state.get("profile")}
 
 
 def _supervisor_status(root: Path, issue: int, language: str) -> tuple[str | None, str]:

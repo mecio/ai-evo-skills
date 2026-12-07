@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .conversation_activity_status import _label, _small_object
+from .conversation_activity_status import _label, _small_object, completed_recipe_after_release
 from .conversation_models import ConversationError
 from .conversation_plan_validation import inspect_plan_validation
 from .conversation_progression import load_progression
@@ -116,6 +116,14 @@ def detailed_progress(issue_root: Path, issue: int, active_work: dict | None,
                 at = f" ({_label(when)})" if isinstance(when, str) else ""
                 lines.append(f"- {'Latest supervisor event' if english else 'Ultimo evento supervisor'}: "
                              f"{_label(kind)}{detail}{at}.")
+    completed = completed_recipe_after_release(issue_root, issue)
+    if completed is not None:
+        lines.append((f"- Newer checkpoint: {_label(completed['recipe'])} completed at "
+                      f"{_label(completed['recorded_at'])}; the supervisor event above is historical. "
+                      "Start a new run to continue from the worklog." if english else
+                      f"- Checkpoint successivo: {_label(completed['recipe'])} completata alle "
+                      f"{_label(completed['recorded_at'])}; l'evento supervisor sopra è storico. "
+                      "Avvia un nuovo run per proseguire dal worklog."))
     try:
         attempts = sorted((item for item in issue_root.iterdir()
                            if item.is_dir() and not item.is_symlink()

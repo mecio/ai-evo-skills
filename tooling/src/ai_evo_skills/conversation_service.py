@@ -33,7 +33,8 @@ from .conversation_plan_validation import (report_plan, validate_plan, revision_
                                            apply_plan_revision, preflight_plan_content)
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
-from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
+from .conversation_activity_status import (completed_recipe_after_release, _supervisor_status,
+                                           unfinished_activity, workflow_status)
 from .conversation_progress import _turn_process, current_plan_validation, detailed_progress, station_progress
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
 
@@ -805,6 +806,20 @@ class ConversationService:
         if store.get_pending() is not None:
             return lead + ("Answer the pending supervisor question before /resume."
                            if english else "Rispondi alla domanda pendente del supervisor prima di /resume.")
+        completed = (completed_recipe_after_release(store.issue_root, store.issue)
+                     if supervisor_state == "released" else None)
+        profile = completed.get("profile") if completed else None
+        if profile in {"supervised-local", "supervised-branch-only", "supervised-draft-prs"}:
+            if not is_assignee:
+                return lead + ("The issue Assignee must start the next run."
+                               if english else "L'Assignee della issue deve avviare il prossimo run.")
+            if state["owner_channel"] != message.channel.channel_key:
+                return lead + ("Request ownership with /take before a new run."
+                               if english else "Chiedi il controllo con /take prima del nuovo run.")
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            return lead + (f"The previous recipe completed after the supervisor was released; use {prefix}run {profile} to continue from its checkpoint."
+                           if english else
+                           f"La recipe precedente è stata completata dopo il rilascio del supervisor; usa {prefix}run {profile} per proseguire dal checkpoint.")
         pause = self._last_supervisor_pause(store) if supervisor_state == "released" else None
         if pause is not None and pause["event_type"] == "recipe-failed":
             if not is_assignee:
@@ -1301,6 +1316,15 @@ class ConversationService:
             recovery_hint = self._status_recovery_hint(store, state, message, is_assignee=is_assignee)
             if recovery_hint:
                 summary += "\n" + recovery_hint
+            completed = (completed_recipe_after_release(store.issue_root, store.issue)
+                         if state["active_work"] is None and store.get_pending() is None
+                         and store.cancel_request() is None else None)
+            completed_profile = completed.get("profile") if completed else None
+            if (completed_profile in {"supervised-local", "supervised-branch-only", "supervised-draft-prs"}
+                    and message.channel.adapter == "discord" and is_assignee
+                    and owner == message.channel.channel_key):
+                status_actions = ({"label": "Continua workflow" if message.language == "it" else "Continue workflow",
+                                   "command": f"!run {completed_profile}"},)
             checkpoint_resumable = False
             supervisor_state, _ = _supervisor_status(self.worklog_root, binding.issue, message.language)
             unfinished_released = (supervisor_state == "released"
@@ -1314,7 +1338,7 @@ class ConversationService:
                     checkpoint_resumable = True
             waiting_for_input = False
             if state["active_work"] is None:
-                notice = self._current_supervisor_notice(store)
+                notice = None if completed is not None else self._current_supervisor_notice(store)
                 pending_input = store.get_pending()
                 if (isinstance(pending_input, dict)
                         and pending_input.get("kind") == "supervisor_input"
@@ -1347,7 +1371,7 @@ class ConversationService:
                                 and isinstance(pending_input.get("decision_id"), str)):
                             status_actions = self._workspace_actions(pending_input["decision_id"], message.language)
                 else:
-                    pause = self._last_supervisor_pause(store)
+                    pause = None if completed is not None else self._last_supervisor_pause(store)
                     if pause is not None:
                         label = (("Ultimo errore" if message.language == "it" else "Latest failure")
                                  if pause["event_type"] == "recipe-failed" else
