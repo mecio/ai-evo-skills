@@ -104,7 +104,11 @@ class CodexCapabilityBrokerTest(unittest.TestCase):
             decide.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps(" + repr(decision) + "))\n")
             decide.chmod(0o755)
             record = root / "record"
-            record.write_text("#!/bin/sh\nexit 0\n")
+            record.write_text("#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
+                              "path = Path(sys.argv[sys.argv.index('--event') + 1])\n"
+                              "event = json.loads(path.read_text())\npath.unlink()\n"
+                              "print(json.dumps({'schema_version': 1, 'sequence': 1, "
+                              "'recorded_at': '2026-12-07T23:25:41Z', 'event': event}))\n")
             record.chmod(0o755)
             event = root / "event.json"
             event.write_text(json.dumps(decision))
@@ -123,7 +127,9 @@ class CodexCapabilityBrokerTest(unittest.TestCase):
                     return subprocess.run([str(CLIENT), *arguments], cwd=root, env=env,
                                           text=True, capture_output=True, timeout=5)
 
-                self.assertEqual(2, request("ai-evo.recipe-execute").returncode)
+                unavailable = request("ai-evo.recipe-execute")
+                self.assertEqual(2, unavailable.returncode)
+                self.assertIn("no supervisor recipe decision was verified", unavailable.stderr)
                 self.assertEqual(2, request("demo.git-prepare-branch", "{}").returncode)
                 self.assertEqual(2, request("demo.workflow-supervisor-decide", "--issue", "43").returncode)
                 self.assertEqual(0, request("demo.workflow-supervisor-decide", "--issue", "42",
@@ -134,7 +140,46 @@ class CodexCapabilityBrokerTest(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual("done", result.stdout)
                 self.assertEqual([("abc-recipe", {"issue": "42"})], calls)
-                self.assertEqual(2, request("ai-evo.recipe-execute").returncode)
+                rejected = request("ai-evo.recipe-execute")
+                self.assertEqual(2, rejected.returncode)
+                self.assertIn("no matching record receipt", rejected.stderr)
+
+    def test_unrelated_record_receipt_cannot_authorize_recipe(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            decision = {"action": "execute-recipe", "issue": 42, "profile": "supervised-local",
+                        "recipe": "abc-recipe", "inputs": {"issue": "42"}}
+            decide = root / "decide"
+            decide.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps(" + repr(decision) + "))\n")
+            decide.chmod(0o755)
+            record = root / "record"
+            record.write_text("#!/usr/bin/env python3\nimport json\n"
+                              "print(json.dumps({'schema_version': 1, 'sequence': 1, "
+                              "'recorded_at': '2026-12-07T23:25:41Z', "
+                              "'event': {'action': 'execute-recipe', 'recipe': 'other'}}))\n")
+            record.chmod(0o755)
+            event = root / "event.json"
+            event.write_text(json.dumps(decision))
+            with CodexCapabilityBroker(
+                allowed={"demo.workflow-supervisor-decide": (decide, "decide", True),
+                         "demo.workflow-supervisor-record": (record, "record", True)},
+                roots=[root], bound_issue="42", bound_profile="supervised-local",
+                capability_roles={"workflow_supervisor_decide": "demo.workflow-supervisor-decide",
+                                  "workflow_supervisor_record": "demo.workflow-supervisor-record"},
+                recipe_executor=lambda name, inputs: "unexpected",
+            ) as broker:
+                env = {**os.environ, "AI_EVO_CAPABILITY_DIRECTORY": str(broker.directory)}
+
+                def request(*arguments: str) -> subprocess.CompletedProcess[str]:
+                    return subprocess.run([str(CLIENT), *arguments], cwd=root, env=env,
+                                          text=True, capture_output=True, timeout=5)
+
+                self.assertEqual(0, request("demo.workflow-supervisor-decide", "--issue", "42").returncode)
+                self.assertEqual(0, request("demo.workflow-supervisor-record", "--issue", "42",
+                                            "--event", str(event)).returncode)
+                rejected = request("ai-evo.recipe-execute")
+                self.assertEqual(2, rejected.returncode)
+                self.assertIn("no matching record receipt", rejected.stderr)
 
     def test_project_prerequisite_role_checks_bound_issue(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

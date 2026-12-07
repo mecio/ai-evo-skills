@@ -64,9 +64,12 @@ class CodexCapabilityBroker:
         return {"returncode": 2, "stdout": "", "stderr": f"error: {message}\n"}
 
     def _recipe(self, arguments: list[str], cwd: Path) -> dict[str, object]:
-        if (arguments or self.recipe_executor is None or cwd not in self.roots
-                or not self._decision_recorded or not isinstance(self._decision, dict)):
-            return self._error("no recorded recipe decision is available")
+        if arguments or self.recipe_executor is None or cwd not in self.roots:
+            return self._error("recipe execution is not available in this context")
+        if not isinstance(self._decision, dict):
+            return self._error("no supervisor recipe decision was verified")
+        if not self._decision_recorded:
+            return self._error("supervisor recipe decision has no matching record receipt")
         decision = self._decision
         name, inputs = decision.get("recipe"), decision.get("inputs")
         if (decision.get("action") != "execute-recipe" or not isinstance(name, str)
@@ -169,13 +172,17 @@ class CodexCapabilityBroker:
                 self._decision_recorded = False
             if result.returncode == 0 and name == self.capability_roles.get("workflow_supervisor_record") and self._decision:
                 try:
-                    event_path = Path(arguments[arguments.index("--event") + 1])
-                    event = json.loads(event_path.read_text(encoding="utf-8"))
-                    body = event.get("event", event)
-                    self._decision_recorded = (isinstance(body, dict) and
-                                               (body == self._decision or
-                                                body.get("decision") == self._decision))
-                except (OSError, ValueError, IndexError, TypeError):
+                    receipt = json.loads(result.stdout)
+                    body = receipt.get("event") if isinstance(receipt, dict) else None
+                    self._decision_recorded = (isinstance(receipt, dict)
+                                               and receipt.get("schema_version") == 1
+                                               and type(receipt.get("sequence")) is int
+                                               and receipt["sequence"] > 0
+                                               and isinstance(receipt.get("recorded_at"), str)
+                                               and isinstance(body, dict)
+                                               and (body == self._decision or
+                                                    body.get("decision") == self._decision))
+                except (ValueError, KeyError, TypeError):
                     self._decision_recorded = False
             return {"returncode": result.returncode, "stdout": result.stdout[-1048576:],
                     "stderr": result.stderr[-1048576:]}
