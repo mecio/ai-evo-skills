@@ -165,8 +165,18 @@ class RemoteEffectGate:
         coordinates = (attempt, effect, target, resource_version)
         with self.store.locked():
             previous = self._read()
+            history = self._history()
+            if (previous and previous["request_id"] != "autopilot"
+                    and (previous["attempt"], previous["effect"], previous["target"])
+                    == (attempt, effect, target)):
+                # An expired or revoked explicit request must never fall back to autopilot.
+                autopilot_allowed = False
+            if any(item.get("request_id") != "autopilot" and
+                   (item.get("attempt"), item.get("effect"), item.get("target"))
+                   == (attempt, effect, target) for item in history):
+                autopilot_allowed = False
             if any((item.get("attempt"), item.get("effect"), item.get("target"),
-                    item.get("resource_version")) == coordinates for item in self._history()):
+                    item.get("resource_version")) == coordinates for item in history):
                 raise ConversationError("this remote effect is already completed")
             if previous and previous["status"] in {"consumed", "completed"}:
                 if previous["status"] == "consumed":

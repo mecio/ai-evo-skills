@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -155,6 +156,26 @@ class AutopilotTest(unittest.TestCase):
             gate.approve(requested["request_id"], "alice")
             self.assertEqual("approval", gate.authorize(requested["request_id"],
                              "attempt-01", "push_branch", target, version)["source"])
+
+    def test_expired_explicit_push_request_never_falls_back_to_autopilot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            issue_root = work / "issue-4"
+            issue_root.mkdir(parents=True)
+            (issue_root / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 4, "repository": "owner/repo", "assignees": ["alice"]}))
+            set_enabled(root, 4, True, goal="draft-pr")
+            gate = RemoteEffectGate(root, work, 4)
+            target, version = "owner/repo:refs/heads/feature/issue-4", "b" * 64
+            requested = gate.request("attempt-01", "push_branch", target, version,
+                                     require_explicit=True)
+            after_expiry = datetime.fromisoformat(requested["expires_at"].replace("Z", "+00:00")) + timedelta(seconds=1)
+            repeated = gate.request("attempt-01", "push_branch", target, version, now=after_expiry)
+            self.assertEqual("pending", repeated["status"])
+            self.assertNotEqual("autopilot", repeated["request_id"])
 
     def test_cli_commands_share_issue_state(self):
         with tempfile.TemporaryDirectory() as temporary:
