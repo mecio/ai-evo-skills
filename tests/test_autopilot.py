@@ -177,6 +177,32 @@ class AutopilotTest(unittest.TestCase):
             self.assertEqual("pending", repeated["status"])
             self.assertNotEqual("autopilot", repeated["request_id"])
 
+    def test_approved_push_survives_question_expiry_only_for_same_version(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / ".ai-evo").mkdir()
+            work = root / ".ai-evo-work"
+            issue_root = work / "issue-4"
+            issue_root.mkdir(parents=True)
+            (issue_root / "issue-metadata.json").write_text(json.dumps({
+                "schema_version": 1, "issue": 4, "repository": "owner/repo", "assignees": ["alice"]}))
+            set_enabled(root, 4, True, goal="draft-pr")
+            gate = RemoteEffectGate(root, work, 4)
+            target, version = "owner/repo:refs/heads/feature/issue-4", "b" * 64
+            requested = gate.request("attempt-01", "push_branch", target, version, require_explicit=True)
+            gate.approve(requested["request_id"], "alice")
+            after_expiry = datetime.fromisoformat(requested["expires_at"].replace("Z", "+00:00")) + timedelta(seconds=1)
+            repeated = gate.request("attempt-01", "push_branch", target, version, now=after_expiry)
+            self.assertEqual(requested["request_id"], repeated["request_id"])
+            self.assertEqual("approved", repeated["status"])
+            with self.assertRaisesRegex(ConversationError, "does not match"):
+                gate.consume(requested["request_id"], "attempt-01", "push_branch", target,
+                             "c" * 64, now=after_expiry)
+            consumed = gate.consume(requested["request_id"], "attempt-01", "push_branch", target,
+                                    version, now=after_expiry)
+            self.assertEqual("consumed", consumed["status"])
+
     def test_cli_commands_share_issue_state(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

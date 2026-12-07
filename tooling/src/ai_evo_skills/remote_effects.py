@@ -181,6 +181,13 @@ class RemoteEffectGate:
             if previous and previous["status"] in {"consumed", "completed"}:
                 if previous["status"] == "consumed":
                     raise ConversationError("remote effect outcome is uncertain; manual reconciliation required")
+            elif (previous and previous["status"] == "approved"
+                  and previous["request_id"] != "autopilot"):
+                old = (previous["attempt"], previous["effect"], previous["target"], previous["resource_version"])
+                if old == coordinates:
+                    # The expiry limits the opportunity to answer, not the lifetime of a
+                    # version-bound approval already recorded by the developer.
+                    return previous
             elif previous and previous["status"] != "revoked" and _date(previous["expires_at"]) > now:
                 old = (previous["attempt"], previous["effect"], previous["target"], previous["resource_version"])
                 if old == coordinates:
@@ -281,7 +288,7 @@ class RemoteEffectGate:
                     or (value["attempt"], value["effect"], value["target"], value["resource_version"])
                     != (attempt, effect, target, resource_version)):
                 raise ConversationError("remote confirmation does not match this effect")
-            if _date(value["expires_at"]) <= now:
+            if request_id == "autopilot" and _date(value["expires_at"]) <= now:
                 raise ConversationError("remote confirmation expired")
             value["status"] = "consumed"
             value["consumed_at"] = _stamp(now)
