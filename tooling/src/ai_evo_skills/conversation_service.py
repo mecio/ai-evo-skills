@@ -284,6 +284,30 @@ class ConversationService:
         )
 
     @staticmethod
+    def _publication_actions(decision_id: str, language: str) -> tuple[dict[str, str], ...]:
+        return (
+            {"label": "Autorizza pubblicazione" if language == "it" else "Authorize publication",
+             "command": f"!choose {decision_id} authorize"},
+            {"label": "Non autorizzare" if language == "it" else "Do not authorize",
+             "command": f"!choose {decision_id} decline"},
+            {"label": "Discutiamone" if language == "it" else "Discuss",
+             "command": f"!discuss-choice {decision_id}"},
+        )
+
+    @staticmethod
+    def _publication_prompt(issue: int, attempt: str, decision_id: str, language: str) -> str:
+        if language == "it":
+            return (f"Issue #{issue}, {attempt}: autorizzi l'avvio della fase di pubblicazione "
+                    "dello stack verificato? Ogni push remoto richiederà ancora la conferma "
+                    "specifica dell'effetto. "
+                    f"Scegli `!choose {decision_id} authorize`, `!choose {decision_id} decline` "
+                    f"oppure `!discuss-choice {decision_id}`.")
+        return (f"Issue #{issue}, {attempt}: authorize starting publication of the verified stack? "
+                "Each remote push still requires its specific effect approval. "
+                f"Choose `!choose {decision_id} authorize`, `!choose {decision_id} decline`, "
+                f"or `!discuss-choice {decision_id}`.")
+
+    @staticmethod
     def _supervisor_next_actions(names: list[str], language: str) -> tuple[dict[str, str], ...]:
         labels = ({"plan_info": "Piano", "revise_plan": "Completa piano",
                    "run_menu": "Avvia workflow", "status": "Stato"} if language == "it" else
@@ -1418,7 +1442,22 @@ class ConversationService:
                         waiting_for_input = True
                         label = "Blocco: mancano" if message.language == "it" else "Blocked: missing"
                         summary += f" {label} {', '.join(str(item) for item in missing)}."
-                        if (missing == ["submit_authorized"]
+                        publication_choice = (missing == ["publication_authorized"]
+                                              and pending_input.get("profile") in {
+                                                  "supervised-branch-only", "supervised-draft-prs"})
+                        if publication_choice and not pending_input.get("decision_id"):
+                            pending_input = {**pending_input, "attempt": _attempt(store.issue_root),
+                                             "decision_id": uuid.uuid4().hex[:16]}
+                            store.set_pending(pending_input)
+                        if (publication_choice and isinstance(pending_input.get("decision_id"), str)
+                                and pending_input.get("attempt") == _attempt(store.issue_root)):
+                            decision_id = pending_input["decision_id"]
+                            summary += "\n\n" + self._publication_prompt(
+                                binding.issue, pending_input["attempt"], decision_id, message.language)
+                            if (message.channel.adapter == "discord" and is_assignee
+                                    and owner == message.channel.channel_key):
+                                status_actions = self._publication_actions(decision_id, message.language)
+                        elif (missing == ["submit_authorized"]
                                 and pending_input.get("profile") == "supervised-draft-prs"):
                             decision_id = pending_input.get("decision_id")
                             if (isinstance(decision_id, str)
@@ -1610,6 +1649,37 @@ class ConversationService:
                                     for item in chat_request["options"])))
                     return self._discuss(store, binding, discussion, developer.developer_id,
                                          metadata["repository"], may_operate=False, inquiry_only=True)
+            if (isinstance(pending_input, dict) and pending_input.get("kind") == "supervisor_input"
+                    and pending_input.get("profile") in {"supervised-branch-only", "supervised-draft-prs"}
+                    and pending_input.get("missing_inputs") == ["publication_authorized"]
+                    and pending_input.get("decision_id") == question_id):
+                if pending_input.get("attempt") != _attempt(store.issue_root):
+                    return self._reply(message, "error", "Questa autorizzazione non riguarda più l'attempt corrente.")
+                if command.name == "discuss-choice":
+                    discussion = replace(message, text=(
+                        "Spiega la richiesta di autorizzazione alla pubblicazione dello stack, il diniego "
+                        "e le conferme specifiche richieste per ogni push. Non scegliere e non eseguire operazioni."))
+                    return self._discuss(store, binding, discussion, developer.developer_id,
+                                         metadata["repository"], may_operate=False, inquiry_only=True)
+                option_id = command.argument.split(" ", 1)[1]
+                if option_id == "decline":
+                    store.set_pending(None)
+                    return self._reply(message, "command_result",
+                                       "Pubblicazione non autorizzata; il workflow resta in pausa.")
+                if option_id != "authorize":
+                    return self._reply(message, "error", "Opzione non valida per la domanda corrente.")
+                instructions = json.dumps({
+                    "pending_question": f"Issue #{binding.issue}, {pending_input['attempt']}: authorize stack publication",
+                    "selected_option": {"id": "authorize", "label": "Authorize publication",
+                                        "description": "Start publication; each remote push retains its own gate."},
+                    "authenticated_developer_id": developer.developer_id,
+                    "scope": "Only the current issue and attempt; verify the fresh report before publication. "
+                             "This choice does not approve any individual remote push.",
+                }, ensure_ascii=False)
+                return self._supervise(store, binding, message, developer.developer_id,
+                                       pending_input["profile"], {"publication_authorized": "true"},
+                                       requested_action="authorize-publication",
+                                       developer_instructions=instructions)
             if (isinstance(pending_input, dict) and pending_input.get("kind") == "supervisor_input"
                     and pending_input.get("profile") == "supervised-draft-prs"
                     and pending_input.get("missing_inputs") == ["submit_authorized"]
@@ -2525,12 +2595,16 @@ class ConversationService:
                 raise ConversationError("supervisor returned invalid missing inputs")
             store.set_supervisor_notice("", waiting=False)
             submit_choice = missing == ["submit_authorized"] and profile == "supervised-draft-prs"
-            decision_id = uuid.uuid4().hex[:16] if missing == ["workspace_mode"] or submit_choice else None
+            publication_choice = (missing == ["publication_authorized"]
+                                  and profile in {"supervised-branch-only", "supervised-draft-prs"})
+            decision_id = (uuid.uuid4().hex[:16]
+                           if missing == ["workspace_mode"] or submit_choice or publication_choice else None)
             store.set_pending({"schema_version": 1, "issue": binding.issue, "kind": "supervisor_input",
                                "profile": profile, "missing_inputs": missing,
                                "question_at": datetime.now(timezone.utc).isoformat(),
                                **({"question": reason} if missing == ["analysis_answer"] else {}),
-                               **({"attempt": _attempt(store.issue_root)} if submit_choice else {}),
+                               **({"attempt": _attempt(store.issue_root)}
+                                  if submit_choice or publication_choice else {}),
                                **({"decision_id": decision_id} if decision_id else {})})
             hint = self._input_hint(missing, message.language)
             if missing == ["workspace_mode"]:
@@ -2542,12 +2616,17 @@ class ConversationService:
                         f"conferma.\n\n{reason}\n\nRiferimento: {decision_id}. "
                         f"Rispondi con `!choose {decision_id} authorize` oppure "
                         f"`!choose {decision_id} decline`.")
+            elif publication_choice:
+                text = self._publication_prompt(binding.issue, _attempt(store.issue_root),
+                                                decision_id, message.language) + "\n\n" + reason
             else:
                 text = f"{reason}\n\nDati richiesti: {', '.join(missing)}.\n\n" + hint
             actions = (self._workspace_actions(decision_id, message.language)
                        if missing == ["workspace_mode"] and message.channel.adapter == "discord" else
                        self._submit_actions(decision_id, message.language)
-                       if submit_choice and message.channel.adapter == "discord" else ())
+                       if submit_choice and message.channel.adapter == "discord" else
+                       self._publication_actions(decision_id, message.language)
+                       if publication_choice and message.channel.adapter == "discord" else ())
             return self._reply(message, "input_request", text, actions=actions)
         if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs",
                           "completed-branch-only", "handoff-required", "blocked",

@@ -1360,6 +1360,64 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertEqual("error", stale.kind)
         self.assertIn("attempt", stale.text)
 
+    def test_publication_pause_offers_scoped_discord_choice_and_upgrades_existing_pending(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        channel = ChannelRef("discord", "thread")
+        request = InboundMessage(channel, "request", "alice", "!run supervised-draft-prs",
+                                 NOW.isoformat(), language="it")
+        with patch.object(service, "_run", return_value={
+                "issue": 42, "profile": "supervised-draft-prs", "status": "input-required",
+                "reason": "Lo stack è verificato.", "missing_inputs": ["publication_authorized"]}):
+            reply = service._supervise(self.store, binding, request, "alice", "supervised-draft-prs")
+        self.assertEqual("input_request", reply.kind)
+        self.assertEqual(3, len(reply.actions))
+        self.assertEqual(["Autorizza pubblicazione", "Non autorizzare", "Discutiamone"],
+                         [action["label"] for action in reply.actions])
+        self.assertIn("Ogni push remoto richiederà ancora", reply.text)
+        metadata = {"repository": "owner/repo", "assignees": ["alice"]}
+        identities = Mock()
+        identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id="alice")
+        pending = self.store.get_pending()
+        self.store.set_pending({key: value for key, value in pending.items()
+                                if key not in {"decision_id", "attempt"}})
+        status = service._handle_authorized(
+            self.store, binding, InboundMessage(channel, "status", "alice", "/status",
+                                                NOW.isoformat(), language="it"),
+            metadata, identities, developer)
+        self.assertEqual(3, len(status.actions))
+        pending = self.store.get_pending()
+        self.assertEqual("attempt-01", pending["attempt"])
+        self.assertIn(pending["decision_id"], status.actions[0]["command"])
+        discuss = InboundMessage(channel, "discuss", "alice", discord_command_text(status.actions[2]["command"]),
+                                 NOW.isoformat(), language="it")
+        with patch.object(service, "_discuss", return_value="explained") as explanation:
+            self.assertEqual("explained", service._handle_authorized(
+                self.store, binding, discuss, metadata, identities, developer))
+        self.assertTrue(explanation.call_args.kwargs["inquiry_only"])
+        self.assertEqual(pending, self.store.get_pending())
+        choice = InboundMessage(channel, "choice", "alice", discord_command_text(status.actions[0]["command"]),
+                                NOW.isoformat(), language="it")
+        with patch.object(service, "_supervise", return_value="resumed") as resume:
+            self.assertEqual("resumed", service._handle_authorized(
+                self.store, binding, choice, metadata, identities, developer))
+        self.assertEqual({"publication_authorized": "true"}, resume.call_args.args[-1])
+        self.assertEqual("authorize-publication", resume.call_args.kwargs["requested_action"])
+        decline = InboundMessage(channel, "decline", "alice", discord_command_text(status.actions[1]["command"]),
+                                 NOW.isoformat(), language="it")
+        denied = service._handle_authorized(self.store, binding, decline, metadata, identities, developer)
+        self.assertIn("non autorizzata", denied.text)
+        self.assertIsNone(self.store.get_pending())
+        self.store.set_pending(pending)
+        (self.root / "issue-42" / "attempt-02").mkdir()
+        stale = service._handle_authorized(self.store, binding, choice, metadata, identities, developer)
+        self.assertEqual("error", stale.kind)
+        self.assertIn("attempt", stale.text)
+
     def test_questions_are_purple_without_turning_handoffs_into_pending_inputs(self):
         from unittest.mock import Mock
         service = ConversationService(self.root, self.root / "identities.json",
