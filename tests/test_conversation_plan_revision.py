@@ -231,7 +231,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1",
                                      "/approve-plan " + "a" * 64,
                                      datetime.now(timezone.utc).isoformat(), language="it")
-            with patch.object(service, "_plan_completion_required", return_value=False), patch(
+            with patch.object(service, "_plan_completion_required", return_value=False), patch.object(
+                    service, "_last_supervisor_pause", return_value={"profile": "supervised-local"}), patch(
                     "ai_evo_skills.conversation_service.preflight_plan_content", return_value=None), patch(
                     "ai_evo_skills.conversation_service.validate_plan",
                     return_value={"already_approved": False}):
@@ -239,6 +240,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                                     {"repository": "owner/repo", "assignees": ["alice"]},
                                                     Mock(), SimpleNamespace(developer_id="alice"))
             self.assertEqual(["!run", "!plan-info"], [action["command"] for action in result.actions])
+            self.assertEqual("Scegli modalità", result.actions[0]["label"])
+            self.assertNotIn("supervised-local", result.text)
 
             confirmation = InboundMessage(ChannelRef("discord", "thread-12907"), "confirm", "user-1",
                                           "/approve-plan " + digest, datetime.now(timezone.utc).isoformat(),
@@ -250,7 +253,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 confirmed = service._handle_authorized(store, binding, confirmation,
                                                        {"repository": "owner/repo", "assignees": ["alice"]},
                                                        identities, SimpleNamespace(developer_id="alice"))
-            self.assertEqual("Piano #12907 validato. Prosegui con !run. Dettagli: !plan-info",
+            self.assertEqual("Piano #12907 validato. Scegli la modalità di implementazione con !run. Dettagli: !plan-info",
                              confirmed.text)
 
     def test_one_and_multiple_fields(self):

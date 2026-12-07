@@ -1624,18 +1624,15 @@ class ConversationService:
             finally:
                 store.finish_work(turn_id)
             prefix = "!" if message.channel.adapter == "discord" else "/"
-            pause = self._last_supervisor_pause(store)
-            profile = pause.get("profile") if pause else None
-            run = (f"{prefix}run {profile}" if profile in {"supervised-local", "supervised-branch-only",
-                                                          "supervised-draft-prs"}
-                   else f"{prefix}run")
             if message.language == "it":
                 state = "già validato" if result["already_approved"] else "validato"
-                summary = f"Piano #{binding.issue} {state}. Prosegui con {run}. Dettagli: {prefix}plan-info"
+                summary = (f"Piano #{binding.issue} {state}. Scegli la modalità di implementazione con "
+                           f"{prefix}run. Dettagli: {prefix}plan-info")
             else:
                 state = "already approved" if result["already_approved"] else "approved"
-                summary = f"Plan #{binding.issue} {state}. Continue with {run}. Details: {prefix}plan-info"
-            actions = ({"label": "Avvia implementazione" if message.language == "it" else "Start implementation",
+                summary = (f"Plan #{binding.issue} {state}. Choose the implementation mode with "
+                           f"{prefix}run. Details: {prefix}plan-info")
+            actions = ({"label": "Scegli modalità" if message.language == "it" else "Choose mode",
                         "command": "!run"},
                        {"label": "Dettagli piano" if message.language == "it" else "Plan details",
                         "command": "!plan-info"})
