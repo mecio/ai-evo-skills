@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import threading
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from dataclasses import dataclass
@@ -52,6 +53,7 @@ from .conversation_identity import IdentityDirectory
 from .conversation_crypto import encrypt_identities, decrypt_identities
 from .conversation_models import ChannelRef, ConversationError, InboundMessage
 from .conversation_service import ConversationConfig, ConversationService
+from .conversation_progression import load_progression
 from .conversation_context import ConversationContexts
 from .conversation_setup import (ConversationSetupError, guided_setup as guided_conversation_setup,
                                  _repair_conversation_permissions)
@@ -1226,6 +1228,12 @@ def cmd_validate(_: argparse.Namespace) -> None:
     context, errors = load_context()
     if errors:
         raise EvoError("validation failed:\n" + "\n".join(f"- {error}" for error in errors))
+    if (os.path.lexists(context.skills / "config/conversations.yaml")
+            or os.path.lexists(context.skills / "config/progression.yaml")):
+        try:
+            load_progression(context.repo)
+        except ConversationError as exc:
+            raise EvoError(f"validation failed:\n- {exc}") from exc
     print(f"Valid: {len(context.registry)} skills, {len(context.profiles)} effort profiles, {len(context.config['targets'])} targets.")
 
 
@@ -1460,10 +1468,142 @@ def cmd_create(args: argparse.Namespace) -> None:
     print("Complete every TODO before running validate or sync.")
 
 
+def _init_prompt(label: str, default: str | None = None) -> str:
+    if not sys.stdin.isatty():
+        raise EvoError(f"{label}: supply the corresponding option in non-interactive mode")
+    try:
+        value = input(f"{label}{f' [{default}]' if default else ''}: ").strip()
+    except (EOFError, KeyboardInterrupt) as exc:
+        raise EvoError("workspace initialization cancelled") from exc
+    result = value or default
+    if not result:
+        raise EvoError(f"{label} is required")
+    return result
+
+
+def _normalized_project_name(name: str) -> str:
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", ascii_name.lower())).strip("-") or "project"
+
+
+def _core_checkout_root() -> Path:
+    configured = os.environ.get("AI_EVO_CORE_ROOT")
+    if configured:
+        return Path(configured).resolve()
+    executable = Path(sys.argv[0]).resolve()
+    if executable.parent.name == "bin" and executable.parent.parent.name == ".venv":
+        return executable.parents[2]
+    return Path(__file__).resolve().parents[3]
+
+
+def _bootstrap_init(args: argparse.Namespace, core: Path) -> None:
+    target_text = args.project_root or _init_prompt("Application project Git root")
+    try:
+        target = Path(target_text).expanduser().resolve(strict=True)
+    except OSError as exc:
+        raise EvoError(f"application project root is unavailable: {target_text}: {exc}") from exc
+    if not target.is_dir() or target == core:
+        raise EvoError("application project root must be an existing directory separate from the core checkout")
+    result = subprocess.run(("git", "-C", str(target), "rev-parse", "--show-toplevel"),
+                            capture_output=True, text=True, check=False)
+    if result.returncode or Path(result.stdout.strip()).resolve() != target:
+        raise EvoError(f"{target}: expected the root of an existing application Git repository")
+
+    core_link = target / ".ai-evo"
+    if os.path.lexists(core_link):
+        if not core_link.is_symlink() or not core_link.is_dir() or core_link.resolve() != core:
+            raise EvoError(f"{core_link}: existing core link does not point to {core}; preserve it and resolve the conflict")
+
+    normalized = _normalized_project_name(target.name)
+    choices: list[tuple[Path, Path]] = []
+    for label, option, suffix in (("Project catalog directory", args.project_dir, "prj"),
+                                  ("Developer work directory", args.work_dir, "work")):
+        link = target / f".ai-evo-{suffix}"
+        if os.path.lexists(link):
+            if not link.is_symlink() or not link.is_dir():
+                raise EvoError(f"{link}: expected a valid directory symlink; move or reconcile the existing path first")
+            destination = link.resolve(strict=True)
+            if option and Path(option).expanduser().resolve(strict=False) != destination:
+                raise EvoError(f"{link}: existing link differs from requested {label.lower()}")
+        else:
+            default = core.parent / f"{normalized}-ai-evo-{suffix}"
+            selected = option or (str(default) if not sys.stdin.isatty() else _init_prompt(label, str(default)))
+            destination = Path(selected).expanduser().resolve(strict=False)
+            if option is None and destination == default and os.path.lexists(destination):
+                raise EvoError(f"{destination}: default directory already exists without a target link; "
+                               f"choose it explicitly with --{'project' if suffix == 'prj' else 'work'}-dir "
+                               "only if it belongs to this project")
+        if (destination == core or destination.is_relative_to(core)
+                or destination == target or destination.is_relative_to(target)):
+            raise EvoError(f"{destination}: {label.lower()} must be outside the core and application checkouts")
+        if os.path.lexists(destination) and (destination.is_symlink() or not destination.is_dir()):
+            raise EvoError(f"{destination}: expected a real directory or an unused path")
+        choices.append((link, destination))
+    project_dir, work_dir = (item[1] for item in choices)
+    if (project_dir == work_dir or project_dir.is_relative_to(work_dir)
+            or work_dir.is_relative_to(project_dir)):
+        raise EvoError("project catalog and developer work directories must be separate")
+    if not args.namespace:
+        args.namespace = _init_prompt("Namespace (3-6 lowercase ASCII letters)")
+    if not args.adapter:
+        value = _init_prompt("AI adapters (codex, claude or both)", "codex")
+        args.adapter = [item for item in re.split(r"[,\s]+", value) if item]
+
+    created_links: list[Path] = []
+    created_directories: list[Path] = []
+    previous_cwd = Path.cwd()
+    try:
+        for _, destination in choices:
+            missing: list[Path] = []
+            candidate = destination
+            while not os.path.lexists(candidate):
+                missing.append(candidate)
+                candidate = candidate.parent
+            destination.mkdir(mode=0o700 if destination == work_dir else 0o777,
+                              parents=True, exist_ok=True)
+            created_directories.extend(reversed(missing))
+        for link, destination in ((core_link, core), *choices):
+            if not os.path.lexists(link):
+                link.symlink_to(destination, target_is_directory=True)
+                created_links.append(link)
+        os.chdir(target)
+        _cmd_init_project(args)
+    except Exception:
+        for link in reversed(created_links):
+            link.unlink(missing_ok=True)
+        for directory in reversed(created_directories):
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+        raise
+    finally:
+        os.chdir(previous_cwd)
+    print(f"Initialized application project: {target}")
+    print(f"Core: {core_link} -> {core}")
+    for link, destination in choices:
+        print(f"{link} -> {destination}")
+    print("Next: author project skills, then run workspace setup, catalog validate and workspace publish from the application checkout.")
+
+
 def cmd_init(args: argparse.Namespace) -> None:
+    core = _core_checkout_root()
+    if args.project_root or Path.cwd().resolve() == core or repo_root() == core:
+        _bootstrap_init(args, core)
+        return
+    if args.project_dir or args.work_dir:
+        raise EvoError("--project-dir and --work-dir require --project-root or invocation from the core checkout")
+    if not args.adapter:
+        value = _init_prompt("AI adapters (codex, claude or both)", "codex")
+        args.adapter = [item for item in re.split(r"[,\s]+", value) if item]
+    _cmd_init_project(args)
+
+
+def _cmd_init_project(args: argparse.Namespace) -> None:
     repo = repo_root()
     engine = repo / ".ai-evo"
     project = repo / ".ai-evo-prj"
+    work = repo / ".ai-evo-work"
     skills = project / "skills"
     config_path = repo / ".ai-evo-skills.yaml"
     already_initialized = os.path.lexists(config_path)
@@ -1595,7 +1735,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         *(destination.parent for destination, _ in generated),
     ]
     entry_directories = [entry.parent for entry, _ in entries_to_create]
-    required_directories = [*project_directories, *entry_directories]
+    required_directories = [*project_directories, work, *entry_directories]
     for directory in project_directories:
         require_directory_path(directory)
         if directory != project and not is_within(directory, project):
@@ -1604,10 +1744,11 @@ def cmd_init(args: argparse.Namespace) -> None:
         require_directory_path(directory)
         if not is_within(directory, repo):
             raise EvoError(f"{directory}: adapter entrypoint directory resolves outside the Git worktree")
+    require_directory_path(work)
     for destination, _ in generated:
         if os.path.lexists(destination) and not destination.is_file():
             raise EvoError(f"{destination}: existing generated path is not a file")
-    for ignore in (repo / ".gitignore", project / ".gitignore"):
+    for ignore in (repo / ".gitignore", project / ".gitignore", work / ".gitignore"):
         if os.path.lexists(ignore) and not ignore.is_file():
             raise EvoError(f"{ignore}: ignore path is not a file")
 
@@ -1625,7 +1766,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         'description: "TODO: describe the resource and output policy."',
         "description: Default resource-conscious profile for this project.",
     )
-    app_ignores = [".ai-evo"]
+    app_ignores = [".ai-evo", ".ai-evo-work"]
     if project.is_symlink():
         app_ignores.append(".ai-evo-prj")
     app_ignores.extend(f"!{path}" for path in entrypoint_paths)
@@ -1666,7 +1807,7 @@ def cmd_init(args: argparse.Namespace) -> None:
     created_directories: list[Path] = []
     ignore_snapshots = {
         path: path.read_bytes() if path.exists() else None
-        for path in (repo / ".gitignore", project / ".gitignore")
+        for path in (repo / ".gitignore", project / ".gitignore", work / ".gitignore")
     }
     messages: list[str] = []
 
@@ -1676,7 +1817,8 @@ def cmd_init(args: argparse.Namespace) -> None:
         while not os.path.lexists(candidate):
             missing.append(candidate)
             candidate = candidate.parent
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700 if directory == work else 0o777,
+                        parents=True, exist_ok=True)
         created_directories.extend(reversed(missing))
 
     def write_new(path: Path, content: str) -> None:
@@ -1699,6 +1841,14 @@ def cmd_init(args: argparse.Namespace) -> None:
         append_ignore(
             project / ".gitignore", ["skills/custom/", f"{namespace}-current-developer.md"]
         )
+        append_ignore(work / ".gitignore", [
+            "/integrations/connectors/github/config.json",
+            "/integrations/connectors/discord/accounts.json",
+            "/integrations/connectors/discord/config.json",
+            "/integrations/connectors/discord/secrets.json",
+            "/integrations/sessions/claude/",
+            "*.log", "*.pid", "*.lock", "runtime/",
+        ])
     except Exception:
         for path, content in ignore_snapshots.items():
             try:
@@ -2974,19 +3124,23 @@ def parser() -> argparse.ArgumentParser:
     init = workspace_sub.add_parser(
         "init", help="prepare this application checkout to use AI Evo Skills",
         description=(
-            "Prepare the current application Git checkout to use AI Evo Skills: create its project catalog, "
-            "configuration and entrypoints for the selected AI adapters. Run this once after linking the "
-            ".ai-evo core. A namespace is required: pass --namespace or enter it at the terminal prompt. "
+            "From the core checkout, choose an application Git root and create the three area links, "
+            "project catalog, developer work directory, ignore rules, configuration and AI entrypoints. "
+            "From an already linked application checkout, initialize it in place. A namespace is required: "
+            "pass --namespace or enter it at the terminal prompt. "
             "An identical initialization succeeds without changes; conflicting or incomplete "
             "existing state causes an error."
         ),
-        epilog="Example: ai-evo-skills workspace init --namespace acme --adapter codex",
+        epilog="Example: ai-evo-skills workspace init --project-root /path/to/app --namespace acme --adapter codex",
     )
+    init.add_argument("--project-root", help="application Git root to initialize from the core checkout; prompted interactively from the core")
+    init.add_argument("--project-dir", help="physical project catalog directory; defaults beside the core to <project>-ai-evo-prj")
+    init.add_argument("--work-dir", help="physical developer work directory; defaults beside the core to <project>-ai-evo-work")
     init.add_argument("--namespace",
                       help="required namespace: pass it here or enter it at the terminal prompt; "
                            "in scripts, this option is required. Use 3-6 lowercase ASCII letters, e.g. acme")
-    init.add_argument("--adapter", action="append", required=True,
-                      help="required: AI client adapter to enable (e.g. codex); repeat to enable multiple adapters")
+    init.add_argument("--adapter", action="append", default=[],
+                      help="AI client adapter to enable (e.g. codex); repeat for multiple adapters or choose interactively")
     init.set_defaults(func=cmd_init)
     publish = workspace_sub.add_parser(
         "publish", help="publish catalog entrypoints to enabled AI client directories",
@@ -2996,8 +3150,8 @@ def parser() -> argparse.ArgumentParser:
                          help="optional: show planned link changes without modifying the workspace")
     publish.set_defaults(func=cmd_sync)
     setup = workspace_sub.add_parser(
-        "setup", help="reconcile developer-local providers required by this project",
-        description="Check required or active local providers; select an optional provider to configure it.",
+        "setup", help="check core, project, work and local provider prerequisites",
+        description="Check the three AI Evo areas and project progression, then reconcile required or active local providers.",
     )
     setup.add_argument("--provider", action="append", default=[], metavar="PROVIDER",
                        help="configure this optional provider now, e.g. discord-publisher; repeat if needed")

@@ -7,10 +7,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
-from ai_evo_skills.cli import broker_arguments_match
+from ai_evo_skills.cli import broker_arguments_match, cmd_init
 
 ENGINE = Path(__file__).resolve().parents[1]
 CLI_ENV = {**os.environ, "PYTHONPATH": str(ENGINE / "tooling/src")}
@@ -105,6 +107,142 @@ A command result.
 
 
 class CliIntegrationTest(unittest.TestCase):
+    @staticmethod
+    def bootstrap_fixture(base: Path) -> tuple[Path, Path]:
+        core = base / "core"
+        core.mkdir()
+        for name in ("adapters", "schemas", "templates"):
+            (core / name).symlink_to(ENGINE / name, target_is_directory=True)
+        (core / "bin").mkdir()
+        (core / "bin/ai-evo-skills").symlink_to(ENGINE / "bin/ai-evo-skills")
+        target = base / "My App"
+        target.mkdir()
+        subprocess.run(("git", "init", "-q", str(target)), check=True)
+        return core, target
+
+    def test_bootstrap_from_core_creates_three_links_and_default_sibling_areas(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            core, target = self.bootstrap_fixture(base)
+            env = {**CLI_ENV, "AI_EVO_CORE_ROOT": str(core)}
+            result = subprocess.run(COMMAND + ["workspace", "init", "--project-root", str(target),
+                                                   "--namespace", "abc", "--adapter", "codex"],
+                                    cwd=core, env=env, text=True, capture_output=True, check=False)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(core, (target / ".ai-evo").resolve())
+            self.assertEqual(base / "my-app-ai-evo-prj", (target / ".ai-evo-prj").resolve())
+            self.assertEqual(base / "my-app-ai-evo-work", (target / ".ai-evo-work").resolve())
+            self.assertTrue((base / "my-app-ai-evo-prj/entrypoint.md").is_file())
+            self.assertTrue((base / "my-app-ai-evo-work/.gitignore").is_file())
+            self.assertFalse((base / "my-app-ai-evo-prj/.git").exists())
+            self.assertFalse((base / "my-app-ai-evo-work/.git").exists())
+            setup = subprocess.run(COMMAND + ["workspace", "setup"], cwd=target, env=env,
+                                   text=True, capture_output=True, check=False)
+            self.assertEqual(0, setup.returncode, setup.stderr)
+            self.assertIn("READY    core:", setup.stdout)
+            self.assertIn("READY    project:", setup.stdout)
+            self.assertIn("READY    work:", setup.stdout)
+
+    def test_bootstrap_prompts_from_core_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            core, target = self.bootstrap_fixture(base)
+            previous = Path.cwd()
+            try:
+                os.chdir(core)
+                with patch("ai_evo_skills.cli._core_checkout_root", return_value=core), \
+                     patch("sys.stdin.isatty", return_value=True), \
+                     patch("builtins.input", side_effect=[str(target), "", "", "abc", "codex"]):
+                    cmd_init(Namespace(project_root=None, project_dir=None, work_dir=None,
+                                       namespace=None, adapter=[]))
+            finally:
+                os.chdir(previous)
+            self.assertTrue((target / ".ai-evo").is_symlink())
+            self.assertTrue((target / ".ai-evo-prj").is_symlink())
+            self.assertTrue((target / ".ai-evo-work").is_symlink())
+
+    def test_bootstrap_reuses_existing_area_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            core, target = self.bootstrap_fixture(base)
+            project = base / "existing-specs"
+            work = base / "existing-private-work"
+            project.mkdir()
+            work.mkdir()
+            (project / "keep.txt").write_text("project")
+            (work / "keep.txt").write_text("work")
+            (target / ".ai-evo").symlink_to(core, target_is_directory=True)
+            (target / ".ai-evo-prj").symlink_to(project, target_is_directory=True)
+            (target / ".ai-evo-work").symlink_to(work, target_is_directory=True)
+            env = {**CLI_ENV, "AI_EVO_CORE_ROOT": str(core)}
+            result = subprocess.run(COMMAND + ["workspace", "init", "--project-root", str(target),
+                                                   "--namespace", "abc", "--adapter", "codex"],
+                                    cwd=core, env=env, text=True, capture_output=True, check=False)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("project", (project / "keep.txt").read_text())
+            self.assertEqual("work", (work / "keep.txt").read_text())
+            self.assertEqual(project, (target / ".ai-evo-prj").resolve())
+            self.assertEqual(work, (target / ".ai-evo-work").resolve())
+
+    def test_bootstrap_accepts_explicit_area_locations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            core, target = self.bootstrap_fixture(base)
+            project = base / "chosen" / "specs"
+            work = base / "chosen" / "private-work"
+            env = {**CLI_ENV, "AI_EVO_CORE_ROOT": str(core)}
+            result = subprocess.run(COMMAND + ["workspace", "init", "--project-root", str(target),
+                                                   "--project-dir", str(project), "--work-dir", str(work),
+                                                   "--namespace", "abc", "--adapter", "codex"],
+                                    cwd=core, env=env, text=True, capture_output=True, check=False)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(project, (target / ".ai-evo-prj").resolve())
+            self.assertEqual(work, (target / ".ai-evo-work").resolve())
+
+    def test_bootstrap_rolls_back_links_and_directories_on_invalid_adapter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            core, target = self.bootstrap_fixture(base)
+            env = {**CLI_ENV, "AI_EVO_CORE_ROOT": str(core)}
+            result = subprocess.run(COMMAND + ["workspace", "init", "--project-root", str(target),
+                                                   "--namespace", "abc", "--adapter", "unknown"],
+                                    cwd=core, env=env, text=True, capture_output=True, check=False)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("unknown adapter", result.stderr)
+            for name in (".ai-evo", ".ai-evo-prj", ".ai-evo-work"):
+                self.assertFalse(os.path.lexists(target / name))
+            self.assertFalse((base / "my-app-ai-evo-prj").exists())
+            self.assertFalse((base / "my-app-ai-evo-work").exists())
+
+    def test_bootstrap_does_not_adopt_an_existing_default_directory_implicitly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            core, target = self.bootstrap_fixture(base)
+            existing = base / "my-app-ai-evo-prj"
+            existing.mkdir()
+            (existing / "owner.txt").write_text("another project")
+            env = {**CLI_ENV, "AI_EVO_CORE_ROOT": str(core)}
+            result = subprocess.run(COMMAND + ["workspace", "init", "--project-root", str(target),
+                                                   "--namespace", "abc", "--adapter", "codex"],
+                                    cwd=core, env=env, text=True, capture_output=True, check=False)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("default directory already exists", result.stderr)
+            self.assertEqual("another project", (existing / "owner.txt").read_text())
+            self.assertFalse(os.path.lexists(target / ".ai-evo"))
+
+    def test_core_install_prints_three_area_setup_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "uv"
+            binary.write_text("#!/bin/sh\nexit 0\n")
+            binary.chmod(0o755)
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ.get("PATH", ""))
+            result = subprocess.run((str(ENGINE / "bin/ai-evo-skills"), "core", "install"),
+                                    env=env, text=True, capture_output=True, check=False)
+            self.assertEqual(0, result.returncode, result.stderr)
+            for value in ("workspace init", ".ai-evo-prj", ".ai-evo-work",
+                          "progression.yaml", "workspace setup"):
+                self.assertIn(value, result.stdout)
+
     def test_broker_keeps_only_the_planned_standard_or_eligible_deep_model(self):
         standard = ["--sandbox", "workspace-write", "--model", "gpt-5.6-terra"]
         deep = ["--sandbox", "workspace-write", "--model", "gpt-5.6-sol"]
@@ -264,6 +402,9 @@ class CliIntegrationTest(unittest.TestCase):
             self.assertTrue((root / ".ai-evo-prj/skills/catalog/recipes/_steps").is_dir())
             self.assertTrue((root / ".ai-evo-prj/skills/catalog/recipes/_iterations").is_dir())
             self.assertIn("!AGENTS.md", (root / ".gitignore").read_text())
+            self.assertTrue((root / ".ai-evo-work").is_dir())
+            self.assertEqual(0o700, (root / ".ai-evo-work").stat().st_mode & 0o777)
+            self.assertIn(".ai-evo-work", (root / ".gitignore").read_text())
             self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
 
     def test_init_is_idempotent_for_matching_namespace_adapters_and_configuration(self):
@@ -291,6 +432,16 @@ class CliIntegrationTest(unittest.TestCase):
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("Already initialized", result.stdout)
             self.assertEqual(before, snapshot())
+
+    def test_init_preserves_prelinked_private_work_area(self):
+        temporary, root = self.repository()
+        with temporary, tempfile.TemporaryDirectory(prefix="ai-evo-private-work.") as private:
+            work = root / ".ai-evo-work"
+            work.symlink_to(private, target_is_directory=True)
+            self.initialize(root, "codex")
+            self.assertTrue(work.is_symlink())
+            self.assertEqual(Path(private), work.resolve())
+            self.assertIn(".ai-evo-work", (root / ".gitignore").read_text())
 
     def test_init_rejects_mismatched_existing_initialization_without_modifying_it(self):
         temporary, root = self.repository()
@@ -1050,6 +1201,7 @@ outputs:
             self.assertFalse((project / "entrypoint.md").exists())
             self.assertFalse((root / "AGENTS.md").exists())
             self.assertFalse((root / ".ai-evo-skills.yaml").exists())
+            self.assertFalse((root / ".ai-evo-work").exists())
             self.assertFalse((root / ".gitignore").exists())
 
     def test_agent_skills_compatibility_field_is_validated(self):

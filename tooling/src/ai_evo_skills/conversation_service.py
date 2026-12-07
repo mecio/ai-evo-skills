@@ -1143,7 +1143,8 @@ class ConversationService:
         if command and command.name == "progressbar":
             return self._reply(message, "command_result", station_progress(
                 store.issue_root, binding.issue, message.language,
-                current_plan_validation(self.contexts, binding.issue)))
+                current_plan_validation(self.contexts, binding.issue),
+                self.contexts.project if self.contexts is not None else self.worklog_root.parent))
         if command and command.name == "queue":
             state = store.snapshot()
             active = state["active_work"]

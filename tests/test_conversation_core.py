@@ -40,6 +40,7 @@ from ai_evo_skills.discord_client import DiscordRestClient
 from ai_evo_skills.discord_gateway import DiscordGatewayBridge
 from ai_evo_skills.issue_creation import IssueCreationService
 import test_cli as fixtures
+from progression_fixture import write_progression
 
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
@@ -431,6 +432,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn(f"Turn process: active (PID {os.getpid()})", live)
 
     def test_station_progress_uses_current_attempt_and_goal(self) -> None:
+        write_progression(self.root)
         issue = self.root / "issue-42"
         run = issue / "supervisor/runs/run-001"
         run.mkdir(parents=True)
@@ -455,38 +457,43 @@ class ConversationCoreTest(unittest.TestCase):
             if stage == 3:
                 (session / "issue-42-breakdown.json").write_text(json.dumps({
                     "schema_version": 1, "mode": "single"}))
-        result = station_progress(issue, 42, "it")
+        result = station_progress(issue, 42, "it", project=self.root)
         self.assertIn("PR draft (08)", result)
         self.assertIn("[███░░░░] 3/7 (43%)", result)
         validation = {"issue": 42, "attempt": 1, "validation": {"status": "approved"}}
-        self.assertIn("[███░░░░] 3/7 (44%)", station_progress(issue, 42, "it", validation))
+        self.assertIn("[███░░░░] 3/7 (44%)", station_progress(issue, 42, "it", validation, self.root))
         for stale in ({"issue": 42, "attempt": 1, "validation": {"status": "stale"}},
                       {"issue": 42, "attempt": 2, "validation": {"status": "approved"}}):
-            self.assertIn("[███░░░░] 3/7 (43%)", station_progress(issue, 42, "it", stale))
+            self.assertIn("[███░░░░] 3/7 (43%)", station_progress(issue, 42, "it", stale, self.root))
         self.assertIn("00·", result)
         self.assertIn("04▶", result)
         self.assertIn("06·", result)
+        breakdown = attempt / "03-breakdown-attempt-01/issue-42-breakdown.json"
+        breakdown.write_text(json.dumps({"schema_version": 1, "mode": "stacked"}))
+        self.assertIn("[███░░░░░] 3/8 (38%)", station_progress(issue, 42, "it", project=self.root))
+        breakdown.write_text(json.dumps({"schema_version": 1, "mode": "single"}))
         stale = attempt / "07-push-attempt-01"
         stale.mkdir()
         (stale / "session.json").write_text(json.dumps({
             "schema_version": 1, "session_name": "issue-42/attempt-01/07-push-attempt-01",
             "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
-        self.assertIn("[███░░░░] 3/7", station_progress(issue, 42, "it"))
+        self.assertIn("[███░░░░] 3/7", station_progress(issue, 42, "it", project=self.root))
         state["profile"] = "supervised-branch-only"
         (issue / "supervisor/state.json").write_text(json.dumps(state))
         assignment = json.loads((run / "assignment.json").read_text())
         assignment["profile"] = "supervised-branch-only"
         (run / "assignment.json").write_text(json.dumps(assignment))
-        self.assertIn("[███░░░] 3/6 (50%)", station_progress(issue, 42, "en"))
-        self.assertNotIn("08", station_progress(issue, 42, "en"))
+        self.assertIn("[███░░░] 3/6 (50%)", station_progress(issue, 42, "en", project=self.root))
+        self.assertNotIn("08", station_progress(issue, 42, "en", project=self.root))
         breakdown_session = attempt / "03-breakdown-attempt-01/session.json"
         breakdown_record = json.loads(breakdown_session.read_text())
         breakdown_record["status"] = "active"
         breakdown_session.write_text(json.dumps(breakdown_record))
-        self.assertIn("[██░░░░░] 2/7 (29%)", station_progress(issue, 42, "it"))
-        self.assertIn("[██░░░░░] 2/7 (30%)", station_progress(issue, 42, "it", validation))
+        self.assertIn("[██░░░░░] 2/7 (29%)", station_progress(issue, 42, "it", project=self.root))
+        self.assertIn("[██░░░░░] 2/7 (30%)", station_progress(issue, 42, "it", validation, self.root))
 
     def test_station_progress_skips_refinement_when_analysis_started_existing_issue(self) -> None:
+        write_progression(self.root)
         issue = self.root / "issue-42"
         run = issue / "supervisor/runs/run-001"
         run.mkdir(parents=True)
@@ -509,7 +516,7 @@ class ConversationCoreTest(unittest.TestCase):
             if stage == 3:
                 (session / "issue-42-breakdown.json").write_text(json.dumps({
                     "schema_version": 1, "mode": "single"}))
-        progress = station_progress(issue, 42, "it")
+        progress = station_progress(issue, 42, "it", project=self.root)
         self.assertIn("[██████] 6/6 (100%)", progress)
         self.assertIn("01·", progress)
         self.assertIn("08✓", progress)
@@ -592,7 +599,9 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("progress", parse_command(discord_command_text("!progress")).name)
         self.assertEqual("command_result", send("initial-progress", "!progress").kind)
         self.assertEqual("progressbar", parse_command(discord_command_text("!progressbar")).name)
-        self.assertEqual("command_result", send("initial-progressbar", "!progressbar").kind)
+        missing_progression = send("initial-progressbar", "!progressbar")
+        self.assertEqual("error", missing_progression.kind)
+        self.assertIn("progression mapping", missing_progression.text)
         self.assertEqual("queue", parse_command(discord_command_text("!queue")).name)
         queue_reply = service.handle(binding, InboundMessage(
             channel, "queue-with-snapshot", "user-1", "/queue", NOW.isoformat()),

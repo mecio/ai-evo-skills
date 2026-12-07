@@ -23,7 +23,7 @@ core_command_usage() {
 usage: ai-evo-skills core install
 
 Install or repair the AI Evo core Python environment from its frozen uv.lock.
-Run after linking the core checkout or when dependencies need to be restored.
+Run after cloning the core checkout or when dependencies need to be restored.
 No additional arguments are required or accepted.
 EOF
             ;;
@@ -61,6 +61,22 @@ if [[ "${1:-}" == core ]]; then
                 fi
                 git -C "${skills_root}" pull --ff-only
             fi
+            if [[ "${2}" == install ]]; then
+                uv sync --frozen --project "${skills_root}"
+                cat <<'EOF'
+Core ready. Continue with the application bootstrap:
+  1. From this core checkout, run bin/ai-evo-skills workspace init.
+     It asks for the application Git root, namespace, adapters and physical
+     .ai-evo-prj/.ai-evo-work directories. The defaults are siblings of the core.
+     For scripts, pass --project-root, --namespace and --adapter.
+  2. Add project commands and recipes. If using issue conversations, define
+     .ai-evo-prj/skills/config/conversations.yaml and progression.yaml.
+  3. In the application checkout, run .ai-evo/bin/ai-evo-skills workspace setup, then catalog validate
+     and workspace publish. Setup reports any missing prerequisite and guide.
+Guide: .ai-evo/docs/first-skill.md#install-and-initialize
+EOF
+                exit 0
+            fi
             exec uv sync --frozen --project "${skills_root}"
             ;;
         ""|-h|--help)
@@ -91,6 +107,7 @@ if [[ "${AI_EVO_EXECUTION_HANDOFF:-}" == resolved ]]; then
 fi
 
 export PYTHONDONTWRITEBYTECODE=1
+export AI_EVO_CORE_ROOT="${skills_root}"
 if [[ -x "${skills_root}/.venv/bin/ai-evo-skills" ]]; then
     exec "${skills_root}/.venv/bin/ai-evo-skills" "$@"
 fi

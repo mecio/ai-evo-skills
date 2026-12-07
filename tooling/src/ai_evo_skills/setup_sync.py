@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -16,6 +17,8 @@ from .connector_paths import (_ensure_private_directory, discord_directory, ensu
                               migrate_connector_directories)
 from .integration_sessions import migrate_claude_sessions
 from .worklog_paths import WorklogLayoutError, discover_issue_worklogs
+from .conversation_models import ConversationError
+from .conversation_progression import load_progression
 from .yaml_loading import load_strict_yaml
 
 
@@ -47,14 +50,85 @@ class SetupResult:
 @dataclass
 class SetupReport:
     results: list[SetupResult]
+    prerequisites: list[SetupResult] = field(default_factory=list)
 
     @property
     def exit_code(self) -> int:
-        if any(result.status == "invalid" for result in self.results):
+        all_results = [*self.prerequisites, *self.results]
+        if any(result.status == "invalid" for result in all_results):
             return 1
-        if any(result.status == "missing" for result in self.results):
+        if any(result.status == "missing" for result in all_results):
             return 2
         return 0
+
+
+def _prerequisites(workspace: Path) -> list[SetupResult]:
+    """Prepare safe local structure and report the remaining first-run actions."""
+    results: list[SetupResult] = []
+    engine = workspace / ".ai-evo"
+    if not (engine.is_dir() and (engine / "bin/ai-evo-skills").is_file()):
+        results.append(SetupResult("core", "missing", "Link a valid AI Evo core checkout as .ai-evo, then run core install",
+                                   ".ai-evo/docs/first-skill.md#install-and-initialize"))
+    else:
+        results.append(SetupResult("core", "ready", "Core checkout is linked"))
+    project = workspace / ".ai-evo-prj"
+    config = workspace / ".ai-evo-skills.yaml"
+    manifest = project / "setup.yaml"
+    if not (project.is_dir() and config.is_file() and manifest.is_file()):
+        results.append(SetupResult("project", "missing", "Run workspace init with a namespace and adapter, or repair its incomplete project files",
+                                   ".ai-evo/docs/project-setup.md#initialization-details"))
+    else:
+        results.append(SetupResult("project", "ready", "Project catalog and configuration are present"))
+    index = project / "skills/config/conversations.yaml"
+    if os.path.lexists(index):
+        progression = project / "skills/config/progression.yaml"
+        if index.is_symlink() or not index.is_file():
+            results.append(SetupResult("progression", "invalid", "Conversation index must be a regular project file",
+                                       ".ai-evo/docs/conversation-channels.md#setup"))
+        elif not os.path.lexists(progression):
+            results.append(SetupResult("progression", "missing", "Define the project's station progression in skills/config/progression.yaml",
+                                       ".ai-evo/docs/conversation-channels.md#catalog-skill-routing"))
+        else:
+            try:
+                load_progression(workspace)
+            except ConversationError as exc:
+                results.append(SetupResult("progression", "invalid", str(exc),
+                                           ".ai-evo/docs/conversation-channels.md#catalog-skill-routing"))
+            else:
+                results.append(SetupResult("progression", "ready", "Project station progression is valid"))
+    work = workspace / ".ai-evo-work"
+    if results[1].status != "ready":
+        results.append(SetupResult("work", "missing", "Initialize the project before preparing developer work state",
+                                   ".ai-evo/docs/project-setup.md#initialization-details"))
+        return results
+    if os.path.lexists(work) and not work.is_dir():
+        results.append(SetupResult("work", "invalid", ".ai-evo-work must be a directory or a link to one",
+                                   ".ai-evo/docs/project-setup.md#layout-and-shared-worktrees"))
+        return results
+    ignore = workspace / ".gitignore"
+    if os.path.lexists(ignore) and (ignore.is_symlink() or not ignore.is_file()):
+        results.append(SetupResult("work", "invalid", "Application .gitignore is not a regular file",
+                                   ".ai-evo/docs/project-setup.md#layout-and-shared-worktrees"))
+        return results
+    if os.path.lexists(work):
+        tracked = subprocess.run(("git", "ls-files", "--", ".ai-evo-work"), cwd=workspace,
+                                 capture_output=True, text=True, check=False)
+        if tracked.returncode == 0 and tracked.stdout.strip():
+            results.append(SetupResult("work", "invalid", "Developer work files are tracked by the application repository; remove them from its Git index",
+                                       ".ai-evo/docs/project-setup.md#layout-and-shared-worktrees"))
+            return results
+    actions: list[str] = []
+    if not os.path.lexists(work):
+        work.mkdir(mode=0o700)
+        actions.append("created .ai-evo-work with mode 0700")
+    content = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    if ".ai-evo-work" not in content.splitlines():
+        with ignore.open("a", encoding="utf-8") as stream:
+            stream.write(("\n" if content and not content.endswith("\n") else "") + ".ai-evo-work\n")
+        actions.append("ignored .ai-evo-work in application .gitignore")
+    results.append(SetupResult("work", "fixed" if actions else "ready",
+                               "Developer work area is present and ignored", actions=actions))
+    return results
 
 
 def workspace_root(start: Path) -> Path:
@@ -259,6 +333,9 @@ def synchronize(start: Path, *, skipped: set[str] | None = None,
         raise SetupSyncError("unknown setup provider: " + ", ".join(unknown))
     if overlap := selected & skipped:
         raise SetupSyncError("setup provider cannot be selected and skipped: " + ", ".join(sorted(overlap)))
+    prerequisites = _prerequisites(workspace)
+    if any(item.status in {"missing", "invalid"} for item in prerequisites):
+        return SetupReport([], prerequisites)
     session_migrated = False
     worklog = workspace / ".ai-evo-work"
     if os.path.lexists(worklog / "claude-activity"):
@@ -298,14 +375,14 @@ def synchronize(start: Path, *, skipped: set[str] | None = None,
             results.append(current)
         else:
             raise SetupSyncError(f"invalid setup decision {decision!r}")
-    return SetupReport(results)
+    return SetupReport(results, prerequisites)
 
 
 def render_report(report: SetupReport) -> str:
-    if not report.results:
+    if not report.results and not report.prerequisites:
         return "READY    no local setup is required\n"
     lines: list[str] = []
-    for result in report.results:
+    for result in [*report.prerequisites, *report.results]:
         for action in result.actions:
             lines.append(f"FIXED    {action}")
         lines.append(f"{result.status.upper():<9}{result.id}: {result.message}")

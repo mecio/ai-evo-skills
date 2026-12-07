@@ -2,9 +2,16 @@
 
 [Back to the README](../README.md)
 
-`workspace setup` reconciles developer-local prerequisites without mixing them with project initialization or skill
-publication. `workspace init` creates the shared project structure; `workspace setup` checks the private environment under
-`.ai-evo-work`; ordinary `workspace publish` continues to publish skills only.
+`workspace setup` checks the first-run prerequisites across all three areas and reconciles developer-local
+providers. It does not replace project initialization or skill publication.
+
+| Area | Required before setup can report ready | How it is prepared |
+|---|---|---|
+| `.ai-evo` core | A link to a core checkout with `bin/ai-evo-skills`; the Python environment installed | Link the checkout, then run `core install`. The installer prints the remaining steps. |
+| `.ai-evo-prj` project | `workspace init` configuration and `setup.yaml`; if `skills/config/conversations.yaml` exists, a valid `skills/config/progression.yaml` mapping to existing catalog recipes | Run `workspace init --namespace ... --adapter ...`; author the catalog and copy or adapt the [progression example](../examples/acme/progression.example.yaml) for issue conversations. |
+| `.ai-evo-work` developer work | An existing directory or valid link, ignored by the application repository | Core-checkout `workspace init` creates a linked private directory beside the core by default; the in-project mode creates a local directory. Both add ignore rules. `workspace setup` repairs missing local work structure on older initialized checkouts. |
+
+The [first-skill guide](first-skill.md#install-and-initialize) gives the initial command sequence.
 
 Run it after `workspace init` and whenever local integrations or credentials change:
 
@@ -32,7 +39,7 @@ The manifest contains no secrets. Provider-specific private values remain under 
 
 ## Results and repair
 
-The command reports one of these states for each applicable provider:
+The command reports one of these states for each area prerequisite and applicable provider:
 
 - `READY`: complete and valid;
 - `FIXED`: safe directories or permission modes were reconciled;
@@ -55,8 +62,10 @@ provider is skipped:
 .ai-evo/bin/ai-evo-skills workspace setup --skip discord-publisher
 ```
 
-Skip is deliberately ephemeral. It writes no preference, log, setup state, directory or secret file and performs no
-repair or inspection for that provider. An explicit skip of a known provider is valid even before the provider is
+Skip is ephemeral for the selected provider: its provider repair does not run and no skip preference is saved.
+It does not skip the core, project, progression or work-area prerequisites.
+Before applying the skip, setup still checks the work area for detected Discord use and may migrate an existing
+legacy `claude-activity/` session directory. An explicit skip of a known provider is valid even before the provider is
 declared or auto-detected. An inactive optional provider needs no skip. A provider declared with `required: true`
 cannot be skipped.
 
@@ -64,8 +73,9 @@ If a checkout has only encrypted Discord configuration copies, `workspace setup`
 [`discord-publisher config decrypt`](discord-publisher.md#encrypted-copies-for-git) and leaves the missing plaintext
 files absent. After decryption, rerun `workspace setup` to validate the restored local configuration.
 
-Exit status is `0` when every provider is ready, fixed or skipped for this run; `2` when user input remains missing;
-and `1` for invalid configuration or an operational error. This lets an outer workflow continue analysis after an
+Exit status is `0` when every prerequisite and provider is ready, fixed or eligible for a skip in this run; `2`
+when input remains missing; and `1` for invalid configuration or an operational error. Provider reconciliation
+waits until the area and progression prerequisites pass. This lets an outer workflow continue analysis after an
 explicit optional skip while stopping with actionable instructions otherwise.
 
 `workspace setup` never invents a secret, sends it to a service, prints it, or stores a skip decision. It checks

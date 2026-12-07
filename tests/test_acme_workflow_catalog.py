@@ -86,6 +86,7 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
             config.mkdir(parents=True)
             (config / "acme-worktrees.yaml").write_text("current_trunk: main\n")
             (config / "conversations.yaml").write_text((EXAMPLE / "conversations.example.yaml").read_text())
+            (config / "progression.yaml").write_text((EXAMPLE / "progression.example.yaml").read_text())
             worklog = base / "worklog"
             issue = worklog / "issue-42"
             issue.mkdir(parents=True)

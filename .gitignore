@@ -1,6 +1,7 @@
 .venv/
 .idea/
-/.worklogs/
+/.worklogs/*
+!/.worklogs/problematic-use-cases/
 tooling/.venv/
 tooling/src/*.egg-info/
 tooling/src/*/__pycache__/

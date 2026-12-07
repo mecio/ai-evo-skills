@@ -21,6 +21,7 @@ from ai_evo_skills.conversation_setup import ConversationSetupError, _catalog_co
 from ai_evo_skills.conversation_store import IssueConversationStore, _default_control
 from ai_evo_skills.cli import cmd_conversation_lifecycle, parser
 from ai_evo_skills.service_supervisor import ConversationLifecycle
+from progression_fixture import write_progression
 
 
 class ConversationSetupTest(unittest.TestCase):
@@ -43,6 +44,7 @@ class ConversationSetupTest(unittest.TestCase):
                          "  issue_discussion: demo-cmd-discuss-github-issue\n"
                          "  issue_supervision: demo-cmd-supervise-github-issue-workflow\n"
                          "supervisor_control_script: scripts/demo-supervisor-github-issue-workflow\n")
+        write_progression(self.project)
         scripts = self.project / ".ai-evo-prj/scripts"
         scripts.mkdir(parents=True)
         script = scripts / "demo-supervisor-github-issue-workflow"
@@ -69,6 +71,11 @@ class ConversationSetupTest(unittest.TestCase):
         skill.write_text("# Demo\n")
         self.assertEqual(("demo-cmd-discuss-github-issue", "demo-cmd-supervise-github-issue-workflow",
                           "scripts/demo-supervisor-github-issue-workflow"), _catalog_commands(self.project))
+
+    def test_conversation_setup_requires_progression_mapping(self) -> None:
+        (self.project / ".ai-evo-prj/skills/config/progression.yaml").unlink()
+        with self.assertRaisesRegex(ConversationSetupError, "progression mapping is missing"):
+            _catalog_commands(self.project)
 
     def test_plan_validation_handoff_requires_local_executable(self) -> None:
         index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"

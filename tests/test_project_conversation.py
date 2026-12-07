@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from ai_evo_skills.conversation_models import ChannelRef, InboundMessage, ConversationError
 from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
 from ai_evo_skills.project_conversation import ProjectBinding, ProjectConversationStore
+from progression_fixture import write_progression
 
 
 class ProjectConversationTest(unittest.TestCase):
@@ -109,6 +110,7 @@ class ProjectConversationTest(unittest.TestCase):
         self.agent.run.assert_not_called()
 
     def test_overview_shows_saved_state_progress_and_live_pid_without_context(self):
+        write_progression(self.root, with_macro_areas=True)
         from ai_evo_skills.process_tree import _birth
         from ai_evo_skills.discord_channel import discord_command_text
 
@@ -135,7 +137,7 @@ class ProjectConversationTest(unittest.TestCase):
         control.write_text(json.dumps({"issue": 42, "active_work": {
             "pid": os.getpid(), "start_ticks": int(_birth(os.getpid()))}}))
         reply = self.send("/overview")
-        self.assertIn("🟡 #42 · active (run-001) · 14% · active (PID", reply.text)
+        self.assertIn("🟡 #42 · active (run-001) · 14% · design · active (PID", reply.text)
         with patch("ai_evo_skills.project_conversation.current_plan_validation", return_value={
                 "issue": 42, "attempt": 1, "validation": {"status": "approved"}}):
             self.assertIn("🟡 #42 · active (run-001) · 15%", self.send("/overview").text)
@@ -156,7 +158,7 @@ class ProjectConversationTest(unittest.TestCase):
             "schema_version": 1, "issue": 44, "repository": "acme/repo"}))
         self.assertIn("⚪ #44 · no run · — · no PID recorded", self.send("/overview").text)
         self.send("/language it")
-        self.assertIn("🟡 #42 · attivo (run-001) · 14% · PID non attivo", self.send("/overview").text)
+        self.assertIn("🟡 #42 · attivo (run-001) · 14% · progettazione · PID non attivo", self.send("/overview").text)
 
     def test_overview_colors_other_saved_states_and_inconsistent_records(self):
         for issue_number, status in ((1, "released"), (2, "completed"), (3, "interrupted")):

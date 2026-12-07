@@ -9,14 +9,17 @@ from pathlib import Path
 
 from ai_evo_skills.setup_sync import SetupSyncError, synchronize, workspace_root
 from ai_evo_skills.discord_publisher import validate_local_workspace
+from progression_fixture import write_progression
 
 
 class SetupSyncTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
-        (self.root / ".ai-evo").mkdir()
+        (self.root / ".ai-evo").symlink_to(Path(__file__).parents[1], target_is_directory=True)
         (self.root / ".ai-evo-prj").mkdir()
+        (self.root / ".ai-evo-skills.yaml").write_text('version: "1.0"\nnamespace: demo\ntargets: []\n')
+        (self.root / ".ai-evo-prj/setup.yaml").write_text('version: "1.0"\nsetups: []\n')
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -33,11 +36,12 @@ class SetupSyncTest(unittest.TestCase):
             cwd=self.root, text=True, capture_output=True, check=False,
         )
 
-    def test_skip_is_current_run_only_and_writes_nothing(self) -> None:
+    def test_skip_is_current_run_only_and_does_not_create_provider_secrets(self) -> None:
         self.manifest()
         skipped = synchronize(self.root, skipped={"discord-publisher"})
         self.assertEqual((0, "skipped"), (skipped.exit_code, skipped.results[0].status))
-        self.assertFalse((self.root / ".ai-evo-work").exists())
+        self.assertTrue((self.root / ".ai-evo-work").is_dir())
+        self.assertFalse((self.root / ".ai-evo-work/integrations").exists())
         self.assertEqual([], synchronize(self.root).results)
         next_run = synchronize(self.root, selected={"discord-publisher"})
         self.assertEqual((2, "missing"), (next_run.exit_code, next_run.results[0].status))
@@ -47,8 +51,8 @@ class SetupSyncTest(unittest.TestCase):
         self.manifest()
         result = self.invoke()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("READY    no local setup is required", result.stdout)
-        self.assertFalse((self.root / ".ai-evo-work").exists())
+        self.assertIn("READY    local setup is sufficient", result.stdout)
+        self.assertTrue((self.root / ".ai-evo-work").is_dir())
 
     def test_cli_skip_exits_successfully_without_state_or_secret_files(self) -> None:
         self.manifest()
@@ -56,7 +60,8 @@ class SetupSyncTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("SKIPPED  discord-publisher: skipped for this run", result.stdout)
         self.assertIn("analysis may continue", result.stdout)
-        self.assertFalse((self.root / ".ai-evo-work").exists())
+        self.assertTrue((self.root / ".ai-evo-work").is_dir())
+        self.assertFalse((self.root / ".ai-evo-work/integrations").exists())
 
     def test_missing_setup_prepares_secure_skeleton_and_points_to_guide(self) -> None:
         self.manifest()
@@ -209,15 +214,51 @@ class SetupSyncTest(unittest.TestCase):
         self.assertFalse((directory / "secrets.json").exists())
         self.assertFalse((directory / "config.json").exists())
 
-    def test_no_declared_or_detected_setup_is_ready_without_writes(self) -> None:
+    def test_no_declared_or_detected_provider_prepares_work_root(self) -> None:
         report = synchronize(self.root)
         self.assertEqual((0, []), (report.exit_code, report.results))
-        self.assertFalse((self.root / ".ai-evo-work").exists())
+        self.assertTrue((self.root / ".ai-evo-work").is_dir())
+        self.assertIn(".ai-evo-work", (self.root / ".gitignore").read_text())
 
     def test_explicit_known_skip_is_valid_before_provider_is_declared(self) -> None:
         report = synchronize(self.root, skipped={"discord-publisher"})
         self.assertEqual((0, "skipped"), (report.exit_code, report.results[0].status))
+        self.assertTrue((self.root / ".ai-evo-work").is_dir())
+
+    def test_setup_reports_missing_project_initialization_before_preparing_work(self) -> None:
+        (self.root / ".ai-evo-skills.yaml").unlink()
+        result = self.invoke()
+        self.assertEqual(2, result.returncode)
+        self.assertIn("MISSING  project:", result.stdout)
+        self.assertIn("MISSING  work:", result.stdout)
+        self.assertIn("workspace init", result.stdout)
         self.assertFalse((self.root / ".ai-evo-work").exists())
+
+    def test_conversation_progression_is_required_and_validated_during_setup(self) -> None:
+        index = self.root / ".ai-evo-prj/skills/config/conversations.yaml"
+        index.parent.mkdir(parents=True)
+        index.write_text("schema_version: 1\n")
+        missing = self.invoke("--skip", "discord-publisher")
+        self.assertEqual(2, missing.returncode)
+        self.assertIn("MISSING  progression:", missing.stdout)
+        self.assertIn("progression.yaml", missing.stdout)
+        write_progression(self.root)
+        self.assertEqual(0, self.invoke().returncode)
+        (self.root / ".ai-evo-prj/skills/catalog/recipes/demo-recipe-02-station/SKILL.md").unlink()
+        invalid = self.invoke()
+        self.assertEqual(1, invalid.returncode)
+        self.assertIn("INVALID  progression:", invalid.stdout)
+        self.assertIn("mapped progression recipe is missing", invalid.stdout)
+
+    def test_setup_preserves_linked_work_area_and_adds_application_ignore(self) -> None:
+        external = self.root.parent / (self.root.name + "-private-work")
+        external.mkdir(mode=0o700)
+        self.addCleanup(lambda: external.rmdir())
+        (self.root / ".ai-evo-work").symlink_to(external, target_is_directory=True)
+        report = synchronize(self.root)
+        self.assertEqual(0, report.exit_code)
+        self.assertTrue((self.root / ".ai-evo-work").is_symlink())
+        self.assertIn(".ai-evo-work", (self.root / ".gitignore").read_text())
 
     def test_discovery_does_not_cross_a_nested_git_worktree_boundary(self) -> None:
         nested = self.root / "vendor/engine"

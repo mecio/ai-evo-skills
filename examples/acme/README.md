@@ -92,6 +92,7 @@ issue discussion command, supervisor and a conservative context probe. Start fro
 
 ```bash
 cp .ai-evo/examples/acme/conversations.example.yaml .ai-evo-prj/skills/config/conversations.yaml
+cp .ai-evo/examples/acme/progression.example.yaml .ai-evo-prj/skills/config/progression.yaml
 ```
 
 The probe makes only the primary Git checkout eligible, and only while `HEAD` is the

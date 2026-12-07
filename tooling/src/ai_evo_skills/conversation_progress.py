@@ -7,6 +7,7 @@ from pathlib import Path
 from .conversation_activity_status import _label, _small_object
 from .conversation_models import ConversationError
 from .conversation_plan_validation import inspect_plan_validation
+from .conversation_progression import load_progression
 
 
 def current_plan_validation(contexts, issue: int) -> dict | None:
@@ -149,11 +150,19 @@ def detailed_progress(issue_root: Path, issue: int, active_work: dict | None,
 
 
 def station_progress(issue_root: Path, issue: int, language: str,
-                     plan_validation: dict | None = None) -> str:
+                     plan_validation: dict | None = None,
+                     project: Path | None = None) -> str:
     """Estimate station coverage from the current attempt's completed sessions."""
     english = language == "en"
     title = f"Issue #{issue} — {'station progress' if english else 'avanzamento per stazioni'}"
     unavailable = "local records unavailable" if english else "record locali non disponibili"
+    if project is None:
+        raise ConversationError("project progression mapping is unavailable: project checkout is unknown")
+    progression = load_progression(project)
+    stations = progression["stations"]
+    station_ids = [station["id"] for station in stations]
+    order = {station_id: index for index, station_id in enumerate(station_ids)}
+    recipe_stations = {name: station["id"] for station in stations for name in station["recipes"]}
     if issue_root.is_symlink() or (issue_root / "supervisor").is_symlink():
         return f"{title}: {unavailable}."
     supervisor = issue_root / "supervisor"
@@ -161,10 +170,10 @@ def station_progress(issue_root: Path, issue: int, language: str,
     if not state or state.get("schema_version") != 1 or state.get("issue") != issue:
         return f"{title}: " + ("no supervisor goal recorded." if english else "nessun obiettivo del supervisor registrato.")
     profile = state.get("profile")
-    if profile not in {"supervised-branch-only", "supervised-draft-prs"}:
-        return f"{title}: " + ("select supervised-branch-only or supervised-draft-prs to set a target."
-                               if english else "seleziona supervised-branch-only o supervised-draft-prs per fissare l'obiettivo.")
-    target = 7 if profile == "supervised-branch-only" else 8
+    if profile not in progression["profiles"]:
+        return f"{title}: " + ("supervisor profile is not mapped in the project progression."
+                               if english else "profilo supervisor non mappato nella progressione del progetto.")
+    target = progression["profiles"][profile]["target"]
     run_id = state.get("current_assignment")
     if ((supervisor / "runs").is_symlink() or not isinstance(run_id, str)
             or re.fullmatch(r"run-[0-9]{3,}", run_id) is None):
@@ -190,15 +199,17 @@ def station_progress(issue_root: Path, issue: int, language: str,
     if not attempts:
         return f"{title}: " + ("no workflow attempt recorded." if english else "nessun tentativo di workflow registrato.")
     attempt = attempts[-1]
-    completed: set[int] = set()
-    mode = None
+    completed: set[str] = set()
+    mode_values: dict[str, dict] = {}
     try:
         sessions = (entry for entry in attempt.iterdir() if entry.is_dir() and not entry.is_symlink())
         for entry in sessions:
-            match = re.match(r"(0[0-8])-[a-z0-9-]+-attempt-[0-9]{2,}\Z", entry.name)
-            if not match:
+            station = next((item for item in stations
+                            if entry.name.startswith(item["session_prefix"])
+                            and re.fullmatch(r"[a-z0-9-]+-attempt-[0-9]{2,}", entry.name)), None)
+            if station is None:
                 continue
-            stage = int(match.group(1))
+            stage = station["id"]
             session = _small_object(entry / "session.json")
             if (not session or session.get("schema_version") != 1
                     or session.get("session_name") != f"issue-{issue}/{attempt.name}/{entry.name}"
@@ -209,10 +220,7 @@ def station_progress(issue_root: Path, issue: int, language: str,
                     and entries[-1].get("complete") is True
                     and entries[-1].get("outcome") == "succeeded"):
                 completed.add(stage)
-                if stage == 3:
-                    breakdown = _small_object(entry / f"issue-{issue}-breakdown.json")
-                    if breakdown and breakdown.get("schema_version") == 1:
-                        mode = breakdown.get("mode")
+                mode_values[stage] = {"session": entry}
     except OSError:
         return f"{title}: {unavailable}."
     # A new correction or review can invalidate later receipts. The latest
@@ -228,20 +236,29 @@ def station_progress(issue_root: Path, issue: int, language: str,
             recipe = event.get("recipe")
             if event.get("type") == "decision" and isinstance(event.get("decision"), dict):
                 recipe = event["decision"].get("recipe")
-            match = re.match(r"[a-z][a-z0-9-]*-recipe-(0[0-8])-", recipe) if isinstance(recipe, str) else None
-            if match:
-                current = int(match.group(1))
+            if isinstance(recipe, str) and recipe in recipe_stations:
+                current = recipe_stations[recipe]
                 if event.get("type") != "recipe-result" or event.get("status") != "succeeded":
-                    completed = {stage for stage in completed if stage < current}
+                    completed = {stage for stage in completed if order[stage] < order[current]}
                 break
-    skipped = set()
-    if 0 not in completed and ((current is not None and current > 0) or any(stage > 0 for stage in completed)):
-        skipped.add(0)  # Existing issue: no pre-issue design session.
-    if 1 not in completed and 2 in completed:
-        skipped.add(1)  # A sufficiently defined existing issue starts at analysis.
-    if mode == "single":
-        skipped.add(6)  # Stage 06 prepares or verifies an epic stack.
-    applicable = [stage for stage in range(target + 1) if stage not in skipped]
+    skipped: set[str] = set()
+    for station in stations:
+        stage = station["id"]
+        rule = station.get("skip_when", {})
+        if (rule.get("later_started") is True and stage not in completed
+                and ((current is not None and order[current] > order[stage])
+                     or any(order[item] > order[stage] for item in completed))):
+            skipped.add(stage)
+        if rule.get("completed") in completed and stage not in completed:
+            skipped.add(stage)
+        if "mode" in rule:
+            source = rule["mode"]
+            source_entry = mode_values.get(source["station"])
+            if source_entry:
+                artifact = _small_object(source_entry["session"] / source["artifact"].replace("{issue}", str(issue)))
+                if artifact and artifact.get("schema_version") == 1 and artifact.get(source["field"]) == source["equals"]:
+                    skipped.add(stage)
+    applicable = [stage for stage in station_ids[:order[target] + 1] if stage not in skipped]
     done = sum(stage in completed for stage in applicable)
     width = len(applicable)
     approved = (isinstance(plan_validation, dict)
@@ -251,12 +268,21 @@ def station_progress(issue_root: Path, issue: int, language: str,
                 and plan_validation["validation"].get("status") == "approved")
     percent = min(100, round(done * 100 / width) + int(approved))
     bar = "█" * done + "░" * (width - done)
-    goal = "published branch" if target == 7 and english else "branch pubblicato" if target == 7 else "draft PRs" if english else "PR draft"
+    goal = progression["profiles"][profile]["label_en" if english else "label_it"]
+    area_line = ""
+    areas = progression.get("macro_areas", {})
+    if areas:
+        selected = (current if current in applicable and current not in completed else
+                    next((stage for stage in applicable if stage not in completed), target))
+        area_id = next(station["macro_area"] for station in stations if station["id"] == selected)
+        area_label = areas[area_id]["label_en" if english else "label_it"]
+        area_line = "\n" + ("Macro area: " if english else "Macroarea: ") + area_label
     labels = []
-    for stage in range(target + 1):
+    for stage in station_ids[:order[target] + 1]:
         symbol = "✓" if stage in completed and stage not in skipped else "·" if stage in skipped else "▶" if stage == current else "○"
-        labels.append(f"{stage:02d}{symbol}")
-    line = f"{title}: {goal} (07)" if target == 7 else f"{title}: {goal} (08)"
+        labels.append(f"{stage}{symbol}")
+    line = f"{title}: {goal} ({target})"
+    line += area_line
     line += f"\n[{bar}] {done}/{width} ({percent}%)"
     line += "\n" + "  ".join(labels)
     line += "\n" + ("✓ completed · skipped ▶ current ○ pending. Station count plus 1 point for a validated current plan; not a time estimate."

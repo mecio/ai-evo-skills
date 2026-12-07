@@ -8,9 +8,12 @@ A normal installation can use a separate specification repository:
 
 ```text
 /chosen/path/ai-evo-skills/       reusable engine clone
+/chosen/path/<normalized-project>-ai-evo-prj/  default project catalog directory
+/chosen/path/<normalized-project>-ai-evo-work/ default developer work directory
 /project/root/
 ├── .ai-evo -> /chosen/path/ai-evo-skills
-├── .ai-evo-prj -> /path/to/project-specs   optional; may be a real directory
+├── .ai-evo-prj -> /chosen/path/<normalized-project>-ai-evo-prj
+├── .ai-evo-work -> /chosen/path/<normalized-project>-ai-evo-work
 ├── .ai-evo-skills.yaml                     project integration configuration
 ├── AGENTS.md                               Codex entrypoint
 ├── CLAUDE.md                               Claude Code entrypoint
@@ -33,7 +36,9 @@ A normal installation can use a separate specification repository:
     │       └── _iterations/                nested recipes not published as native skills
     ├── custom/recipes/                     personal, Git-ignored compositions
     └── config/                            effort profiles and optional helper configuration
-        └── effort-profiles/
+        ├── effort-profiles/
+        ├── conversations.yaml              catalog roles for issue conversations, when used
+        └── progression.yaml                station mapping for progressbar, when used
 ```
 
 `.ai-evo` separates reusable machinery from application knowledge. `.ai-evo-prj` separates project-specific AI
@@ -43,8 +48,31 @@ finds that worktree with `git rev-parse --show-toplevel`.
 
 Runtime worklogs and private developer integration settings belong under `.ai-evo-work`, not in either repository.
 The optional [Discord activity publisher](discord-publisher.md) keeps bot secrets and a single destination-channel
-configuration under the global private `discord/` directory. Thread association and delivery state live inside
+configuration under `integrations/connectors/discord/`. Thread association and delivery state live inside
 each issue directory and move with its archive lifecycle.
+
+`core install` prepares only the reusable engine environment and prints the remaining setup steps. From the core
+checkout, `workspace init` asks for the existing application Git root, namespace, adapters, and physical project
+and work locations. The location defaults are sibling directories of the core named from the normalized target
+directory: lowercase ASCII, accents removed and other separators replaced by `-` (for example `My App` becomes
+`my-app-ai-evo-prj` and `my-app-ai-evo-work`). It checks existing `.ai-evo`, `.ai-evo-prj` and `.ai-evo-work` links, preserves valid matches, creates
+missing directories and links, then initializes project templates and adapter entrypoints. Conflicting paths are
+reported without replacement. An existing sibling default directory is not adopted implicitly; specify its path
+explicitly only if it belongs to this project. Pass `--project-root`, `--project-dir`, `--work-dir`, `--namespace` and `--adapter`
+for scripted use. The project and work directories are not made into Git repositories automatically.
+
+Invoking `workspace init` from an already linked application checkout remains supported. In that mode, missing
+`.ai-evo-prj` and `.ai-evo-work` are created locally. Both modes ignore `.ai-evo`, `.ai-evo-work` and a linked
+`.ai-evo-prj` in the application repository and initialize work-area ignore rules for plaintext integration files.
+Create links to separate repositories before using the in-project mode if those locations are desired.
+
+`workspace setup` checks the core link, initialized project configuration and developer work root. It creates a
+missing work directory and application ignore rule for an older initialized checkout. If
+`skills/config/conversations.yaml` exists, setup requires and validates `skills/config/progression.yaml`, including
+all mapped catalog recipes. It then reads `.ai-evo-prj/setup.yaml` and reconciles required, explicitly selected or
+detected local providers under `.ai-evo-work`. Selecting the Discord provider may prepare private directories and
+skeleton files; existing legacy connector and Claude session paths may be migrated. Setup does not install or
+update the core, create catalog skills, publish native links, or configure the work area's Git repository.
 
 `workspace init` creates `.ai-evo-prj/setup.yaml` with an empty provider list. Projects may declare optional or required local
 providers there without storing their private values. Run [setup-sync](setup-sync.md) after initialization to
@@ -67,8 +95,8 @@ by their execution policies. See [commands that use scripts](command-scripts.md)
 
 ## Initialization details
 
-Before `workspace init`, `.ai-evo-prj` may be a symbolic link to a dedicated project-specification repository. If it does
-not exist, `workspace init` creates a real directory. It derives the project root from Git, creates the command, public
+Before in-project `workspace init`, `.ai-evo-prj` may be a symbolic link to a dedicated project-specification repository. If it does
+not exist, that mode creates a real directory. The core-checkout bootstrap always creates or reuses area links. It derives the project root from Git, creates the command, public
 recipe, `_steps` and `_iterations` collections, never installs starter skills and never overwrites existing
 adapter entrypoints. In an interactive
 terminal it asks for a missing namespace; non-interactive use must pass `--namespace`.
@@ -94,6 +122,8 @@ The namespace must contain 3-6 lowercase ASCII letters. The initial configuratio
 
 `AGENTS.md` and `CLAUDE.md` should contain only the instruction to read `.ai-evo-prj/entrypoint.md`. Shared
 project rules belong in that entrypoint and its directives so every enabled AI receives the same guidance.
+Initialization enforces the reference for an existing Codex `AGENTS.md`; the bundled Claude adapter has no
+equivalent `must-reference` check, so review an existing `CLAUDE.md` manually.
 
 After bootstrap, the launcher executes `.ai-evo/.venv/bin/ai-evo-skills` directly with bytecode writes
 disabled. It calls `uv run --frozen` only when that executable is absent. Run

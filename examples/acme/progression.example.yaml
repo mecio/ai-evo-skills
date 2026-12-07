@@ -1,0 +1,52 @@
+# Copy to .ai-evo-prj/skills/config/progression.yaml with the Acme catalog.
+schema_version: 1
+profiles:
+  supervised-branch-only: {target: "07", label_en: published branch, label_it: branch pubblicato}
+  supervised-draft-prs: {target: "08", label_en: draft PRs, label_it: PR draft}
+macro_areas:
+  design: {label_en: design, label_it: progettazione}
+  development: {label_en: development, label_it: sviluppo}
+  evaluation: {label_en: evaluation, label_it: valutazione}
+  presentation: {label_en: presentation, label_it: presentazione}
+stations:
+  - id: "00"
+    macro_area: design
+    session_prefix: "00-"
+    recipes: [acme-recipe-00-design-github-issue]
+    skip_when: {later_started: true}
+  - id: "01"
+    macro_area: design
+    session_prefix: "01-"
+    recipes: [acme-recipe-01-refine-github-issue]
+    skip_when: {completed: "02"}
+  - id: "02"
+    macro_area: design
+    session_prefix: "02-"
+    recipes: [acme-recipe-02-analyze-github-issue-code]
+  - id: "03"
+    macro_area: design
+    session_prefix: "03-"
+    recipes: [acme-recipe-03-breakdown-github-issue, acme-recipe-03-breakdown-github-issue-local]
+  - id: "04"
+    macro_area: development
+    session_prefix: "04-"
+    recipes: [acme-recipe-04-implement-github-issue, acme-recipe-04-implement-github-issue-correction,
+              acme-recipe-04-adopt-github-issue-layer]
+  - id: "05"
+    macro_area: evaluation
+    session_prefix: "05-"
+    recipes: [acme-recipe-05-review-github-issue]
+  - id: "06"
+    macro_area: evaluation
+    session_prefix: "06-"
+    recipes: [acme-recipe-06-verify-github-epic-stack]
+    skip_when:
+      mode: {station: "03", artifact: "issue-{issue}-breakdown.json", field: mode, equals: single}
+  - id: "07"
+    macro_area: presentation
+    session_prefix: "07-"
+    recipes: [acme-recipe-07-push-github-stack]
+  - id: "08"
+    macro_area: presentation
+    session_prefix: "08-"
+    recipes: [acme-recipe-08-submit-github-stack]

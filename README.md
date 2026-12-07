@@ -53,7 +53,7 @@ dedicated areas:
 |---|---|---|
 | **Core — `.ai-evo`** | Reusable engine | The `ai-evo-skills` CLI, Python implementation, schemas, adapters, templates and core documentation. It normally points to a dedicated engine checkout and contains no application-specific knowledge or developer worklogs. |
 | **Project catalog — `.ai-evo-prj`** | Shared project configuration | Project directives, commands, recipes, effort profiles, setup declarations and optional deterministic helper scripts. It may be a directory or a symbolic link to a separate specification repository shared by the team. It must not contain developer secrets or runtime issue state. |
-| **Work area — `.ai-evo-work`** | Developer-owned runtime state | Issue activity feeds, checkpoints, generated work artifacts, archive state, Discord thread state and private local integration configuration. It is personal to the developer and may live in a separate private repository when work must move between machines. Plaintext secrets remain ignored; encrypted configuration copies may be versioned deliberately. |
+| **Work area — `.ai-evo-work`** | Developer-owned runtime state | Issue activity feeds, checkpoints, generated work artifacts, archive state, Discord thread state and private local integration configuration. It is personal to the developer and may live in a separate private repository when work must move between machines. Ignore the work area in the application repository and plaintext secrets in a separate work repository; encrypted configuration copies may be versioned deliberately. |
 
 In a project checkout, the layout is therefore:
 
@@ -72,17 +72,18 @@ a separate private repository without turning it into team catalog or core state
 In short: one core can serve many projects, one project catalog can serve the whole team, and each developer keeps
 their own work area for each project.
 
-This boundary keeps core upgrades independent from catalog changes and prevents issue state or private developer
-configuration from becoming part of either the reusable engine or the shared project catalog. See
+This boundary keeps core upgrades independent from catalog changes. Run `workspace init` from the cloned core
+checkout to choose the application Git root and create the three links. Its default project and work directories
+are siblings of the core; both can be placed elsewhere. See
 [project setup and publication](docs/project-setup.md) for the complete checkout layout and
 [developer-local setup synchronization](docs/setup-sync.md) for local provider preparation.
 
 > [!NOTE]
-> **Setup follow-up:** extend the installation and setup flow so it prepares or validates all three dedicated
-> areas, including their symbolic links, initial directory structure and ignore rules. `workspace init` and
-> `workspace setup`
-> currently cover only parts of this lifecycle; the follow-up must preserve existing directories, never invent a
-> secret and report any missing developer action with an exact remediation guide.
+> **First setup:** `core install` prints the remaining project steps. `workspace init` asks for the target Git
+> root and project/work locations, then prepares the links, base configuration, ignore rules and adapter
+> entrypoints. `workspace setup` checks the three
+> areas, repairs safe local work structure and verifies `progression.yaml` when issue conversations are configured.
+> It reports missing project inputs with guide links rather than inventing catalog skills or secrets.
 
 ```text
 skills/catalog/
@@ -204,11 +205,11 @@ Common maintenance and authoring operations are:
 
 ```sh
 # Install the core environment, or update the core checkout and then reconcile it.
-.ai-evo/bin/ai-evo-skills core install
-.ai-evo/bin/ai-evo-skills core update
+/chosen/path/ai-evo-skills/bin/ai-evo-skills core install
+/chosen/path/ai-evo-skills/bin/ai-evo-skills core update
 
-# Initialize a project checkout.
-.ai-evo/bin/ai-evo-skills workspace init --namespace acme --adapter codex
+# Initialize a target project and its three area links from the cloned core.
+/chosen/path/ai-evo-skills/bin/ai-evo-skills workspace init --project-root /path/to/project --namespace acme --adapter codex
 
 # Validate the catalog, preview publication and publish native links.
 .ai-evo/bin/ai-evo-skills catalog validate

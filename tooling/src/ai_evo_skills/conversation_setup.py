@@ -18,6 +18,7 @@ from .connector_paths import discord_directory
 from .connector_identities import (connector_identities_present, identity_value as export_identity_value,
                                    migrate_connector_layout, write_connector_identities)
 from .conversation_models import ConversationError
+from .conversation_progression import load_progression
 from .conversation_model_routing import (ADAPTERS, ModelRouting,
                                          ensure_default as ensure_model_routing_default, routing_path)
 from .conversation_service import ConversationConfig
@@ -66,6 +67,10 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
     """Resolve the catalog-owned conversation roles without developer input."""
     catalog = project / ".ai-evo-prj" / "skills"
     index = catalog / "config" / "conversations.yaml"
+    try:
+        load_progression(project)
+    except ConversationError as exc:
+        raise ConversationSetupError(str(exc)) from exc
     try:
         if index.is_symlink() or not index.is_file() or index.stat().st_size > 64 * 1024:
             raise ConversationSetupError(

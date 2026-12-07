@@ -171,13 +171,16 @@ def _project_activities(root: Path, repository: str, italian: bool, contexts=Non
                           {"none": "no PID recorded", "unverified": "PID unverified",
                            "not-live": "PID not active"})[process]
         progress = station_progress(issue_root, issue, "it" if italian else "en",
-                                    current_plan_validation(contexts, issue))
+                                    current_plan_validation(contexts, issue),
+                                    contexts.project if contexts is not None else root.parent)
         percent = re.search(r"\((\d+)%\)", progress)
         progress_label = percent.group(1) + "%" if percent else "—"
+        area = re.search(r"(?m)^Macro(?: area|area): (.+)$", progress)
+        area_label = f" · {area.group(1)}" if area else ""
         status_icon = ({"active": "🟡", "interrupted": "🔴", "released": "🟣",
                         "completed": "🟢"}.get(status)
                        or ("🔴" if state else "⚪"))
-        rows.append((issue, f"{status_icon} #{issue} · {file_status} · {progress_label} · {pid_status}"))
+        rows.append((issue, f"{status_icon} #{issue} · {file_status} · {progress_label}{area_label} · {pid_status}"))
     if not rows:
         return (f"Nessuna issue locale per {repository}." if italian else
                 f"No local issues for {repository}.")

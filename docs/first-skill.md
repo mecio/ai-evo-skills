@@ -14,24 +14,36 @@ author the pieces yourself.
 
 Choose a tag from [GitHub Releases](https://github.com/mecio/ai-evo-skills/releases), preferring a stable release
 when available. Read the selected release's notes and README. Replace `<release-tag>` with its exact tag,
-then link the engine from an existing application Git repository:
+then run initialization from the cloned core checkout. The command asks for the existing application Git root,
+namespace, AI adapters and physical locations for the project and work directories. Press Enter at the directory
+prompts to create sibling directories next to the core, named from the normalized application root directory:
 
 ```bash
 git clone --branch '<release-tag>' https://github.com/mecio/ai-evo-skills /chosen/path/ai-evo-skills
+/chosen/path/ai-evo-skills/bin/ai-evo-skills core install
+cd /chosen/path/ai-evo-skills
+bin/ai-evo-skills workspace init
 cd /path/to/project
-ln -s /chosen/path/ai-evo-skills .ai-evo
-./.ai-evo/bin/ai-evo-skills core install
-./.ai-evo/bin/ai-evo-skills workspace init --namespace acme --adapter codex --adapter claude
-./.ai-evo/bin/ai-evo-skills workspace setup
+.ai-evo/bin/ai-evo-skills workspace setup
 ```
 
-Enable only the adapters you use. The namespace must contain 3–6 lowercase ASCII letters; all examples below
-use `acme`. `workspace init` creates `.ai-evo-prj`, project configuration and missing client entrypoints. An existing
+For automation, pass `--project-root /path/to/project --namespace acme --adapter codex --adapter claude` to
+`workspace init`; `--project-dir` and `--work-dir` override the sibling defaults. The target must already be an
+application Git repository. The command creates only directories and links for the AI areas; it does not run
+`git init` in the project or work directories. An existing valid area link is reused; a conflicting path is
+reported without replacement. Enable only the adapters you use. The namespace must contain 3–6 lowercase ASCII
+letters; all examples below use `acme`. `workspace init` creates project configuration and missing client entrypoints. An existing
 `AGENTS.md` must already reference `.ai-evo-prj/entrypoint.md`; initialization checks it. Existing
 `CLAUDE.md` files are accepted without that reference, and both files preserve their contents.
 
-`workspace setup` checks developer-local prerequisites declared by the project. The initial manifest is empty, so a new
-project reports ready without creating `.ai-evo-work`. Optional integrations can be skipped for the current run;
+From the core checkout, `workspace init` links `.ai-evo`, `.ai-evo-prj` and `.ai-evo-work` into the target. It
+creates the physical project and work directories beside the core by default, initializes the project templates,
+and writes Git ignore rules in the application, project and work directories. Git versioning of the latter two
+is a separate choice. Invoking `workspace init` from an already linked application checkout remains supported;
+that mode uses existing paths and creates missing project and work directories in the checkout.
+`workspace setup` checks the core, project and work prerequisites, then the developer-local providers declared or
+detected by the project. The initial manifest is empty, so a new project reports ready without creating provider
+secrets. Optional integrations can be skipped for the current run;
 missing non-skipped values stop with an exact guide link. See [developer-local setup](setup-sync.md).
 
 The generated catalog separates public entrypoints from recipe internals. Commands live under
@@ -39,8 +51,9 @@ The generated catalog separates public entrypoints from recipe internals. Comman
 `skills/catalog/recipes/_steps`, and nested technical recipes under `skills/catalog/recipes/_iterations`.
 Only commands and recipe entrypoints are published to the client skill directories.
 
-Put shared project guidance in `.ai-evo-prj/entrypoint.md` and its directives. For an external specification
-repository, create the `.ai-evo-prj` symlink before `workspace init`. See [project setup](project-setup.md) for the
+Put shared project guidance in `.ai-evo-prj/entrypoint.md` and its directives. To reuse an existing external
+specification directory, supply its path at the project-directory prompt or with `--project-dir`; an already
+valid `.ai-evo-prj` link is also reused. See [project setup](project-setup.md) for the
 full layout, shared worktrees and publication settings.
 
 ## Create your first skill
