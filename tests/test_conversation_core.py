@@ -255,12 +255,12 @@ class ConversationCoreTest(unittest.TestCase):
             with self.assertRaises(ConversationError):
                 service._released_preparation_profile(self.store)
 
-    def test_switch_ai_is_scoped_to_thread_and_owner_and_routes_next_turn(self) -> None:
+    def test_issue_core_switch_is_rejected_and_project_choice_controls_turns(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock
+        from ai_evo_skills.conversation_store import set_project_ai_selection
 
         channel = ChannelRef("discord", "thread-1")
-        other = ChannelRef("cli", "issue-42")
         binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
         agent = Mock()
         agent.run.return_value = {"status": "answered"}
@@ -270,40 +270,18 @@ class ConversationCoreTest(unittest.TestCase):
         identities.assignee.return_value = True
         developer = SimpleNamespace(developer_id="alice")
         self.store.initialize_owner(channel.channel_key)
-        self.assertEqual("switch-ai", parse_command(discord_command_text("!switch-ai")).name)
-        with self.assertRaisesRegex(ConversationError, "switch-ai"):
-            parse_command("/switch-ai unknown")
-
-        def switch(channel_ref, name, argument=None):
-            message = InboundMessage(channel_ref, name, "alice", "/switch-ai" +
-                                     (f" {argument}" if argument else ""), NOW.isoformat())
-            return service._handle_authorized(self.store, binding, message,
-                                              {"repository": "owner/repo"}, identities, developer)
-
-        self.assertEqual("error", switch(other, "other", "claude").kind)
-        reply = switch(channel, "first")
-        self.assertIn("claude", reply.text)
-        self.assertIn({"label": "Claude ✓", "command": "!switch-ai-core claude"}, reply.actions)
-        self.assertEqual("claude", self.store.ai_adapter(channel, "codex"))
-        self.assertEqual("codex", self.store.ai_adapter(other, "codex"))
-        reloaded = IssueConversationStore(self.root, 42)
-        self.assertEqual("claude", reloaded.ai_adapter(channel, "codex"))
+        for command in ("/switch-ai-core", "/switch-ai-core claude", "/switch-ai claude"):
+            message = InboundMessage(channel, command.strip("/").replace(" ", "-"),
+                                     "alice", command, NOW.isoformat())
+            reply = service._handle_authorized(self.store, binding, message,
+                                               {"repository": "owner/repo"}, identities, developer)
+            self.assertEqual("error", reply.kind)
+            self.assertIn("issue-project", reply.text)
+        self.assertFalse((self.store.state_dir / "ai-adapters-core.json").exists())
+        set_project_ai_selection(self.root, "claude", kind="core")
         message = InboundMessage(channel, "next", "alice", "Question", NOW.isoformat())
-        service._run(reloaded, message, "alice", "chat", {}, read_only=True, lock_work=False)
+        service._run(self.store, message, "alice", "chat", {}, read_only=True, lock_work=False)
         self.assertEqual("claude", agent.run.call_args.args[2])
-        self.store.start_work(channel.channel_key, "alice", "a" * 32)
-        self.assertEqual("error", switch(channel, "active", "codex").kind)
-        self.assertEqual("claude", self.store.ai_adapter(channel, "codex"))
-        self.store.finish_work("a" * 32)
-        checkpoint = binding.issue_path / "attempt-01/04-implementation.json"
-        checkpoint.parent.mkdir()
-        checkpoint.write_text('{"status":"completed"}')
-        self.assertEqual("command_result", switch(channel, "completed-checkpoint", "codex").kind)
-        self.assertEqual('{"status":"completed"}', checkpoint.read_text())
-        service._run(IssueConversationStore(self.root, 42), InboundMessage(
-            channel, "after-checkpoint", "alice", "Question", NOW.isoformat()),
-            "alice", "chat", {}, read_only=True, lock_work=False)
-        self.assertEqual("codex", agent.run.call_args.args[2])
 
     def test_issue_core_and_catalog_ai_switches_are_independent(self) -> None:
         from types import SimpleNamespace
@@ -334,8 +312,8 @@ class ConversationCoreTest(unittest.TestCase):
         cli_channel = ChannelRef("cli", "issue-42")
         self.assertEqual("claude", service._catalog_ai_selection(self.store, InboundMessage(
             cli_channel, "check-cli", "alice", "", NOW.isoformat()))[0])
-        self.assertEqual("command_result", switch("/switch-ai-core claude").kind)
-        self.assertEqual("command_result", switch("/switch-ai-core codex").kind)
+        self.assertEqual("error", switch("/switch-ai-core claude").kind)
+        self.assertEqual("error", switch("/switch-ai-core codex").kind)
         self.assertEqual("claude", service._catalog_ai_selection(self.store, InboundMessage(
             channel, "check", "alice", "", NOW.isoformat()))[0])
         service._run(self.store, InboundMessage(channel, "turn", "alice", "", NOW.isoformat()),
@@ -346,7 +324,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("codex", agent.run.call_args.args[2])
         self.assertEqual("claude", agent.run.call_args.kwargs["catalog_adapter"])
 
-    def test_issue_switch_without_argument_reports_choices_without_writing(self) -> None:
+    def test_issue_catalog_switch_without_argument_reports_choice_without_writing(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock
         channel = ChannelRef("discord", "thread-1")
@@ -355,22 +333,18 @@ class ConversationCoreTest(unittest.TestCase):
                                       ConversationConfig("chat", "supervise", "codex"), Mock())
         identities = Mock()
         identities.assignee.return_value = True
-        developer = SimpleNamespace(developer_id="alice")
         self.store.initialize_owner(channel.channel_key)
-        for kind in ("core", "catalog"):
-            message = InboundMessage(channel, f"show-{kind}", "alice",
-                                     f"/switch-ai-{kind}", NOW.isoformat())
-            reply = service._handle_authorized(self.store, binding, message,
-                                               {"repository": "owner/repo"}, identities, developer)
-            scope = "this issue" if kind == "catalog" else "this conversation"
-            self.assertIn(f"Current {kind} AI for {scope}: codex", reply.text)
-            path = self.store.state_dir / ("catalog-ai.json" if kind == "catalog"
-                                           else "ai-adapters-core.json")
-            self.assertFalse(path.exists())
-            help_message = InboundMessage(channel, f"help-{kind}", "alice",
-                                          f"/switch-ai-{kind} --help", NOW.isoformat())
-            help_text = service._command_help(help_message, f"switch-ai-{kind}").text
-            self.assertIn(".ai-evo-work/conversations/config.json", help_text)
+        message = InboundMessage(channel, "show-catalog", "alice",
+                                 "/switch-ai-catalog", NOW.isoformat())
+        reply = service._handle_authorized(self.store, binding, message,
+                                           {"repository": "owner/repo"}, identities,
+                                           SimpleNamespace(developer_id="alice"))
+        self.assertIn("Current catalog AI for this issue: codex", reply.text)
+        self.assertFalse((self.store.state_dir / "catalog-ai.json").exists())
+        help_message = InboundMessage(channel, "help-catalog", "alice",
+                                      "/switch-ai-catalog --help", NOW.isoformat())
+        help_text = service._command_help(help_message, "switch-ai-catalog").text
+        self.assertIn(".ai-evo-work/conversations/config.json", help_text)
 
     def test_direct_issue_skill_uses_catalog_ai_selection(self) -> None:
         from unittest.mock import Mock
@@ -2001,7 +1975,7 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertEqual("command-help", parse_command("/autopilot enable --help").name)
         status_reply = send("msg-0", "/status")[0]
         self.assertIn("Core AI: codex; catalog AI: codex", status_reply.text)
-        self.assertIn({"label": "Codex ✓", "command": "!switch-ai-core codex"}, status_reply.actions)
+        self.assertIn({"label": "Codex ✓", "command": "!switch-ai-catalog codex"}, status_reply.actions)
         idle_status = send("msg-0-workflow", "/status")[0].text
         self.assertIn("- 🔵 Conversation: Owner channel: discord; active turn: no", idle_status)
         self.assertIn("- ⚪ Workflow: no recorded activity", idle_status)
@@ -2015,12 +1989,11 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("`!progress` — Show the run", help_text)
         self.assertIn("`!progressbar` — Estimate completed stations", help_text)
         self.assertIn("`!queue` — Show waiting Discord messages", help_text)
-        self.assertIn("`!switch-ai-core [codex|claude]`", help_text)
+        self.assertNotIn("`!switch-ai-core", help_text)
         self.assertIn("`!switch-ai-catalog [codex|claude]`", help_text)
-        self.assertIn("switch conversation and supervisor ai for all issues", help_text.lower())
         self.assertNotIn("!new-issue", help_text)
         from ai_evo_skills.conversation_help import ISSUE_COMMAND_ORDER
-        self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "usage", "toolbar", "new-issue", "issue", "import-issue", "switch-ai"},
+        self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "usage", "toolbar", "new-issue", "issue", "import-issue", "switch-ai", "switch-ai-core"},
                          set(ISSUE_COMMAND_ORDER))
         for name in ISSUE_COMMAND_ORDER:
             self.assertEqual(1, len(re.findall(rf"`!{name}(?:`| )", help_text)))

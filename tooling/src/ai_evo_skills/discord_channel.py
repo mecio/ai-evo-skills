@@ -22,7 +22,7 @@ ISSUE_TOOLBAR_COMMANDS = (
     "!status", "!progress", "!progressbar", "!plan-info", "!plan-progress", "!approve-plan", "!revise-plan", "!queue",
     "!context", "!run", "!resume", "!stop", "!take", "!oppose",
     "!autopilot status", "!autopilot enable", "!autopilot disable",
-    "!switch-ai-core", "!switch-ai-catalog", "!skill recipe", "!skill cmd",
+    "!switch-ai-catalog", "!skill recipe", "!skill cmd",
     "!help", "!language it", "!language en", "!rebase-branch",
 )
 _KIND_SYMBOL = {

@@ -63,44 +63,25 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual("gpt-project", options["model"])
         self.assertEqual("high", options["reasoning"])
 
-    def test_switch_ai_preserves_project_history_and_updates_toolbar(self):
+    def test_project_core_switch_controls_all_issue_turns(self):
         from ai_evo_skills.conversation_store import IssueConversationStore, project_ai_selection
-        for issue in (42, 43):
-            (self.root / f"issue-{issue}").mkdir()
+        (self.root / "issue-42").mkdir()
         first = IssueConversationStore(self.root, 42)
-        second = IssueConversationStore(self.root, 43)
-        first_channel = ChannelRef("cli", "issue-42")
-        second_channel = ChannelRef("discord", "thread-43")
-        first.set_ai_adapter(first_channel, "codex")  # An older issue choice is superseded globally.
+        issue_channel = ChannelRef("cli", "issue-42")
+        first.set_ai_adapter(issue_channel, "codex")  # Old channel selection is ignored by core routing.
         self.send("/context dev")
         self.send("First question")
-        selected = self.send("/switch-ai claude")
-        self.assertIn("claude", selected.text)
-        global_adapter, revision = project_ai_selection(self.root, "codex")
-        self.assertEqual("claude", global_adapter)
-        self.assertEqual("claude", first.ai_adapter(first_channel, global_adapter, revision=revision))
-        self.assertEqual("claude", second.ai_adapter(second_channel, global_adapter, revision=revision))
-        issue_message = InboundMessage(first_channel, "issue-check", "alice@example.org", "/status",
+        self.assertIn("claude", self.send("/switch-ai-core claude").text)
+        self.assertEqual("claude", project_ai_selection(self.root, "codex")[0])
+        issue_message = InboundMessage(issue_channel, "issue-check", "alice@example.org", "/status",
                                        "2026-12-02T12:00:00+00:00")
         self.assertEqual("claude", self.service._ai_selection(first, issue_message)[0])
-        first.set_ai_adapter(first_channel, "codex", revision=revision)
-        self.assertEqual("codex", first.ai_adapter(first_channel, global_adapter, revision=revision))
-        self.assertEqual("codex", self.service._ai_selection(first, issue_message)[0])
-        self.assertEqual("claude", second.ai_adapter(second_channel, global_adapter, revision=revision))
         self.send("Second question")
-        args = self.agent.run.call_args.args
-        self.assertEqual("claude", args[2])
-        history = json.loads(args[3]["conversation_context"])
-        self.assertTrue(any("First question" in item["content"] for item in history))
+        self.assertEqual("claude", self.agent.run.call_args.args[2])
+        self.assertIn("First question", json.dumps(self.agent.run.call_args.args[3]["conversation_context"]))
         self.assertIn("AI: claude", self.send("/status").text)
-        self.assertIn("codex", self.send("/switch-ai").text)
-        global_adapter, revision = project_ai_selection(self.root, "codex")
-        self.assertEqual("codex", first.ai_adapter(first_channel, global_adapter, revision=revision))
-        self.assertEqual("codex", second.ai_adapter(second_channel, global_adapter, revision=revision))
-        self.send("/switch-ai claude")
-        global_adapter, revision = project_ai_selection(self.root, "codex")
-        self.assertEqual("claude", first.ai_adapter(first_channel, global_adapter, revision=revision))
-        self.assertEqual("claude", second.ai_adapter(second_channel, global_adapter, revision=revision))
+        self.send("/switch-ai-core codex")
+        self.assertEqual("codex", self.service._ai_selection(first, issue_message)[0])
 
     def test_project_core_and_catalog_ai_switches_are_independent(self):
         from ai_evo_skills.conversation_store import project_ai_selection, IssueConversationStore
@@ -139,8 +120,7 @@ class ProjectConversationTest(unittest.TestCase):
             self.assertIn(f".ai-evo-work/conversations/ai-adapter-{kind}.json", help_text)
         self.assertIn(".ai-evo-work/issue-<number>/conversations/catalog-ai.json",
                       self.send("/switch-ai-catalog --help").text)
-        self.assertIn(".ai-evo-work/issue-<number>/conversations/ai-adapters-core.json",
-                      self.send("/switch-ai-core --help").text)
+        self.assertNotIn("ai-adapters-core.json", self.send("/switch-ai-core --help").text)
         self.send("/switch-ai-core claude")
         self.assertIn("claude", self.send("/switch-ai-core").text)
         self.assertEqual("claude", json.loads((self.root / "conversations/ai-adapter-core.json").read_text())["adapter"])
@@ -435,6 +415,8 @@ class ProjectConversationTest(unittest.TestCase):
         from ai_evo_skills.discord_channel import ISSUE_TOOLBAR_COMMANDS, DiscordConversationSink
         from ai_evo_skills.discord_gateway import _decision_interaction_raw
         from ai_evo_skills.conversation_models import OutboundMessage
+        self.assertIn("!switch-ai-catalog", ISSUE_TOOLBAR_COMMANDS)
+        self.assertFalse(any(command.startswith("!switch-ai-core") for command in ISSUE_TOOLBAR_COMMANDS))
         client = Mock()
         client.find_message.return_value = None
         client.send_message.return_value = "500"

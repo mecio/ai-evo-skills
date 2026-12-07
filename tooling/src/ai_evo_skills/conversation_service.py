@@ -170,8 +170,7 @@ class ConversationService:
 
     def _ai_selection(self, store: IssueConversationStore,
                       message: InboundMessage) -> tuple[str, str | None]:
-        default, revision = project_ai_selection(self.worklog_root, self.config.ai_adapter)
-        return store.ai_adapter(message.channel, default, revision=revision), revision
+        return project_ai_selection(self.worklog_root, self.config.ai_adapter)
 
     def _catalog_ai_selection(self, store: IssueConversationStore,
                               message: InboundMessage) -> tuple[str, str | None]:
@@ -1115,17 +1114,19 @@ class ConversationService:
             text = command_list(language=message.language, prefix=prefix)
             return self._reply(message, "command_result", text)
         if command and command.name in {"switch-ai", "switch-ai-core", "switch-ai-catalog"}:
-            kind = "catalog" if command.name == "switch-ai-catalog" else "core"
-            current, revision = (self._catalog_ai_selection(store, message) if kind == "catalog"
-                                 else self._ai_selection(store, message))
-            if command.argument is None and command.name != "switch-ai":
+            if command.name != "switch-ai-catalog":
+                return self._reply(message, "error",
+                                   "L'IA del core si cambia solo nel thread issue-project con !switch-ai-core."
+                                   if message.language == "it" else
+                                   "Switch the core AI only in issue-project with !switch-ai-core.")
+            kind = "catalog"
+            current, revision = self._catalog_ai_selection(store, message)
+            if command.argument is None:
                 project_default, _ = project_ai_selection(self.worklog_root, self.config.ai_adapter,
                                                           kind=kind)
-                scope_it = "questa issue" if kind == "catalog" else "questa conversazione"
-                scope_en = "this issue" if kind == "catalog" else "this conversation"
-                response = (f"IA {kind} corrente per {scope_it}: {current}; default del progetto: {project_default}."
+                response = (f"IA catalogo corrente per questa issue: {current}; default del progetto: {project_default}."
                             if message.language == "it" else
-                            f"Current {kind} AI for {scope_en}: {current}; project default: {project_default}.")
+                            f"Current catalog AI for this issue: {current}; project default: {project_default}.")
                 return self._reply(message, "command_result", response)
             if not is_assignee or owner != message.channel.channel_key:
                 return self._reply(message, "error", "Solo l'Assignee titolare può cambiare IA."
@@ -1137,12 +1138,12 @@ class ConversationService:
             ModelRouting.load(self.worklog_root, selected)
             store.set_ai_adapter(message.channel, selected, require_idle=True,
                                  revision=revision, kind=kind)
-            switch = "switch-ai-catalog" if kind == "catalog" else "switch-ai-core"
+            switch = "switch-ai-catalog"
             actions = tuple({"label": f"{name.title()}{' ✓' if name == selected else ''}",
                              "command": f"!{switch} {name}"} for name in ("codex", "claude"))
-            response = (f"IA {'del catalogo' if kind == 'catalog' else 'del core'} per questa issue: {selected}. Il transcript resta disponibile ai prossimi turni."
+            response = (f"IA del catalogo per questa issue: {selected}. Il transcript resta disponibile ai prossimi turni."
                         if message.language == "it" else
-                        f"{'Catalog' if kind == 'catalog' else 'Core'} AI for this issue: {selected}. The transcript remains available to future turns.")
+                        f"Catalog AI for this issue: {selected}. The transcript remains available to future turns.")
             return self._reply(message, "command_result", response,
                                actions=actions if message.channel.adapter == "discord" else ())
         if command and command.name == "context":
@@ -1399,10 +1400,10 @@ class ConversationService:
                     summary = label + "\n\n" + summary
             if (not status_actions and message.channel.adapter == "discord"
                     and is_assignee and owner == message.channel.channel_key):
-                selected, _ = self._ai_selection(store, message)
+                selected, _ = self._catalog_ai_selection(store, message)
                 status_actions = tuple(
                     {"label": f"{name.title()}{' ✓' if name == selected else ''}",
-                     "command": f"!switch-ai-core {name}"} for name in ("codex", "claude"))
+                     "command": f"!switch-ai-catalog {name}"} for name in ("codex", "claude"))
             return self._reply(message, "input_request" if waiting_for_input else "command_result",
                                summary, actions=status_actions)
         if not is_assignee:

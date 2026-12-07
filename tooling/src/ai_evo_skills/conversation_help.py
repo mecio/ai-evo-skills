@@ -9,8 +9,8 @@ COMMAND_HELP = {
     "issues": ("[tag ...]", "Elenca le issue aperte assegnate a te. Ogni tag deve comparire nel titolo o nella milestone; usa le virgolette per una frase. Disponibile in issue-project senza selezionare un checkout.", "List open issues assigned to you. Every tag must appear in the title or milestone; quote a phrase to keep it together. Available in issue-project without selecting a checkout.", "parser login"),
     "overview": ("", "Nel thread issue-project elenca le issue locali del repository con stato del supervisor salvato, percentuale delle stazioni completate e verifica attuale del PID IA. Non richiede un checkout.", "In issue-project list local repository issues with saved supervisor status, completed station percentage and a current AI PID check. No checkout required.", ""),
     "usage": ("", "Nel thread issue-project mostra la percentuale di utilizzo IA rimanente, se disponibile dal provider. Non richiede un checkout né avvia un turno IA.", "In issue-project show the remaining AI usage percentage when the provider exposes it. No checkout or AI turn is needed.", ""),
-    "switch-ai": ("[codex|claude]", "Alias precedente di switch-ai-core: cambia soltanto l'IA del core, per tutte le issue in issue-project o per la singola issue nel suo thread.", "Legacy alias for switch-ai-core: switch only the core AI, for all issues in issue-project or one issue in its thread.", "claude"),
-    "switch-ai-core": ("[codex|claude]", "Senza argomento mostra l'IA corrente; in issue-project cambia l'IA del dialogo e supervisor per tutte le issue; nel thread di una issue cambia il canale corrente. Non cambia l'IA del lavoro del catalogo.", "Without an argument, show the current AI; in issue-project, switch conversation and supervisor AI for all issues; in an issue thread, switch the current channel. Catalog work AI stays separate.", "claude"),
+    "switch-ai": ("[codex|claude]", "Alias precedente di switch-ai-core; disponibile solo in issue-project.", "Legacy alias for switch-ai-core; available only in issue-project.", "claude"),
+    "switch-ai-core": ("[codex|claude]", "Senza argomento mostra l'IA corrente; in issue-project cambia l'IA del dialogo e supervisor per tutte le issue. Non cambia l'IA del lavoro del catalogo.", "Without an argument, show the current AI; in issue-project, switch conversation and supervisor AI for all issues. Catalog work AI stays separate.", "claude"),
     "switch-ai-catalog": ("[codex|claude]", "Senza argomento mostra l'IA corrente; in issue-project cambia l'IA predefinita per comandi e recipe del catalogo in tutte le issue; nel thread di una issue cambia solo quella issue. Gli executor espliciti dei passi restano validi.", "Without an argument, show the current AI; in issue-project, switch the default AI for catalog commands and recipes in all issues; in an issue thread, switch only that issue. Explicit step executors still apply.", "codex"),
     "run": ("[supervised-local|supervised-branch-only|supervised-draft-prs]", "Senza profilo mostra le modalità disponibili; con un profilo avvia o riprende il workflow. supervised-local: implementazione e review locali; supervised-branch-only: anche push dei branch; supervised-draft-prs: anche PR draft. Richiede Assignee titolare e contesto verificato. L'autopilot va abilitato separatamente.", "Without a profile, shows the available modes; with a profile, starts or resumes the workflow. supervised-local: local implementation and review; supervised-branch-only: also push branches; supervised-draft-prs: also create draft PRs. Requires the owning Assignee and a verified context. Enable autopilot separately.", "supervised-draft-prs"),
     "resume": ("", "Riprende il supervisor interrotto o un segmento di recovery `incomplete` con checkpoint verificato, mantenendo il profilo registrato. Il catalogo verifica worktree e checkpoint prima di agire; non cambia la delega autopilot.", "Resume the interrupted supervisor or an `incomplete` recovery segment with a verified checkpoint, preserving its recorded profile. The catalog checks the worktree and checkpoints before acting; autopilot consent is unchanged.", ""),
@@ -57,9 +57,7 @@ def command_help(name: str, *, language: str, prefix: str) -> str:
         paths = ([
             (".ai-evo-work/conversations/config.json", "initial ai_adapter"),
             (".ai-evo-work/conversations/ai-adapter-core.json", "project choice"),
-            (".ai-evo-work/issue-<number>/conversations/ai-adapters-core.json", "conversation choice"),
             (".ai-evo-work/conversations/ai-adapter.json", "legacy project fallback"),
-            (".ai-evo-work/issue-<number>/conversations/ai-adapters.json", "legacy conversation fallback"),
             (".ai-evo-work/integrations/connectors/codex/model-routing.json", "Codex model and reasoning"),
             (".ai-evo-work/integrations/connectors/claude/model-routing.json", "Claude model and reasoning"),
         ] if name == "switch-ai-core" else [
@@ -79,7 +77,7 @@ def command_help(name: str, *, language: str, prefix: str) -> str:
 ISSUE_COMMAND_ORDER = (
     "status", "progress", "progressbar", "plan-info", "plan-progress", "revise-plan", "approve-plan", "queue", "context", "run", "resume", "rebase-branch",
     "skill", "autopilot", "take", "oppose", "stop", "approve", "revoke",
-    "language", "switch-ai-core", "switch-ai-catalog", "help",
+    "language", "switch-ai-catalog", "help",
 )
 
 
