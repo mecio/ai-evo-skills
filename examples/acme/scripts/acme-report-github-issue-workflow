@@ -2358,8 +2358,8 @@ def main() -> int:
         issue = parse_issue(args.issue_number)
     else:
         issue = parse_issue(args.issue)
-        if args.issue_number:
-            fail('issue-number can be used only when issue is "pending"')
+        if args.issue_number and parse_issue(args.issue_number) != issue:
+            fail('issue-number must match issue when issue is numeric')
     if args.new_workflow_attempt not in {"", "true"}:
         fail('new-workflow-attempt must be "true" or empty')
     if args.supersede_published not in {"", "true"}:

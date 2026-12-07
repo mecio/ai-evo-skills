@@ -28,6 +28,23 @@ REPORT_SCHEMA = json.loads((
 class AcmeWorkflowSupersessionTest(unittest.TestCase):
     issue = 12553
 
+    def test_numeric_issue_accepts_matching_resolver_number_only(self) -> None:
+        matching = subprocess.run([
+            str(REPORT), "report", "--issue", str(self.issue),
+            "--issue-number", str(self.issue), "--requested-recipe",
+            "acme-recipe-02-analyze-github-issue-code",
+        ], cwd=self.workspace, capture_output=True, text=True)
+        self.assertEqual(0, matching.returncode, matching.stderr)
+        self.assertEqual(str(self.issue), json.loads(matching.stdout)["resolved_inputs"]["issue_number"])
+
+        mismatched = subprocess.run([
+            str(REPORT), "report", "--issue", str(self.issue),
+            "--issue-number", str(self.issue + 1), "--requested-recipe",
+            "acme-recipe-02-analyze-github-issue-code",
+        ], cwd=self.workspace, capture_output=True, text=True)
+        self.assertNotEqual(0, mismatched.returncode)
+        self.assertIn("must match issue", mismatched.stderr)
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
