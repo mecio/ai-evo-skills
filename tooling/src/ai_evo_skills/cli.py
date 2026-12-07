@@ -1944,6 +1944,10 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         from .conversation_skill_runner import _record_worklog_transition
         print(_record_worklog_transition({"status": "ready", "step": step}, args.timeout))
         return
+    if args.conversation_origin and step.get("uses") == (validated_context().skill_roles or {}).get("issue_analysis_record"):
+        from .conversation_skill_runner import _record_analysis_transition
+        print(_record_analysis_transition({"status": "ready", "step": step}, args.timeout))
+        return
     command, options = application["command"], application["cli_arguments"]
     directory, delivery = application["working_directory"], application["prompt_delivery"]
     if (step.get("uses") and step.get("with", {}).get("working_directory")

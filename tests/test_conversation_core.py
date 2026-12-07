@@ -1714,6 +1714,74 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertEqual("error", old_choice.kind)
         self.assertIn("non è più attiva", old_choice.text)
 
+    def test_released_recipe_failure_supersedes_unstructured_old_question(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        self.store.initialize_owner("discord")
+        self.store.set_supervisor_notice("Quattro domande obsolete dopo il fallimento", waiting=True,
+                                         profile="supervised-draft-prs")
+        question_at = datetime.fromisoformat(self.store.supervisor_notice()["question_at"])
+        supervisor = self.root / "issue-42/supervisor"
+        run = supervisor / "runs/run-002"
+        run.mkdir(parents=True)
+        (supervisor / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "status": "released",
+            "current_assignment": "run-002", "profile": "supervised-draft-prs"}))
+        (run / "run.json").write_text(json.dumps({"status": "released", "events": 1}))
+        (run / "001-event.json").write_text(json.dumps({
+            "sequence": 1, "recorded_at": (question_at - timedelta(seconds=1)).isoformat(),
+            "event": {"type": "recipe-failed", "step": "record_analysis",
+                      "reason": "record_analysis non ha registrato l'analisi."}}))
+        channel = ChannelRef("discord", "thread")
+        status = service._handle_authorized(
+            self.store, IssueBinding(42, self.root / "issue-42", "discord", "thread"),
+            InboundMessage(channel, "status-failed-02", "alice", "/status",
+                           question_at.isoformat(), language="it"),
+            {"repository": "owner/repo", "assignees": ["alice"]},
+            Mock(assignee=Mock(return_value=True)), SimpleNamespace(developer_id="alice"))
+        self.assertEqual("command_result", status.kind)
+        self.assertIn("!run supervised-draft-prs", status.text)
+        self.assertEqual(("!run supervised-draft-prs",), tuple(item["command"] for item in status.actions))
+        self.assertNotIn("Quattro domande obsolete", status.text)
+        self.assertNotIn("record di recovery sono incoerenti", status.text)
+
+    def test_analysis_answer_restarts_supervisor_with_scoped_recorded_question(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        self.store.initialize_owner("discord")
+        question = "Come caratterizzare il ramo okAction?"
+        self.store.set_pending({"schema_version": 1, "issue": 42, "kind": "supervisor_input",
+                                "profile": "supervised-draft-prs", "missing_inputs": ["analysis_answer"],
+                                "question": question,
+                                "question_at": (NOW - timedelta(seconds=1)).isoformat()})
+        channel = ChannelRef("discord", "thread")
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        metadata = {"repository": "owner/repo", "assignees": ["alice"]}
+        identities = Mock(assignee=Mock(return_value=True))
+        developer = SimpleNamespace(developer_id="alice")
+        status = service._handle_authorized(
+            self.store, binding,
+            InboundMessage(channel, "analysis-status", "alice", "/status", NOW.isoformat(), language="it"),
+            metadata, identities, developer)
+        self.assertIn(question, status.text)
+        with patch.object(service, "_supervise", return_value=OutboundMessage(
+                channel, "workflow_result", "Ripresa", "turn", "reply")) as supervise:
+            service._handle_authorized(
+                self.store, binding,
+                InboundMessage(channel, "analysis-answer", "alice", "Caratterizza l'Error attuale",
+                               NOW.isoformat(), language="it"), metadata, identities, developer)
+        args, kwargs = supervise.call_args
+        self.assertEqual("supervised-draft-prs", args[4])
+        payload = json.loads(kwargs["developer_instructions"])
+        self.assertEqual(question, payload["pending_question"])
+        self.assertEqual("Caratterizza l'Error attuale", payload["developer_reply"])
+
     def test_discord_sink_attaches_guided_buttons_only_to_last_part(self):
         from unittest.mock import Mock
         client = Mock()

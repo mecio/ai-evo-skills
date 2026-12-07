@@ -34,6 +34,13 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
     try:
         output = _call(arguments, supplied=step, timeout=timeout + 45)
     except RuntimeError:
+        diagnostic = directory / f"step-{index:03d}" / "diagnostic.json"
+        if diagnostic.is_file():
+            try:
+                if json.loads(diagnostic.read_text(encoding="utf-8")).get("code") == "command-paused":
+                    raise RuntimeError("command paused")
+            except (OSError, ValueError, AttributeError):
+                pass
         contract = step["application"].get("output_contract")
         if not isinstance(contract, dict) or not isinstance(contract.get("schema"), dict):
             raise
@@ -77,6 +84,46 @@ def _record_worklog_transition(transition: dict[str, Any], timeout: float) -> st
         detail = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "unknown error"
         raise RuntimeError(f"worklog transition failed: {detail[:500]}")
     return result.stdout.strip()
+
+
+def _record_analysis_transition(transition: dict[str, Any], timeout: float) -> str:
+    """Run the mapped ready-analysis writer directly, without a delegated Bash interpretation."""
+    from .cli import catalog_capability_role, catalog_skill_role, validated_context
+    from .output_contract import decode_result, strict_json
+
+    context = validated_context()
+    step = transition["step"]
+    if step.get("uses") != catalog_skill_role(context, "issue_analysis_record"):
+        raise RuntimeError("analysis transition does not use the mapped record command")
+    capability = catalog_capability_role(context, "issue_analysis_record")
+    application = step.get("application", {})
+    policy = application.get("execution_policy", {})
+    if (capability not in policy.get("capabilities", [])
+            or policy.get("workspace") != "read-write" or policy.get("network") != "disabled"):
+        raise RuntimeError("analysis transition does not grant the mapped local capability")
+    definition = context.capabilities[capability]
+    if definition.get("operation") != "record" or not definition.get("arguments"):
+        raise RuntimeError("mapped analysis capability cannot record a transition")
+    values = step.get("with", {})
+    if set(values) != {"session_name", "analysis"} or not all(isinstance(item, str) for item in values.values()):
+        raise RuntimeError("invalid mapped analysis inputs")
+    analysis = strict_json(values["analysis"])
+    if not isinstance(analysis, dict) or analysis.get("status") != "ready":
+        raise RuntimeError("only a ready analysis may be recorded")
+    script = context.project / "scripts" / definition["script"]
+    if not script.is_file() or not os.access(script, os.X_OK):
+        raise RuntimeError(f"mapped analysis script is missing or not executable: {script}")
+    schema = application.get("output_contract", {}).get("schema")
+    if not isinstance(schema, dict):
+        raise RuntimeError("mapped analysis output schema is missing")
+    result = subprocess.run([str(script), "record", "--session-name", values["session_name"],
+                             "--analysis", "-"], input=values["analysis"],
+                            cwd=application["working_directory"], capture_output=True, text=True,
+                            timeout=timeout, check=False)
+    if result.returncode:
+        detail = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "unknown error"
+        raise RuntimeError(f"analysis record failed: {detail[:500]}")
+    return json.dumps(decode_result(result.stdout.encode("utf-8"), schema), ensure_ascii=False)
 
 
 def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],

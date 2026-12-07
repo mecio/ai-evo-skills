@@ -327,7 +327,7 @@ class ConversationService:
             event_type = (event.get("event_type", event.get("type"))
                           if isinstance(event, dict) else None)
             if (recorded.get("sequence") != sequence or not isinstance(event, dict)
-                    or event_type not in {"handoff", "waiting"}):
+                    or event_type not in {"handoff", "waiting", "recipe-failed"}):
                 return None
             report = event.get("report")
             if event_type == "handoff" and report is not None and not isinstance(report, dict):
@@ -343,7 +343,8 @@ class ConversationService:
                 return None
             return {"event_type": event_type, "profile": state.get("profile"),
                     "recorded_at": recorded.get("recorded_at"),
-                    "status": report.get("status") if isinstance(report, dict) else event.get("status"),
+                    "status": (report.get("status") if isinstance(report, dict) else
+                               "failed" if event_type == "recipe-failed" else event.get("status")),
                     "reason": reason, "missing_inputs": missing}
         except (OSError, ValueError, UnicodeError, KeyError):
             return None
@@ -356,6 +357,9 @@ class ConversationService:
         pause = self._last_supervisor_pause(store)
         if pause is None:
             return notice
+        if (pause["event_type"] == "recipe-failed" and not notice.get("decision_request")
+                and not notice.get("next_actions")):
+            return None
         try:
             question_at = datetime.fromisoformat(notice["question_at"].replace("Z", "+00:00"))
             pause_at = datetime.fromisoformat(pause["recorded_at"].replace("Z", "+00:00"))
@@ -801,6 +805,19 @@ class ConversationService:
         if store.get_pending() is not None:
             return lead + ("Answer the pending supervisor question before /resume."
                            if english else "Rispondi alla domanda pendente del supervisor prima di /resume.")
+        pause = self._last_supervisor_pause(store) if supervisor_state == "released" else None
+        if pause is not None and pause["event_type"] == "recipe-failed":
+            if not is_assignee:
+                return lead + ("The issue Assignee must request a new run."
+                               if english else "Un Assignee della issue deve richiedere un nuovo run.")
+            if state["owner_channel"] != message.channel.channel_key:
+                return lead + ("Request ownership with /take before a new run."
+                               if english else "Chiedi il controllo con /take prima di un nuovo run.")
+            profile = pause["profile"]
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            return lead + (f"Inspect the failed step, then use {prefix}run {profile}; {prefix}resume requires an interrupted assignment."
+                           if english else
+                           f"Verifica lo step fallito, poi usa {prefix}run {profile}; {prefix}resume richiede un'assegnazione interrotta.")
         preparation_retry = False
         try:
             self._resumable_supervisor_profile(store)
@@ -1322,6 +1339,8 @@ class ConversationService:
                             else:
                                 summary += "\n\nUsa `!run supervised-draft-prs` per ricevere una nuova richiesta di autorizzazione."
                         else:
+                            if missing == ["analysis_answer"] and isinstance(pending_input.get("question"), str):
+                                summary += "\n\n" + pending_input["question"]
                             summary += "\n\n" + self._input_hint([str(item) for item in missing], message.language)
                         if (missing == ["workspace_mode"] and message.channel.adapter == "discord"
                                 and is_assignee and owner == message.channel.channel_key
@@ -1330,11 +1349,20 @@ class ConversationService:
                 else:
                     pause = self._last_supervisor_pause(store)
                     if pause is not None:
-                        label = "Ultima pausa" if message.language == "it" else "Latest pause"
+                        label = (("Ultimo errore" if message.language == "it" else "Latest failure")
+                                 if pause["event_type"] == "recipe-failed" else
+                                 "Ultima pausa" if message.language == "it" else "Latest pause")
                         pause_reason = self._status_reason(store, message, developer.developer_id,
                                                            metadata["repository"], pause["reason"])
                         summary += f" {label}: {pause_reason[:1000]}"
-                        if checkpoint_resumable or unfinished_released:
+                        if pause["event_type"] == "recipe-failed":
+                            if (message.channel.adapter == "discord" and is_assignee
+                                    and owner == message.channel.channel_key
+                                    and pause["profile"] in {"supervised-local", "supervised-branch-only",
+                                                             "supervised-draft-prs"}):
+                                status_actions = ({"label": "Nuovo run" if message.language == "it" else "New run",
+                                                   "command": f"!run {pause['profile']}"},)
+                        elif checkpoint_resumable or unfinished_released:
                             pass
                         elif (pause["event_type"] == "handoff"
                                 and pause["profile"] == "supervised-branch-only"
@@ -2049,6 +2077,15 @@ class ConversationService:
                 answer = answer[len(key) + 1:].strip()
             if not answer or len(answer) > 4000 or answer.startswith("/") or "?" in answer:
                 return self._reply(message, "input_request", f"Specifica il valore di {missing[0]}.")
+            if key == "analysis_answer":
+                question = pending_input.get("question")
+                if not isinstance(question, str) or not question:
+                    raise ConversationError("La domanda dell'analisi non è registrata; serve un nuovo run.")
+                instructions = json.dumps({"pending_question": question, "developer_reply": answer,
+                                           "scope": "Only the pending analysis 02 question for this issue. "
+                                           "Recheck the current evidence and run a new analysis 02."}, ensure_ascii=False)
+                return self._supervise(store, binding, message, developer.developer_id,
+                                       pending_input["profile"], developer_instructions=instructions)
             return self._supervise(store, binding, message, developer.developer_id,
                                    pending_input["profile"], {missing[0]: answer})
         notice = self._current_supervisor_notice(store)
@@ -2398,6 +2435,7 @@ class ConversationService:
             store.set_pending({"schema_version": 1, "issue": binding.issue, "kind": "supervisor_input",
                                "profile": profile, "missing_inputs": missing,
                                "question_at": datetime.now(timezone.utc).isoformat(),
+                               **({"question": reason} if missing == ["analysis_answer"] else {}),
                                **({"attempt": _attempt(store.issue_root)} if submit_choice else {}),
                                **({"decision_id": decision_id} if decision_id else {})})
             hint = self._input_hint(missing, message.language)

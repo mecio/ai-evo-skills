@@ -6,10 +6,54 @@ import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
-from ai_evo_skills.conversation_skill_runner import _execute_step, _record_worklog_transition, execute_resolved_recipe
+from ai_evo_skills.conversation_skill_runner import (_execute_step, _record_analysis_transition,
+                                                     _record_worklog_transition, execute_resolved_recipe)
 from ai_evo_skills.cli import cmd_command_execute
 
 class RecipePauseTest(unittest.TestCase):
+    def test_analysis_record_uses_mapped_host_script_only_for_ready(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts = root / 'scripts'
+            scripts.mkdir()
+            script = scripts / 'record-analysis'
+            script.write_text('''#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+data = json.load(sys.stdin)
+Path('called.json').write_text(json.dumps(data))
+print(json.dumps({'schema_version': 1, 'issue_number': data['issue']['number']}))
+''')
+            script.chmod(0o700)
+            context = SimpleNamespace(
+                project=root,
+                skill_roles={'issue_analysis_record': 'project-record-analysis'},
+                registry={'project-record-analysis': object()},
+                capability_roles={'issue_analysis_record': 'project.analysis-record'},
+                capabilities={'project.analysis-record': {
+                    'script': 'record-analysis', 'operation': 'record', 'arguments': True,
+                }},
+            )
+            output_schema = {'type': 'object', 'additionalProperties': False,
+                             'required': ['schema_version', 'issue_number'], 'properties': {
+                                 'schema_version': {'const': 1}, 'issue_number': {'type': 'integer'}}}
+            step = {'uses': 'project-record-analysis', 'with': {
+                'session_name': 'issue-42/attempt-01/02-analyze-attempt-01',
+                'analysis': json.dumps({'status': 'ready', 'issue': {'number': 42}}),
+            }, 'application': {'working_directory': str(root), 'execution_policy': {
+                'workspace': 'read-write', 'network': 'disabled',
+                'capabilities': ['project.analysis-record'],
+            }, 'output_contract': {'schema': output_schema}}}
+            with patch('ai_evo_skills.cli.validated_context', return_value=context):
+                recorded = json.loads(_record_analysis_transition({'status': 'ready', 'step': step}, 10))
+                self.assertEqual(42, recorded['issue_number'])
+                self.assertEqual(42, json.loads((root / 'called.json').read_text())['issue']['number'])
+                (root / 'called.json').unlink()
+                step['with']['analysis'] = json.dumps({'status': 'user-decision-required', 'issue': {'number': 42}})
+                with self.assertRaisesRegex(RuntimeError, 'only a ready analysis'):
+                    _record_analysis_transition({'status': 'ready', 'step': step}, 10)
+                self.assertFalse((root / 'called.json').exists())
+
     def test_host_recovers_valid_native_output_when_only_delivery_failed(self):
         schema = {'type': 'object', 'additionalProperties': False,
                   'required': ['branch'], 'properties': {'branch': {'type': 'string'}}}
@@ -31,6 +75,21 @@ class RecipePauseTest(unittest.TestCase):
                 with self.assertRaisesRegex(Exception, 'completed native command'):
                     _execute_step(step, directory, 1, 30)
 
+    def test_declared_pause_is_forwarded_to_recipe_instead_of_output_recovery(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            artifacts = directory / 'step-001'
+            artifacts.mkdir()
+            (artifacts / 'diagnostic.json').write_text(json.dumps({'code': 'command-paused'}))
+            (artifacts / 'pause.json').write_text(json.dumps({
+                'status': 'user-decision-required', 'questions': ['Choose one behavior.']}))
+            step = {'application': {'mode': 'delegated', 'output_contract': {
+                'schema': {'type': 'object', 'x-ai-evo-stop-statuses': ['user-decision-required']}}}}
+            with patch('ai_evo_skills.conversation_skill_runner._call',
+                       side_effect=RuntimeError('native command paused')):
+                with self.assertRaisesRegex(RuntimeError, 'command paused'):
+                    _execute_step(step, directory, 1, 30)
+
     def test_conversation_command_records_mapped_worklog_without_delegation(self):
         step = {'uses': 'project-save', 'application': {}}
         output = io.StringIO()
@@ -42,6 +101,19 @@ class RecipePauseTest(unittest.TestCase):
                    return_value='saved') as record, redirect_stdout(output):
             cmd_command_execute(SimpleNamespace(conversation_origin=True, timeout=30))
         self.assertEqual('saved\n', output.getvalue())
+        record.assert_called_once_with({'status': 'ready', 'step': step}, 30)
+
+    def test_conversation_command_routes_mapped_analysis_writer_to_host(self):
+        step = {'uses': 'project-record-analysis', 'application': {}}
+        output = io.StringIO()
+        context = SimpleNamespace(skill_roles={'issue_analysis_record': 'project-record-analysis'})
+        with patch('ai_evo_skills.cli.sys.stdin', io.StringIO(json.dumps(step))), \
+             patch('ai_evo_skills.cli.validate_plan'), \
+             patch('ai_evo_skills.cli.validated_context', return_value=context), \
+             patch('ai_evo_skills.conversation_skill_runner._record_analysis_transition',
+                   return_value='{"issue_number":42}') as record, redirect_stdout(output):
+            cmd_command_execute(SimpleNamespace(conversation_origin=True, timeout=30))
+        self.assertEqual('{"issue_number":42}\n', output.getvalue())
         record.assert_called_once_with({'status': 'ready', 'step': step}, 30)
 
     def test_records_mapped_worklog_transition_on_host(self):
