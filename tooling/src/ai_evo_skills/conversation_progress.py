@@ -210,6 +210,17 @@ def station_progress(issue_root: Path, issue: int, language: str,
     attempt = attempts[-1]
     completed: set[str] = set()
     mode_values: dict[str, dict] = {}
+    def completed_session(entry: Path, expected_name: str) -> bool:
+        session = _small_object(entry / "session.json")
+        entries = session.get("entries") if session else None
+        return bool(session and session.get("schema_version") == 1
+                    and session.get("session_name") == expected_name
+                    and session.get("status") == "completed"
+                    and isinstance(entries, list) and entries
+                    and isinstance(entries[-1], dict)
+                    and entries[-1].get("complete") is True
+                    and entries[-1].get("outcome") == "succeeded")
+
     try:
         sessions = (entry for entry in attempt.iterdir() if entry.is_dir() and not entry.is_symlink())
         for entry in sessions:
@@ -219,17 +230,39 @@ def station_progress(issue_root: Path, issue: int, language: str,
             if station is None:
                 continue
             stage = station["id"]
-            session = _small_object(entry / "session.json")
-            if (not session or session.get("schema_version") != 1
-                    or session.get("session_name") != f"issue-{issue}/{attempt.name}/{entry.name}"
-                    or session.get("status") != "completed"):
-                continue
-            entries = session.get("entries")
-            if (isinstance(entries, list) and entries and isinstance(entries[-1], dict)
-                    and entries[-1].get("complete") is True
-                    and entries[-1].get("outcome") == "succeeded"):
+            if completed_session(entry, f"issue-{issue}/{attempt.name}/{entry.name}"):
                 completed.add(stage)
                 mode_values[stage] = {"session": entry}
+        layer_root = attempt / "layers"
+        if layer_root.is_dir() and not layer_root.is_symlink():
+            for station in stations:
+                source = station.get("layered_from")
+                source_entry = mode_values.get(source["station"]) if source else None
+                if not source_entry:
+                    continue
+                breakdown = _small_object(source_entry["session"] / source["artifact"].replace("{issue}", str(issue)))
+                layers = breakdown.get("layers") if breakdown and breakdown.get("mode") == source["mode"] else None
+                if (not isinstance(layers, list) or not layers
+                        or not all(isinstance(layer, dict) and isinstance(layer.get("id"), str)
+                                   and re.fullmatch(r"[A-Za-z0-9_-]+", layer["id"]) for layer in layers)):
+                    continue
+                layer_ids = [layer["id"] for layer in layers]
+                if len(layer_ids) != len(set(layer_ids)):
+                    continue
+                all_layers_complete = True
+                for layer_id in layer_ids:
+                    layer_path = layer_root / layer_id
+                    if (not layer_path.is_dir() or layer_path.is_symlink()
+                            or not any(completed_session(
+                                entry, f"issue-{issue}/{attempt.name}/layers/{layer_id}/{entry.name}")
+                                for entry in layer_path.iterdir()
+                                if entry.is_dir() and not entry.is_symlink()
+                                and entry.name.startswith(station["session_prefix"])
+                                and re.fullmatch(r"[a-z0-9-]+-attempt-[0-9]{2,}", entry.name))):
+                        all_layers_complete = False
+                        break
+                if all_layers_complete:
+                    completed.add(station["id"])
     except OSError:
         return f"{title}: {unavailable}."
     # A new correction or review can invalidate later receipts. The latest
@@ -267,7 +300,9 @@ def station_progress(issue_root: Path, issue: int, language: str,
             source_entry = mode_values.get(source["station"])
             if source_entry:
                 artifact = _small_object(source_entry["session"] / source["artifact"].replace("{issue}", str(issue)))
-                if artifact and artifact.get("schema_version") == 1 and artifact.get(source["field"]) == source["equals"]:
+                expected = source["equals"]
+                if artifact and artifact.get("schema_version") == 1 and artifact.get(source["field"]) in (
+                        expected if isinstance(expected, list) else [expected]):
                     skipped.add(stage)
     applicable = [stage for stage in station_ids[:order[target] + 1] if stage not in skipped]
     done = sum(stage in completed for stage in applicable)

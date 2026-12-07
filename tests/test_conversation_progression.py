@@ -117,6 +117,51 @@ class ProgressionMappingTest(unittest.TestCase):
             "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
         self.assertIn("Macro area: development", station_progress(issue, 42, "en", project=self.project))
 
+    def test_stacked_layer_sessions_complete_stations_and_skip_epic_verification(self) -> None:
+        value = yaml.safe_load(self.mapping.read_text())
+        value["stations"][6]["skip_when"]["mode"]["equals"] = ["single", "stacked"]
+        for number in (4, 5):
+            value["stations"][number]["layered_from"] = {
+                "station": "03", "artifact": "issue-{issue}-breakdown.json", "mode": "stacked"}
+        self.mapping.write_text(yaml.safe_dump(value, sort_keys=False))
+        issue = self.project / ".ai-evo-work/issue-42"
+        run = issue / "supervisor/runs/run-001"
+        run.mkdir(parents=True)
+        (issue / "supervisor/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "current_assignment": "run-001",
+            "status": "active", "profile": "supervised-draft-prs"}))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-001",
+            "status": "active", "profile": "supervised-draft-prs"}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-001", "status": "active", "events": 1}))
+        (run / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "event": {"type": "decision", "decision": {
+                "recipe": "demo-recipe-07-station"}}}))
+
+        def session(name: str) -> None:
+            path = issue / "attempt-01" / name
+            path.mkdir(parents=True)
+            (path / "session.json").write_text(json.dumps({
+                "schema_version": 1, "session_name": f"issue-42/attempt-01/{name}",
+                "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
+
+        session("02-work-attempt-01")
+        session("03-work-attempt-01")
+        (issue / "attempt-01/03-work-attempt-01/issue-42-breakdown.json").write_text(json.dumps({
+            "schema_version": 1, "mode": "stacked", "layers": [{"id": "L0"}, {"id": "L1"}]}))
+        for layer in ("L0", "L1"):
+            session(f"layers/{layer}/04-work-attempt-01")
+            session(f"layers/{layer}/05-work-attempt-01")
+        report = station_progress(issue, 42, "it", project=self.project)
+        self.assertIn("04✓", report)
+        self.assertIn("05✓", report)
+        self.assertIn("06·", report)
+        self.assertIn("07▶", report)
+        self.assertIn("4/6", report)
+        (issue / "attempt-01/layers/L1/05-work-attempt-01/session.json").unlink()
+        self.assertIn("05○", station_progress(issue, 42, "it", project=self.project))
+
     def test_progressbar_adds_weighted_current_recipe_fraction(self) -> None:
         (self.project / ".ai-evo").mkdir()
         issue = self.project / ".ai-evo-work/issue-42"

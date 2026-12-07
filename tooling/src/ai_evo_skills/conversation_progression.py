@@ -40,7 +40,7 @@ def load_progression(project: Path) -> dict:
     catalog = project / ".ai-evo-prj/skills/catalog/recipes"
     for station in stations:
         if (not isinstance(station, dict) or not {"id", "session_prefix", "recipes"} <= set(station)
-                or set(station) - {"id", "session_prefix", "recipes", "skip_when", "macro_area"}
+                or set(station) - {"id", "session_prefix", "recipes", "skip_when", "macro_area", "layered_from"}
                 or (areas and (not isinstance(station.get("macro_area"), str)
                                or station["macro_area"] not in areas))
                 or (not areas and "macro_area" in station)
@@ -83,6 +83,17 @@ def load_progression(project: Path) -> dict:
             raise ConversationError(f"invalid profile in project progression mapping: {profile!r}")
     order = {station["id"]: index for index, station in enumerate(stations)}
     for station in stations:
+        layered = station.get("layered_from")
+        if layered is not None and not (
+                isinstance(layered, dict) and set(layered) == {"station", "artifact", "mode"}
+                and isinstance(layered["station"], str) and layered["station"] in order
+                and order[layered["station"]] < order[station["id"]]
+                and isinstance(layered["artifact"], str)
+                and re.fullmatch(r"(?:[A-Za-z0-9_.-]|\{issue\})+", layered["artifact"])
+                and layered["artifact"] not in {".", ".."}
+                and isinstance(layered["mode"], str)
+                and re.fullmatch(r"[A-Za-z0-9_-]+", layered["mode"])):
+            raise ConversationError(f"invalid layered source for station {station['id']}")
         rule = station.get("skip_when")
         if rule is None:
             continue
@@ -100,8 +111,12 @@ def load_progression(project: Path) -> dict:
                 and isinstance(mode["artifact"], str)
                 and re.fullmatch(r"(?:[A-Za-z0-9_.-]|\{issue\})+", mode["artifact"])
                 and mode["artifact"] not in {".", ".."}
-                and all(isinstance(mode[key], str) and re.fullmatch(r"[A-Za-z0-9_-]+", mode[key])
-                        for key in ("field", "equals"))):
+                and isinstance(mode["field"], str)
+                and re.fullmatch(r"[A-Za-z0-9_-]+", mode["field"])
+                and (isinstance(mode["equals"], str) and re.fullmatch(r"[A-Za-z0-9_-]+", mode["equals"])
+                     or isinstance(mode["equals"], list) and bool(mode["equals"])
+                     and all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+", value)
+                             for value in mode["equals"]))):
             continue
         raise ConversationError(f"invalid skip rule for station {station['id']}")
     return value
