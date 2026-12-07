@@ -143,7 +143,7 @@ class ConversationLifecycle:
                     if record and record.get("pid") == os.getpid():
                         self.pid_path.unlink(missing_ok=True)
 
-    def stop(self) -> dict:
+    def stop(self, *, refuse_active: bool = False) -> dict:
         with self._locked(self.lifecycle_lock):
             record = self._record()
             if not self._live(record):
@@ -151,6 +151,10 @@ class ConversationLifecycle:
                 return {"status": "recovery-required" if issues else "stopped", "pid": None,
                         "recovery_issues": issues}
             pid = record["pid"]
+            if refuse_active:
+                issues = self._recovery_issues()
+                if issues:
+                    return {"status": "busy", "pid": pid, "recovery_issues": issues}
             if os.getpgid(pid) != pid:
                 raise ConversationError("foreground bridge cannot be stopped as a detached process")
             _write_json(self.stop_marker, {"schema_version": 1, "stop_requested": True})

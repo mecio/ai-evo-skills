@@ -548,9 +548,18 @@ class ConversationSetupTest(unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output):
             cmd_conversation_lifecycle(parsed)
-        instance.stop.assert_called_once_with()
+        instance.stop.assert_called_once_with(refuse_active=True)
         self.assertFalse(guided.call_args.kwargs["confirm_start"])
         self.assertEqual("running", json.loads(output.getvalue())["status"])
+
+        instance.stop.return_value = {"status": "busy", "pid": 123,
+                                      "recovery_issues": [42]}
+        guided.reset_mock()
+        output = StringIO()
+        with redirect_stdout(output):
+            cmd_conversation_lifecycle(parsed)
+        guided.assert_not_called()
+        self.assertEqual("busy", json.loads(output.getvalue())["status"])
 
         instance.stop.return_value = {"status": "recovery-required", "pid": None,
                                       "recovery_issues": [42]}

@@ -2421,7 +2421,7 @@ def cmd_conversation_lifecycle(args: argparse.Namespace) -> None:
             raise EvoError(str(exc)) from exc
     lifecycle = ConversationLifecycle(root)
     if args.conversation_command in {"start", "restart"}:
-        stopped = lifecycle.stop() if args.conversation_command == "restart" else None
+        stopped = lifecycle.stop(refuse_active=True) if args.conversation_command == "restart" else None
         if stopped is not None and stopped["status"] != "stopped":
             print(json.dumps(stopped, ensure_ascii=False, sort_keys=True))
             return
