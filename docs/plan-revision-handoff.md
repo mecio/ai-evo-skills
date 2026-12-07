@@ -22,4 +22,14 @@ Il protocollo 1 invoca `apply --issue N --expected-sha256 HASH` seguito dai soli
 
 Lo script di applicazione deve essere idempotente per gli stessi input: dopo una scrittura completata, un retry con il digest precedente restituisce la stessa revisione senza una seconda modifica. Un digest cambiato per motivi diversi interrompe l'operazione. Se la risposta dello script fallisce dopo la scrittura, il core rilegge il report canonico e segnala uno stato locale aggiornato ma non verificato, indirizzando a `!plan-info`; non dichiara completata una pubblicazione remota.
 
+## Verifica del contenuto prima dell'approvazione
+
+Un progetto può configurare l'handoff facoltativo `plan_content_preflight` in `.ai-evo-prj/skills/config/conversations.yaml`. Il core lo invoca prima di proporre l'approvazione in `!plan-info`, `!plan-progress` e `!approve-plan`, e prima di accettare un digest esplicito. Il protocollo 1 è:
+
+```text
+check --issue N --expected-sha256 MARKDOWN_SHA256 --plan-json-sha256 PLAN_JSON_SHA256
+```
+
+La risposta è un solo oggetto JSON: `{"issue":N,"status":"ready","markdown_sha256":"...","plan_json_sha256":"..."}` oppure `{"issue":N,"status":"clarification-required","reason":"...","response":"..."}`. Il core controlla i due digest su `ready`; su `clarification-required` mostra la spiegazione, nasconde l'azione e respinge un'approvazione esplicita. Il catalogo è responsabile delle verifiche fattuali e della correzione source-bound; il core non interpreta i rischi in linguaggio naturale né modifica il piano tramite questo gate. Se l'handoff non è configurato, il percorso precedente resta disponibile.
+
 La prova del core usa un catalogo neutro temporaneo e attraversa il comando fino a uno script reale di test. Le prove del progetto usano i suoi script e un repository temporaneo. I casi precedenti di `.worklogs/problematic-use-cases/` restano controlli mirati del percorso.

@@ -30,7 +30,7 @@ from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
 from .conversation_plan_validation import (report_plan, validate_plan, revision_choices, revision_current,
                                            preflight_plan_revision, prepare_plan_revision_base,
-                                           apply_plan_revision)
+                                           apply_plan_revision, preflight_plan_content)
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
 from .conversation_activity_status import _supervisor_status, unfinished_activity, workflow_status
@@ -1572,6 +1572,11 @@ class ConversationService:
                 prefix = "!" if message.channel.adapter == "discord" else "/"
                 eligible = (isinstance(digest, str)
                             and f"{prefix}approve-plan {digest}" in summary)
+                content_gate = preflight_plan_content(
+                    self.contexts.project, Path(selected["coordinator_root"]), binding.issue,
+                    report.get("markdown_sha256", ""), report.get("plan_json_sha256", "")) if eligible else None
+                if content_gate and content_gate["status"] == "clarification-required":
+                    eligible = False
                 actions = ({"label": "Conferma approvazione", "command": f"!approve-plan {digest}"},) if (
                     message.channel.adapter == "discord" and eligible) else ()
                 status = report["validation"]["status"]
@@ -1581,6 +1586,8 @@ class ConversationService:
                 if message.language == "it":
                     lead = f"Piano #{binding.issue}, tentativo {report['attempt']}: validazione {status}."
                     instruction = ("Il piano è già validato." if status == "approved" else
+                                   content_gate["response"] if content_gate and
+                                   content_gate["status"] == "clarification-required" else
                                    "Premi Conferma approvazione." if actions else
                                    f"Per approvare: {prefix}approve-plan {digest}." if eligible else
                                    "Il piano non è pronto per l'approvazione: "
@@ -1590,6 +1597,8 @@ class ConversationService:
                 else:
                     lead = f"Plan #{binding.issue}, attempt {report['attempt']}: validation {status}."
                     instruction = ("The plan is already approved." if status == "approved" else
+                                   content_gate["response"] if content_gate and
+                                   content_gate["status"] == "clarification-required" else
                                    "Select Confirm approval." if actions else
                                    f"To approve: {prefix}approve-plan {digest}." if eligible else
                                    "The plan is not ready for approval: "
@@ -1606,6 +1615,10 @@ class ConversationService:
             turn_id = uuid.uuid4().hex
             store.start_work(message.channel.channel_key, developer.developer_id, turn_id)
             try:
+                content_gate = preflight_plan_content(
+                    self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
+                if content_gate and content_gate["status"] == "clarification-required":
+                    raise ConversationError(content_gate["response"])
                 result = validate_plan(self.contexts.project, Path(selected["coordinator_root"]),
                                        binding.issue, command.argument or "", developer.developer_id)
             finally:
@@ -1640,16 +1653,22 @@ class ConversationService:
                 store.start_work(message.channel.channel_key, developer.developer_id, turn_id)
                 try:
                     report = report_plan(self.contexts.project, Path(selected["coordinator_root"]), binding.issue)
+                    content_gate = preflight_plan_content(
+                        self.contexts.project, Path(selected["coordinator_root"]), binding.issue,
+                        report.get("markdown_sha256", ""), report.get("plan_json_sha256", "")) if (
+                            report.get("validation", {}).get("status") in {"required", "stale"}
+                            and not self._plan_metadata_missing(report)) else None
                 finally:
                     store.finish_work(turn_id)
-                next_step, actions = self._plan_next_step(store, message, report)
+                next_step, actions = self._plan_next_step(store, message, report, content_gate)
                 if command.name == "plan-progress":
                     title = metadata.get("title")
                     if not isinstance(title, str) or not title.strip():
                         title = report.get("plan", {}).get("title") if isinstance(report.get("plan"), dict) else None
-                    body = self._format_plan_progress(message, binding.issue, title, report, actions)
+                    body = self._format_plan_progress(message, binding.issue, title, report, actions,
+                                                      content_gate)
                 else:
-                    body = self._format_plan_info(message, binding.issue, report)
+                    body = self._format_plan_info(message, binding.issue, report, content_gate)
                 suffix = "\n\n" + next_step if command.name == "plan-info" and next_step else ""
                 return self._reply(message, "workflow_result", body + suffix,
                                    actions=actions if message.channel.adapter == "discord" else ())
@@ -2060,7 +2079,8 @@ class ConversationService:
                              metadata["repository"], may_operate=True)
 
     @staticmethod
-    def _format_plan_info(message: InboundMessage, issue: int, report: dict[str, Any]) -> str:
+    def _format_plan_info(message: InboundMessage, issue: int, report: dict[str, Any],
+                          content_gate: dict[str, Any] | None = None) -> str:
         validation = report["validation"]
         status, detail = validation["status"], validation["message"]
         digest = report.get("plan_json_sha256", report.get("plan_sha256"))
@@ -2108,6 +2128,7 @@ class ConversationService:
                                        or any(_plan_is_unset(settings[key])
                                               for key in ("workspace_mode", "base_branch")))
         if (complete and status in {"required", "stale"} and not incomplete and isinstance(digest, str)
+                and not (content_gate and content_gate["status"] == "clarification-required")
                 and re.fullmatch(r"[0-9a-f]{64}", digest)):
             prefix = "!" if message.channel.adapter == "discord" else "/"
             prompt = "Per validare questo piano" if message.language == "it" else "To validate this plan"
@@ -2116,7 +2137,8 @@ class ConversationService:
 
     @staticmethod
     def _format_plan_progress(message: InboundMessage, issue: int, title: str | None,
-                              report: dict[str, Any], actions: tuple[dict[str, str], ...]) -> str:
+                              report: dict[str, Any], actions: tuple[dict[str, str], ...],
+                              content_gate: dict[str, Any] | None = None) -> str:
         heading = f"# Issue #{issue}" + (f" — {title.strip()}" if isinstance(title, str) and title.strip() else "")
         plan = report.get("plan")
         settings = revision_current(report)
@@ -2146,8 +2168,9 @@ class ConversationService:
             "!resume": ("Riprendi l'implementazione verificata con !resume."
                         if message.language == "it" else "Resume the verified implementation with !resume."),
         }.get(command)
-        lines.append(advice or ("Nessuna azione suggerita." if message.language == "it"
-                                else "No action suggested."))
+        lines.append((content_gate["response"] if content_gate and
+                      content_gate["status"] == "clarification-required" else advice) or
+                     ("Nessuna azione suggerita." if message.language == "it" else "No action suggested."))
         return "\n".join(lines)
 
     @staticmethod
@@ -2160,7 +2183,8 @@ class ConversationService:
                 or not _plan_has_field(markdown, "base_branch"))
 
     def _plan_next_step(self, store: IssueConversationStore, message: InboundMessage,
-                        report: dict[str, Any]) -> tuple[str, tuple[dict[str, str], ...]]:
+                        report: dict[str, Any],
+                        content_gate: dict[str, Any] | None = None) -> tuple[str, tuple[dict[str, str], ...]]:
         """Recommend only the next action supported by the current local evidence."""
         prefix = "!" if message.channel.adapter == "discord" else "/"
         if report.get("status") not in (None, "ready"):
@@ -2197,6 +2221,8 @@ class ConversationService:
             return f"{prompt}: {prefix}revise-plan", ({"label": label, "command": "!revise-plan"},)
         status = report.get("validation", {}).get("status")
         if status in {"required", "stale"}:
+            if content_gate and content_gate["status"] == "clarification-required":
+                return content_gate["response"], ()
             digest = report.get("plan_json_sha256", report.get("plan_sha256"))
             if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
                 return "", ()

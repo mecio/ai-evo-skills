@@ -131,7 +131,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                       "validation": {"status": "required", "message": "Approval needed"}}
             message = InboundMessage(ChannelRef("discord", "thread-12907"), "view", "user-1",
                                      "/approve-plan", datetime.now(timezone.utc).isoformat(), language="it")
-            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report):
+            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), patch(
+                    "ai_evo_skills.conversation_service.preflight_plan_content", return_value=None):
                 result = service._handle_authorized(store, binding, message,
                                                     {"repository": "owner/repo", "assignees": ["alice"]},
                                                     identities, SimpleNamespace(developer_id="alice"))
@@ -140,7 +141,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             self.assertEqual(({"label": "Conferma approvazione", "command": "!approve-plan " + digest},),
                              result.actions)
             report["validation"]["status"] = "approved"
-            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report):
+            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), patch(
+                    "ai_evo_skills.conversation_service.preflight_plan_content", return_value=None):
                 approved = service._handle_authorized(store, binding, message,
                                                       {"repository": "owner/repo", "assignees": ["alice"]},
                                                       identities, SimpleNamespace(developer_id="alice"))
@@ -149,7 +151,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             report["plan"]["context"] = "da definire"
             report["plan"]["workspace_mode"] = "da definire"
             report["plan"]["base_branch"] = "da definire"
-            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report):
+            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), patch(
+                    "ai_evo_skills.conversation_service.preflight_plan_content", return_value=None):
                 incomplete = service._handle_authorized(store, binding, message,
                                                         {"repository": "owner/repo", "assignees": ["alice"]},
                                                         identities, SimpleNamespace(developer_id="alice"))
@@ -158,6 +161,59 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             self.assertIn("!revise-plan", incomplete.text)
             self.assertEqual("Piano #12907, tentativo 1: validazione approved.\n"
                              "Il piano è già validato.\nDettagli: !plan-info", approved.text)
+
+    def test_content_preflight_blocks_approval_buttons_and_explicit_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "issue-12907").mkdir()
+            store = IssueConversationStore(root, 12907)
+            store.initialize_owner("discord")
+            binding = IssueBinding(12907, root / "issue-12907", "discord", "thread-12907")
+            service = ConversationService(root, root / "identities.json",
+                                          ConversationConfig("chat", "supervise", "codex"), Mock(),
+                                          SimpleNamespace(project=root, bound_issue=lambda issue: {
+                                              "coordinator_root": str(root)}))
+            digest = "b" * 64
+            report = {"issue": 12907, "attempt": 1, "schema_version": 2,
+                      "plan_json_sha256": digest, "markdown_sha256": "a" * 64,
+                      "markdown": ("# Piano\n\n- Modalità workspace: `isolated`\n"
+                                   "- Branch base: `main`\n"),
+                      "plan": {"context": "php83", "execution_mode": "stacked",
+                               "workspace_mode": "isolated", "base_branch": "main"},
+                      "validation": {"status": "required", "message": "Approval needed"}}
+            blocked = {"issue": 12907, "status": "clarification-required",
+                       "reason": "source-conflict", "response": "Correggi le affermazioni sul branch base."}
+            sequence = 0
+            def send(command):
+                nonlocal sequence
+                sequence += 1
+                message = InboundMessage(ChannelRef("discord", "thread-12907"), str(sequence),
+                                         "user-1", command, datetime.now(timezone.utc).isoformat(),
+                                         language="it")
+                return service._handle_authorized(store, binding, message,
+                                                  {"repository": "owner/repo", "assignees": ["alice"]},
+                                                  Mock(), SimpleNamespace(developer_id="alice"))
+            with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), patch(
+                    "ai_evo_skills.conversation_service.project_handoff_skill",
+                    return_value=("local-script", "demo")), patch(
+                    "ai_evo_skills.conversation_service.preflight_plan_content",
+                    return_value=blocked), patch.object(service, "_plan_completion_required",
+                                                        return_value=False), patch(
+                    "ai_evo_skills.conversation_service.validate_plan") as approve:
+                toolbar = send("/approve-plan")
+                self.assertEqual((), toolbar.actions)
+                self.assertIn(blocked["response"], toolbar.text)
+                self.assertNotIn("!approve-plan " + digest, toolbar.text)
+                info = send("/plan-info")
+                self.assertEqual((), info.actions)
+                self.assertIn(blocked["response"], info.text)
+                self.assertNotIn("!approve-plan " + digest, info.text)
+                progress = send("/plan-progress")
+                self.assertEqual((), progress.actions)
+                self.assertIn(blocked["response"], progress.text)
+                with self.assertRaisesRegex(ConversationError, blocked["response"]):
+                    send("/approve-plan " + digest)
+                approve.assert_not_called()
 
     def test_approval_receipt_offers_run_and_plan_info(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -176,6 +232,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                      "/approve-plan " + "a" * 64,
                                      datetime.now(timezone.utc).isoformat(), language="it")
             with patch.object(service, "_plan_completion_required", return_value=False), patch(
+                    "ai_evo_skills.conversation_service.preflight_plan_content", return_value=None), patch(
                     "ai_evo_skills.conversation_service.validate_plan",
                     return_value={"already_approved": False}):
                 result = service._handle_authorized(store, binding, message,
@@ -188,6 +245,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                           language="it")
             receipt = {"attempt": 1, "plan_sha256": digest, "already_approved": False}
             with patch.object(service, "_plan_completion_required", return_value=False), patch(
+                    "ai_evo_skills.conversation_service.preflight_plan_content", return_value=None), patch(
                     "ai_evo_skills.conversation_service.validate_plan", return_value=receipt):
                 confirmed = service._handle_authorized(store, binding, confirmation,
                                                        {"repository": "owner/repo", "assignees": ["alice"]},
@@ -404,6 +462,9 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                      "response": "Conferma il branch base."}
             with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), patch(
                     "ai_evo_skills.conversation_service.revision_choices", return_value=choices), patch(
+                    "ai_evo_skills.conversation_service.prepare_plan_revision_base",
+                    return_value={"issue": 12907, "status": "ready", "base_branch": "main",
+                                  "base_oid": "c" * 40}), patch(
                     "ai_evo_skills.conversation_service.project_handoff_skill",
                     side_effect=lambda project, role: (("cmd", "base-command") if role == "issue_base_record" else
                                                        ("recipe", "revision-recipe"))), patch(
@@ -413,11 +474,10 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                                     Mock(), SimpleNamespace(developer_id="alice"))
             self.assertEqual("input_request", result.kind)
             self.assertIn("Conferma il branch base.", result.text)
-            self.assertIn("Le scelte restano in bozza", result.text)
             self.assertEqual({"workspace_mode": "isolated", "base_branch": "main"},
                              store.plan_revision_draft(digest))
             preflight.assert_called_once_with(root, root, 12907, digest,
-                                              {"workspace_mode": "isolated", "base_branch": "main"})
+                                              {"base_branch": "main"})
             agent.invoke_skill.assert_not_called()
 
     def test_discord_buttons_show_values_and_confirm_selected_branch(self):
@@ -453,7 +513,11 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                                   identities, SimpleNamespace(developer_id="alice"))
             with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), patch(
                     "ai_evo_skills.conversation_service.revision_choices", return_value=choices), patch(
+                    "ai_evo_skills.conversation_service.prepare_plan_revision_base",
+                    side_effect=lambda project, coordinator, issue, sha, branch: {
+                        "issue": issue, "status": "ready", "base_branch": branch, "base_oid": "c" * 40}), patch(
                     "ai_evo_skills.conversation_service.preflight_plan_revision", return_value=None), patch(
+                    "ai_evo_skills.conversation_service.apply_plan_revision", return_value=None), patch(
                     "ai_evo_skills.conversation_service.project_handoff_skill",
                     side_effect=lambda project, role: (("cmd", "demo-cmd-record-issue-base")
                                                       if role == "issue_base_record" else
@@ -502,7 +566,7 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 english_draft = send("/revise-plan", 102, language="en")
                 self.assertIn("Selected choices are still a draft", english_draft.text)
                 self.assertIn("selected: feature/foo", english_draft.text)
-                self.assertEqual("Confirm choices", english_draft.actions[-1]["label"])
+                self.assertNotIn("Confirm choices", [action["label"] for action in english_draft.actions])
                 context_page = send("/revise-plan choices workspace_mode 1", 5)
                 picked_context = send(context_page.actions[0]["command"].replace("!", "/", 1), 6)
                 self.assertIn("workspace_mode: current", picked_context.text)
@@ -514,6 +578,8 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                 # A legacy plan can fill its missing context from the bound checkout during planning.
                 report["markdown"] = "# Piano legacy\n\nModalità: single.\n"
                 report["plan"]["context"] = "da definire"
+                report["plan"]["workspace_mode"] = "isolated"
+                report["plan"]["base_branch"] = "feature/foo"
                 service.contexts.bound_issue = lambda issue: {"coordinator_root": str(root), "context_id": "php83"}
                 store.select_plan_revision_value(digest, "workspace_mode", "isolated")
                 menu = send("/revise-plan", 8)

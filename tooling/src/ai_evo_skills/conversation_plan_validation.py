@@ -21,7 +21,8 @@ SCRIPT = re.compile(r"scripts/[A-Za-z0-9_.-]+\Z")
 def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     """Resolve a configured local script in the bound coordinator checkout."""
     if role not in {"plan_validation", "implementation_plan", "plan_revision_choices",
-                    "plan_revision_preflight", "plan_revision_base", "plan_revision_apply"}:
+                    "plan_revision_preflight", "plan_revision_base", "plan_revision_apply",
+                    "plan_content_preflight"}:
         raise ConversationError("unknown local handoff")
     index = project / ".ai-evo-prj/skills/config/conversations.yaml"
     try:
@@ -125,6 +126,36 @@ def revision_choices(project: Path, coordinator: Path, issue: int) -> dict[str, 
                    for options in choices.values())):
         raise ConversationError("plan revision choices have an invalid schema")
     return choices
+
+
+def preflight_plan_content(project: Path, coordinator: Path, issue: int,
+                           markdown_digest: str = "", plan_json_digest: str = "") -> dict[str, Any] | None:
+    """Ask a project-owned helper whether the current plan content can be approved."""
+    try:
+        script = local_handoff_script(project, coordinator, "plan_content_preflight")
+    except ConversationError as exc:
+        if str(exc) == "project handoff is not configured: plan_content_preflight":
+            return None
+        raise
+    if not markdown_digest or not plan_json_digest:
+        report = report_plan(project, coordinator, issue)
+        markdown_digest = report.get("markdown_sha256", "")
+        plan_json_digest = report.get("plan_json_sha256", "")
+    if not SHA.fullmatch(markdown_digest) or not SHA.fullmatch(plan_json_digest):
+        raise ConversationError("invalid plan content preflight request")
+    result = _call(script, coordinator, ["check", "--issue", str(issue),
+                                        "--expected-sha256", markdown_digest,
+                                        "--plan-json-sha256", plan_json_digest])
+    status = result.get("status")
+    if (result.get("issue") != issue or status not in {"ready", "clarification-required"}
+            or status == "ready" and (
+                result.get("markdown_sha256") != markdown_digest
+                or result.get("plan_json_sha256") != plan_json_digest)
+            or status == "clarification-required" and (
+                not isinstance(result.get("reason"), str) or not result["reason"]
+                or not isinstance(result.get("response"), str) or not result["response"])):
+        raise ConversationError("plan content preflight returned an invalid schema")
+    return result
 
 
 def preflight_plan_revision(project: Path, coordinator: Path, issue: int, digest: str,

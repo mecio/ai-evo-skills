@@ -9,7 +9,8 @@ from unittest.mock import Mock, patch
 
 from ai_evo_skills.conversation_models import ConversationError
 from ai_evo_skills.conversation_plan_validation import (inspect_plan_validation, plan_validation_script,
-                                                        report_plan, validate_plan, preflight_plan_revision)
+                                                        report_plan, validate_plan, preflight_plan_revision,
+                                                        preflight_plan_content)
 from ai_evo_skills.conversation_progress import current_plan_validation
 
 
@@ -82,6 +83,47 @@ class ConversationPlanValidationTest(unittest.TestCase):
                 self.project, self.project, 42, HASH, {"base_branch": "main"}))
         self.assertEqual(["check", "--issue", "42", "--expected-sha256", HASH,
                           "--base-branch", "main"], run.call_args.args[0][1:])
+
+    def test_content_preflight_checks_both_digests_and_project_response(self) -> None:
+        config = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        config.write_text(config.read_text() +
+                          "  plan_content_preflight: {kind: local-script, "
+                          "path: scripts/demo-plan-validation, protocol: 1}\n")
+        json_digest = "d" * 64
+        ready = {"issue": 42, "status": "ready", "markdown_sha256": HASH,
+                 "plan_json_sha256": json_digest}
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(ready))) as run:
+            self.assertEqual(ready, preflight_plan_content(
+                self.project, self.project, 42, HASH, json_digest))
+        self.assertEqual(["check", "--issue", "42", "--expected-sha256", HASH,
+                          "--plan-json-sha256", json_digest], run.call_args.args[0][1:])
+        wrong = {**ready, "plan_json_sha256": "e" * 64}
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(wrong))):
+            with self.assertRaisesRegex(ConversationError, "invalid schema"):
+                preflight_plan_content(self.project, self.project, 42, HASH, json_digest)
+        blocked = {"issue": 42, "status": "clarification-required", "reason": "source-conflict",
+                   "response": "Correct the plan and validate its new digest."}
+        with patch("ai_evo_skills.conversation_plan_validation.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(blocked))):
+            self.assertEqual(blocked, preflight_plan_content(
+                self.project, self.project, 42, HASH, json_digest))
+
+    def test_content_preflight_invokes_configured_project_script(self) -> None:
+        config = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        config.write_text(config.read_text() +
+                          "  plan_content_preflight: {kind: local-script, "
+                          "path: scripts/demo-plan-validation, protocol: 1}\n")
+        self.script.write_text("#!/usr/bin/env python3\n"
+                               "import json, sys\n"
+                               "args = sys.argv[1:]\n"
+                               "assert args[:4] == ['check', '--issue', '42', '--expected-sha256']\n"
+                               "assert args[5] == '--plan-json-sha256'\n"
+                               "print(json.dumps({'issue': 42, 'status': 'ready', "
+                               "'markdown_sha256': args[4], 'plan_json_sha256': args[6]}))\n")
+        result = preflight_plan_content(self.project, self.project, 42, HASH, "d" * 64)
+        self.assertEqual("ready", result["status"])
 
     def test_progress_uses_verified_issue_context_and_drops_unavailable_validation(self) -> None:
         contexts = Mock(project=self.project)
