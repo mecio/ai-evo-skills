@@ -92,6 +92,8 @@ class CodexCapabilityBrokerTest(unittest.TestCase):
                     "git.remote-write", '{"issue":42}').stdout.strip())
                 self.assertEqual("pr-create", request(
                     "github.remote-write", "pr-create", '{"issue":42}').stdout.strip())
+                self.assertEqual("pr-stack-link", request(
+                    "github.remote-write", "pr-stack-link", '{"issue":42}').stdout.strip())
                 self.assertEqual(2, request("github.remote-write", "pr-create", '{"issue":43}').returncode)
                 self.assertEqual(2, request("github.remote-write", "pr-delete", '{"issue":42}').returncode)
 

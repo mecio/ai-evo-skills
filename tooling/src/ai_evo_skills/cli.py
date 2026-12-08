@@ -1071,7 +1071,7 @@ def command_application(
                 if name == "github.remote-write" and mapping.get("enforcement") != "broker":
                     policy_instructions.append(
                         "Use .ai-evo/bin/ai-evo-capability github.remote-write "
-                        "pr-create|pr-update|pr-draft JSON for each guarded PR effect.")
+                        "pr-create|pr-update|pr-draft|pr-stack-link JSON for each guarded PR effect.")
                 else:
                     policy_instructions.extend(mapping.get("instructions", []))
             else:
@@ -3362,7 +3362,7 @@ def parser() -> argparse.ArgumentParser:
         if action != "status":
             item.add_argument("--attempt", required=True)
             item.add_argument("--effect", required=True,
-                              choices=("push_branch", "pr_create", "pr_update", "pr_draft",
+                              choices=("push_branch", "pr_create", "pr_update", "pr_draft", "pr_stack_link",
                                        "issue_label", "issue_create_child", "issue_link_child",
                                        "issue_implementation_plan"))
             item.add_argument("--target", required=True)

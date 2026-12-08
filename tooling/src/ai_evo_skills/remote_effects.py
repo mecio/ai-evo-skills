@@ -16,7 +16,7 @@ from .conversation_store import IssueConversationStore, _private_directory, _rea
 
 
 EFFECTS = frozenset({
-    "push_branch", "pr_create", "pr_update", "pr_draft",
+    "push_branch", "pr_create", "pr_update", "pr_draft", "pr_stack_link",
     "issue_label", "issue_create_child", "issue_link_child",
     "issue_implementation_plan",
 })
@@ -25,12 +25,14 @@ VERSION = re.compile(r"[0-9a-f]{64}\Z")
 PUSH_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:refs/heads/[A-Za-z0-9_./#-]+\Z")
 PR_EXISTING_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:pr/[1-9][0-9]*\Z")
 PR_CREATE_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:pr/head/[A-Za-z0-9_./#-]+/base/[A-Za-z0-9_./#-]+\Z")
+PR_STACK_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:stack/issue/[1-9][0-9]*\Z")
 ISSUE_LABEL_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/labels/epic\Z")
 ISSUE_CREATE_CHILD_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/children/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 ISSUE_LINK_CHILD_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/sub_issue/[1-9][0-9]*\Z")
 ISSUE_IMPLEMENTATION_PLAN_TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:issue/([1-9][0-9]*)/implementation-plan\Z")
 TARGETS = {"push_branch": PUSH_TARGET, "pr_create": PR_CREATE_TARGET,
            "pr_update": PR_EXISTING_TARGET, "pr_draft": PR_EXISTING_TARGET,
+           "pr_stack_link": PR_STACK_TARGET,
            "issue_label": ISSUE_LABEL_TARGET, "issue_create_child": ISSUE_CREATE_CHILD_TARGET,
            "issue_link_child": ISSUE_LINK_CHILD_TARGET,
            "issue_implementation_plan": ISSUE_IMPLEMENTATION_PLAN_TARGET}
@@ -76,7 +78,7 @@ class RemoteEffectGate:
                 or not TARGETS[effect].fullmatch(target)
                 or ".." in target or "//" in target):
             raise ConversationError("invalid remote effect coordinates")
-        if effect in {"issue_label", "issue_create_child", "issue_link_child",
+        if effect in {"pr_stack_link", "issue_label", "issue_create_child", "issue_link_child",
                       "issue_implementation_plan"}:
             match = TARGETS[effect].fullmatch(target)
             if match is None or int(match.group(1)) != self.issue:

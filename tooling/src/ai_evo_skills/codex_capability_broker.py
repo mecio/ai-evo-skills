@@ -146,7 +146,7 @@ class CodexCapabilityBroker:
             if name in {"git.remote-write", "github.remote-write"}:
                 if operation == "pr-effect":
                     if len(arguments) != 2 or arguments[0] not in {
-                            "pr-create", "pr-update", "pr-draft"}:
+                            "pr-create", "pr-update", "pr-draft", "pr-stack-link"}:
                         return self._error("PR effect must use a declared guarded operation")
                     operation, arguments = arguments[0], arguments[1:]
                 if len(arguments) != 1:

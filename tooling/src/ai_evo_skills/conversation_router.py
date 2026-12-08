@@ -153,6 +153,7 @@ def explicit_remote_confirmation(text: str, pending: dict) -> bool:
         "pr_draft": (r"\b(?:bozza|draft)\s+(?:(?:della|la)\s+)?(?:pr|pull\s+request)\b"
                      r"|\b(?:pr|pull\s+request)\s+(?:in\s+)?draft\b"
                      r"|\bconversione\s+in\s+draft\s+(?:della\s+)?(?:pr|pull\s+request)\b"),
+        "pr_stack_link": r"\b(?:collegamento|collegare|collega|link)\b.*\b(?:stack|pr|pull\s+request)\b",
     }
     return bool(re.search(patterns.get(effect, r"(?!)"), normalized))
 
