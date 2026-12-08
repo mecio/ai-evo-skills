@@ -1,4 +1,5 @@
 import json
+import hashlib
 import asyncio
 import os
 import tempfile
@@ -221,6 +222,7 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("🟡 #42 · attivo (run-001) · 14% · progettazione · PID non attivo", self.send("/overview").text)
 
     def test_overview_colors_other_saved_states_and_inconsistent_records(self):
+        write_progression(self.root)
         for issue_number, status in ((1, "released"), (2, "completed"), (3, "interrupted")):
             issue = self.root / f"issue-{issue_number}"
             run = issue / "supervisor/runs/run-001"
@@ -248,6 +250,50 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("🟢 #2 · completed (run-001)", overview)
         self.assertIn("🔴 #3 · interrupted (run-001)", overview)
         self.assertIn("🔴 #4 · inconsistent records", overview)
+
+    def test_overview_shows_submitted_workflow_after_released_run(self):
+        write_progression(self.root)
+        issue = self.root / "issue-42"
+        run = issue / "supervisor/runs/run-007"
+        run.mkdir(parents=True)
+        (issue / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "acme/repo"}))
+        state_path = issue / "supervisor/state.json"
+        state = {"schema_version": 1, "issue": 42, "current_assignment": "run-007",
+                 "status": "released", "profile": "supervised-draft-prs",
+                 "updated_at": "2026-12-08T12:01:38Z"}
+        state_path.write_text(json.dumps(state))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-007",
+            "status": "released", "profile": "supervised-draft-prs"}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-007", "status": "released"}))
+        attempt = issue / "attempt-01"
+        for stage, name in ((2, "analyze"), (3, "breakdown"), (4, "implement"),
+                            (5, "review"), (7, "push"), (8, "submit")):
+            directory = attempt / f"{stage:02d}-{name}-attempt-01"
+            directory.mkdir(parents=True)
+            session_name = f"issue-42/attempt-01/{directory.name}"
+            entries = [{"complete": True, "outcome": "succeeded"}]
+            if stage == 8:
+                output = json.dumps({"status": "submitted", "pull_requests": [
+                    {"number": 12956, "draft": True, "verified": True}]})
+                filename = "001-submit.json"
+                entries[0].update(file=filename, output_sha256=hashlib.sha256(output.encode()).hexdigest())
+                (directory / filename).write_text(json.dumps({
+                    "schema_version": 1, "complete": True, "outcome": "succeeded", "output": output}))
+            (directory / "session.json").write_text(json.dumps({
+                "schema_version": 1, "session_name": session_name, "status": "completed",
+                "updated_at": "2026-12-08T16:33:23Z", "entries": entries}))
+            if stage == 3:
+                (directory / "issue-42-breakdown.json").write_text(json.dumps({
+                    "schema_version": 1, "mode": "single"}))
+
+        overview = self.send("/overview").text
+        self.assertIn("🟢 #42 · workflow completed (run-007 released) · 100%", overview)
+        state["updated_at"] = "2026-12-09T00:00:00Z"
+        state_path.write_text(json.dumps(state))
+        self.assertIn("🟣 #42 · paused (run-007) · 100%", self.send("/overview").text)
 
     def test_assigned_issue_list_reports_remote_failure(self):
         with patch("ai_evo_skills.project_conversation.subprocess.run") as run:

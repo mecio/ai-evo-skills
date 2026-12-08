@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from pathlib import Path
 
 from .conversation_activity_status import (_label, _small_object, completed_recipe_after_release,
@@ -211,6 +212,16 @@ def station_progress(issue_root: Path, issue: int, language: str,
     attempt = attempts[-1]
     completed: set[str] = set()
     mode_values: dict[str, dict] = {}
+    completed_at: dict[str, datetime] = {}
+    def timestamp(value: object) -> datetime | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo is not None else None
+        except ValueError:
+            return None
+
     def completed_session(entry: Path, expected_name: str) -> bool:
         session = _small_object(entry / "session.json")
         entries = session.get("entries") if session else None
@@ -234,6 +245,10 @@ def station_progress(issue_root: Path, issue: int, language: str,
             if completed_session(entry, f"issue-{issue}/{attempt.name}/{entry.name}"):
                 completed.add(stage)
                 mode_values[stage] = {"session": entry}
+                session = _small_object(entry / "session.json")
+                updated_at = timestamp(session.get("updated_at") if session else None)
+                if updated_at is not None and (stage not in completed_at or updated_at > completed_at[stage]):
+                    completed_at[stage] = updated_at
         layer_root = attempt / "layers"
         if layer_root.is_dir() and not layer_root.is_symlink():
             for station in stations:
@@ -281,10 +296,16 @@ def station_progress(issue_root: Path, issue: int, language: str,
             if event.get("type") == "decision" and isinstance(event.get("decision"), dict):
                 recipe = event["decision"].get("recipe")
             if isinstance(recipe, str) and recipe in recipe_stations:
-                current = recipe_stations[recipe]
-                current_recipe = recipe
-                if event.get("type") != "recipe-result" or event.get("status") != "succeeded":
-                    completed = {stage for stage in completed if order[stage] < order[current]}
+                candidate = recipe_stations[recipe]
+                decision_at = timestamp(receipt.get("recorded_at"))
+                superseded = decision_at is not None and any(
+                    order[stage] >= order[candidate] and updated_at > decision_at
+                    for stage, updated_at in completed_at.items())
+                if not superseded:
+                    current = candidate
+                    current_recipe = recipe
+                    if event.get("type") != "recipe-result" or event.get("status") != "succeeded":
+                        completed = {stage for stage in completed if order[stage] < order[current]}
                 break
     skipped: set[str] = set()
     for station in stations:

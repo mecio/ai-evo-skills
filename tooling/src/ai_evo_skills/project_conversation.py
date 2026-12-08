@@ -1,6 +1,8 @@
 """Project discussion, independent of numbered issue worklogs and supervisors."""
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
+import hashlib
 import json
 import os
 import re
@@ -116,6 +118,61 @@ def _assigned_issues(repository: str, login: str, italian: bool,
     return "\n".join(lines)
 
 
+def _submitted_after_released_run(issue_root: Path, issue: int, state: dict) -> bool:
+    """Recognize a durable draft submit newer than the released assignment."""
+    if state.get("status") != "released" or state.get("profile") != "supervised-draft-prs":
+        return False
+    try:
+        released_at = datetime.fromisoformat(state["updated_at"].replace("Z", "+00:00"))
+        attempts = sorted((path for path in issue_root.iterdir()
+                           if path.is_dir() and not path.is_symlink()
+                           and re.fullmatch(r"attempt-[0-9]{2,}", path.name)),
+                          key=lambda path: int(path.name[8:]))
+    except (OSError, KeyError, AttributeError, ValueError):
+        return False
+    if not attempts or released_at.tzinfo is None:
+        return False
+    attempt = attempts[-1]
+    try:
+        sessions = (path for path in attempt.iterdir() if path.is_dir() and not path.is_symlink()
+                    and re.fullmatch(r"08-submit-attempt-[0-9]{2,}", path.name))
+        for path in sessions:
+            name = f"issue-{issue}/{attempt.name}/{path.name}"
+            session = _small_object(path / "session.json")
+            if (not session or session.get("schema_version") != 1
+                    or session.get("session_name") != name or session.get("status") != "completed"):
+                continue
+            try:
+                completed_at = datetime.fromisoformat(session["updated_at"].replace("Z", "+00:00"))
+            except (KeyError, AttributeError, ValueError):
+                continue
+            if completed_at.tzinfo is None or completed_at <= released_at:
+                continue
+            entries = session.get("entries")
+            final = entries[-1] if isinstance(entries, list) and entries else None
+            filename = final.get("file") if isinstance(final, dict) else None
+            if (not isinstance(final, dict) or final.get("complete") is not True
+                    or final.get("outcome") != "succeeded" or not isinstance(filename, str)
+                    or re.fullmatch(r"[A-Za-z0-9._-]+\.json", filename) is None):
+                continue
+            record = _small_object(path / filename)
+            output = record.get("output") if record else None
+            if (not record or record.get("schema_version") != 1 or record.get("complete") is not True
+                    or record.get("outcome") != "succeeded" or not isinstance(output, str)
+                    or hashlib.sha256(output.encode()).hexdigest() != final.get("output_sha256")):
+                continue
+            payload = json.loads(output)
+            prs = payload.get("pull_requests") if isinstance(payload, dict) else None
+            if (isinstance(payload, dict) and payload.get("status") == "submitted"
+                    and isinstance(prs, list) and prs
+                    and all(isinstance(pr, dict) and pr.get("draft") is True
+                            and pr.get("verified") is True for pr in prs)):
+                return True
+    except (OSError, ValueError, UnicodeError):
+        return False
+    return False
+
+
 def _project_activities(root: Path, repository: str, italian: bool, contexts=None) -> str:
     """Summarize file state and live turn processes for every local project issue."""
     rows = []
@@ -155,13 +212,25 @@ def _project_activities(root: Path, repository: str, italian: bool, contexts=Non
                     and assignment.get("status") == candidate
                     and run.get("assignment_id") == run_id and run.get("status") == candidate):
                 status = candidate
+        progress = station_progress(issue_root, issue, "it" if italian else "en",
+                                    current_plan_validation(contexts, issue),
+                                    contexts.project if contexts is not None else root.parent)
+        percent = re.search(r"\((\d+)%\)", progress)
+        progress_label = percent.group(1) + "%" if percent else "—"
+        area = re.search(r"(?m)^Macro(?: area|area): (.+)$", progress)
+        area_label = f" · {area.group(1)}" if area else ""
+        submitted = (status == "released" and progress_label == "100%" and state is not None
+                     and _submitted_after_released_run(issue_root, issue, state))
         labels = ({"active": "attivo", "interrupted": "interrotto", "released": "in pausa",
                    "completed": "completato"} if italian else
                   {"active": "active", "interrupted": "interrupted", "released": "paused",
                    "completed": "completed"})
         file_status = labels.get(status, ("record incoerenti" if italian else "inconsistent records")
                                  if state else ("nessun run" if italian else "no run"))
-        if status and run_id:
+        if submitted:
+            file_status = (f"workflow completato ({run_id} rilasciato)" if italian else
+                           f"workflow completed ({run_id} released)")
+        elif status and run_id:
             file_status += f" ({run_id})"
         if process.startswith("active:"):
             pid_status = ("attivo" if italian else "active") + f" (PID {process.partition(':')[2]})"
@@ -170,14 +239,7 @@ def _project_activities(root: Path, repository: str, italian: bool, contexts=Non
                            "not-live": "PID non attivo"} if italian else
                           {"none": "no PID recorded", "unverified": "PID unverified",
                            "not-live": "PID not active"})[process]
-        progress = station_progress(issue_root, issue, "it" if italian else "en",
-                                    current_plan_validation(contexts, issue),
-                                    contexts.project if contexts is not None else root.parent)
-        percent = re.search(r"\((\d+)%\)", progress)
-        progress_label = percent.group(1) + "%" if percent else "—"
-        area = re.search(r"(?m)^Macro(?: area|area): (.+)$", progress)
-        area_label = f" · {area.group(1)}" if area else ""
-        status_icon = ({"active": "🟡", "interrupted": "🔴", "released": "🟣",
+        status_icon = ("🟢" if submitted else {"active": "🟡", "interrupted": "🔴", "released": "🟣",
                         "completed": "🟢"}.get(status)
                        or ("🔴" if state else "⚪"))
         rows.append((issue, f"{status_icon} #{issue} · {file_status} · {progress_label}{area_label} · {pid_status}"))

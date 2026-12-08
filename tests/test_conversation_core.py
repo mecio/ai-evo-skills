@@ -783,6 +783,62 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertIn("01·", progress)
         self.assertIn("08✓", progress)
 
+    def test_station_progress_ignores_released_decision_superseded_by_checkpoints(self) -> None:
+        write_progression(self.root)
+        issue = self.root / "issue-42"
+        run = issue / "supervisor/runs/run-001"
+        run.mkdir(parents=True)
+        (issue / "supervisor/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "current_assignment": "run-001",
+            "status": "released", "profile": "supervised-draft-prs"}))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-001",
+            "status": "released", "profile": "supervised-draft-prs"}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-001", "status": "released", "events": 1}))
+        event_path = run / "001-event.json"
+        event = {"schema_version": 1, "recorded_at": "2026-12-07T23:35:51Z",
+                 "event": {"type": "decision", "decision": {"recipe": "demo-recipe-04-implement-github-issue"}}}
+        event_path.write_text(json.dumps(event))
+        attempt = issue / "attempt-01"
+        for stage, name in ((2, "analyze"), (3, "breakdown"), (4, "implement"),
+                            (5, "review"), (7, "push"), (8, "submit")):
+            session = attempt / f"{stage:02d}-{name}-attempt-01"
+            session.mkdir(parents=True)
+            (session / "session.json").write_text(json.dumps({
+                "schema_version": 1, "session_name": f"issue-42/attempt-01/{session.name}",
+                "status": "completed", "updated_at": "2026-12-08T16:33:23Z",
+                "entries": [{"complete": True, "outcome": "succeeded"}]}))
+            if stage == 3:
+                (session / "issue-42-breakdown.json").write_text(json.dumps({
+                    "schema_version": 1, "mode": "single"}))
+        activity = issue / "activity"
+        activity.mkdir()
+        (activity / "current.json").write_text(json.dumps({
+            "issue": 42, "recipe": "demo-recipe-04-implement-github-issue",
+            "session": "issue-42/attempt-01/04-implement-attempt-01"}))
+        session_name = "issue-42/attempt-01/04-implement-attempt-01"
+        receipt_root = activity / "recipe-progress"
+        receipt_root.mkdir()
+        (receipt_root / f"{hashlib.sha256(session_name.encode()).hexdigest()}.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "session": session_name,
+            "recipe": "demo-recipe-04-implement-github-issue", "plan_sha256": "a" * 64,
+            "results_count": 2, "status": "ready", "completed_steps": 2, "total_steps": 8,
+            "completed_weight": 3, "total_weight": 20,
+            "current_command": "enabu-cmd-implement-github-issue"}))
+
+        progress = station_progress(issue, 42, "it", project=self.root)
+        self.assertIn("[██████] 6/6 (100%)", progress)
+        self.assertIn("08✓", progress)
+        self.assertNotIn("Stazione 04:", progress)
+
+        event["recorded_at"] = "2026-12-09T00:00:00Z"
+        event_path.write_text(json.dumps(event))
+        progress = station_progress(issue, 42, "it", project=self.root)
+        self.assertIn("04▶", progress)
+        self.assertNotIn("08✓", progress)
+        self.assertIn("Stazione 04: 15% (2/8 step, 6 rimanenti)", progress)
+
     def test_workflow_status_explains_interrupted_supervisor_and_timeout(self) -> None:
         issue_root = self.root / "issue-42"
         activity = issue_root / "activity/events.jsonl"
