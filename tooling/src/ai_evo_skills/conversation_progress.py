@@ -292,9 +292,15 @@ def station_progress(issue_root: Path, issue: int, language: str,
             event = receipt.get("event") if receipt and receipt.get("schema_version") == 1 else None
             if not isinstance(event, dict):
                 continue
+            if not isinstance(event.get("type"), str) and isinstance(event.get("event"), dict):
+                event = event["event"]
             recipe = event.get("recipe")
             if event.get("type") == "decision" and isinstance(event.get("decision"), dict):
                 recipe = event["decision"].get("recipe")
+            elif event.get("type") == "next-phase-resolved" and isinstance(event.get("event"), dict):
+                decision = event["event"].get("decision")
+                if isinstance(decision, dict):
+                    recipe = decision.get("recipe")
             if isinstance(recipe, str) and recipe in recipe_stations:
                 candidate = recipe_stations[recipe]
                 decision_at = timestamp(receipt.get("recorded_at"))
@@ -391,8 +397,8 @@ def station_progress(issue_root: Path, issue: int, language: str,
     line += f"\n[{bar}] {done}/{width} ({percent}%)"
     line += step_line
     line += "\n" + "  ".join(labels)
-    line += "\n" + ("✓ completed · skipped ▶ current ○ pending. Station count plus 1 point for a validated current plan; not a time estimate."
-                    if english else "✓ completata · saltata ▶ corrente ○ da fare. Conteggio delle stazioni più 1 punto per il piano corrente validato; non stima del tempo.")
+    line += "\n" + ("✓ completed · skipped ▶ current ○ pending. Progress counts completed stations and available current recipe progress, plus 1 point for a validated plan; not a time estimate."
+                    if english else "✓ completata · saltata ▶ corrente ○ da fare. La percentuale conta le stazioni concluse e l'avanzamento disponibile della recipe corrente, più 1 punto per il piano validato; non stima del tempo.")
     final = completed_supervisor_summary(issue_root.parent, issue)
     if final is not None:
         summary = final["summary"]

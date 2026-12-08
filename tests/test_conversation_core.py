@@ -783,6 +783,43 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertIn("01·", progress)
         self.assertIn("08✓", progress)
 
+    def test_station_progress_counts_active_recipe_from_nested_supervisor_decision(self) -> None:
+        write_progression(self.root)
+        issue = self.root / "issue-42"
+        run = issue / "supervisor/runs/run-001"
+        run.mkdir(parents=True)
+        (issue / "supervisor/state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "current_assignment": "run-001",
+            "status": "active", "profile": "supervised-draft-prs"}))
+        (run / "assignment.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "assignment_id": "run-001",
+            "status": "active", "profile": "supervised-draft-prs"}))
+        (run / "run.json").write_text(json.dumps({
+            "schema_version": 1, "assignment_id": "run-001", "status": "active", "events": 1}))
+        (run / "001-event.json").write_text(json.dumps({
+            "schema_version": 1, "event": {"event": {"type": "next-phase-resolved", "event": {
+                "decision": {"recipe": "demo-recipe-03-station"}}}}}))
+        attempt = issue / "attempt-01"
+        analysis = attempt / "02-analyze-attempt-01"
+        analysis.mkdir(parents=True)
+        (analysis / "session.json").write_text(json.dumps({
+            "schema_version": 1, "session_name": "issue-42/attempt-01/02-analyze-attempt-01",
+            "status": "completed", "entries": [{"complete": True, "outcome": "succeeded"}]}))
+        session = "issue-42/attempt-01/03-breakdown-attempt-01"
+        activity = issue / "activity"
+        progress = activity / "recipe-progress"
+        progress.mkdir(parents=True)
+        (activity / "current.json").write_text(json.dumps({
+            "issue": 42, "recipe": "demo-recipe-03-station", "session": session}))
+        (progress / f"{hashlib.sha256(session.encode()).hexdigest()}.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "session": session,
+            "recipe": "demo-recipe-03-station", "plan_sha256": "a" * 64,
+            "results_count": 3, "status": "ready", "completed_steps": 3, "total_steps": 6,
+            "completed_weight": 8, "total_weight": 13, "current_command": "record-plan"}))
+        result = station_progress(issue, 42, "it", project=self.root)
+        self.assertIn("[█░░░░░░] 1/7 (23%)", result)
+        self.assertIn("Stazione 03: 62% (3/6 step, 3 rimanenti)", result)
+
     def test_station_progress_ignores_released_decision_superseded_by_checkpoints(self) -> None:
         write_progression(self.root)
         issue = self.root / "issue-42"

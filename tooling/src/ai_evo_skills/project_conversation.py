@@ -253,8 +253,8 @@ def _project_activities(root: Path, repository: str, italian: bool, contexts=Non
     if len(rows) > 50:
         lines.append(f"... {len(rows) - 50} altre issue." if italian else
                      f"... {len(rows) - 50} more issues.")
-    lines.append("La percentuale conta le stazioni completate e aggiunge 1 punto se il piano corrente è validato; — indica che manca un obiettivo calcolabile."
-                 if italian else "Progress counts completed stations and adds 1 point for a validated current plan; — means no calculable goal is recorded.")
+    lines.append("La percentuale conta le stazioni concluse e l'avanzamento disponibile della recipe corrente, più 1 punto per il piano validato; — indica che manca un obiettivo calcolabile."
+                 if italian else "Progress counts completed stations and available current recipe progress, plus 1 point for a validated plan; — means no calculable goal is recorded.")
     return "\n".join(lines)
 
 
