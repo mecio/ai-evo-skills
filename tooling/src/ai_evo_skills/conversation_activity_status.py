@@ -26,6 +26,47 @@ def _small_object(path: Path) -> dict | None:
         return None
 
 
+def completed_supervisor_summary(root: Path, issue: int) -> dict | None:
+    """Use only the current completed run's verified final summary."""
+    issue_root = root / f"issue-{issue}"
+    supervisor = issue_root / "supervisor"
+    if issue_root.is_symlink() or supervisor.is_symlink() or (supervisor / "runs").is_symlink():
+        return None
+    state = _small_object(supervisor / "state.json")
+    run_id = state.get("current_assignment") if state else None
+    if (not state or state.get("schema_version") != 1 or state.get("issue") != issue
+            or state.get("status") != "completed" or not isinstance(run_id, str)
+            or re.fullmatch(r"run-[0-9]{3,}", run_id) is None):
+        return None
+    run_root = supervisor / "runs" / run_id
+    if run_root.is_symlink():
+        return None
+    assignment = _small_object(run_root / "assignment.json")
+    run = _small_object(run_root / "run.json")
+    summary = _small_object(run_root / "final-summary.json")
+    if (not assignment or not run or not summary
+            or assignment.get("schema_version") != 1 or assignment.get("issue") != issue
+            or assignment.get("assignment_id") != run_id or assignment.get("status") != "completed"
+            or assignment.get("profile") != state.get("profile")
+            or run.get("schema_version") != 1 or run.get("assignment_id") != run_id
+            or run.get("status") != "completed" or run.get("final_summary") != "final-summary.json"
+            or summary.get("schema_version") != 1 or summary.get("issue") != issue
+            or summary.get("profile") != state.get("profile")
+            or assignment.get("outcome") != summary.get("status")
+            or summary.get("status") not in {"completed-local", "completed-branch-only", "completed-draft-prs"}
+            or summary.get("missing_requirements") != [] or summary.get("policy_violations") != []
+            or summary.get("open_decisions") != []):
+        return None
+    if summary["status"] == "completed-draft-prs":
+        prs = summary.get("pull_requests")
+        if not isinstance(prs, list) or not prs:
+            return None
+        if len(prs) >= 2 and (type(summary.get("github_stack_number")) is not int
+                              or summary.get("evidence", {}).get("github-stack-linked") is not True):
+            return None
+    return {"run_id": run_id, "summary": summary}
+
+
 def completed_recipe_after_release(issue_root: Path, issue: int) -> dict | None:
     """Find a completed, durable recipe newer than the released supervisor run."""
     supervisor = issue_root / "supervisor"
@@ -178,6 +219,20 @@ def unfinished_activity(root: Path, issue: int) -> bool:
 def workflow_status(root: Path, issue: int, language: str) -> str:
     """Describe recorded workflow activity without inferring process liveness."""
     english = language == "en"
+    completed = completed_supervisor_summary(root, issue)
+    if completed is not None:
+        summary = completed["summary"]
+        run_id = completed["run_id"]
+        result = (f"- 🟢 Workflow: {summary['status']}; {run_id} completed."
+                  if english else f"- 🟢 Workflow: {summary['status']}; {run_id} completato.")
+        stack_number = summary.get("github_stack_number")
+        if type(stack_number) is int:
+            numbers = " → ".join(f"#{pr['number']}" for pr in summary["pull_requests"])
+            result += (f"\n- 🟢 GitHub stack #{stack_number}: draft PRs {numbers}." if english else
+                       f"\n- 🟢 Stack GitHub #{stack_number}: PR draft {numbers}.")
+        result += ("\n- ⚪ AI process: no active workflow step."
+                   if english else "\n- ⚪ Processo AI: nessun passaggio attivo del workflow.")
+        return result
     supervisor_state, supervisor_line = _supervisor_status(root, issue, language)
     try:
         events = EventReader().read(root / f"issue-{issue}" / "activity" / "events.jsonl", issue)

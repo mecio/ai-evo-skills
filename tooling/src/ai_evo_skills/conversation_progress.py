@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .conversation_activity_status import _label, _small_object, completed_recipe_after_release
+from .conversation_activity_status import (_label, _small_object, completed_recipe_after_release,
+                                           completed_supervisor_summary)
 from .conversation_models import ConversationError
 from .conversation_plan_validation import inspect_plan_validation
 from .conversation_progression import load_progression
@@ -371,4 +372,14 @@ def station_progress(issue_root: Path, issue: int, language: str,
     line += "\n" + "  ".join(labels)
     line += "\n" + ("✓ completed · skipped ▶ current ○ pending. Station count plus 1 point for a validated current plan; not a time estimate."
                     if english else "✓ completata · saltata ▶ corrente ○ da fare. Conteggio delle stazioni più 1 punto per il piano corrente validato; non stima del tempo.")
+    final = completed_supervisor_summary(issue_root.parent, issue)
+    if final is not None:
+        summary = final["summary"]
+        line += (f"\nSupervisor: {final['run_id']} completed ({summary['status']})." if english else
+                 f"\nSupervisor: {final['run_id']} completato ({summary['status']}).")
+        stack_number = summary.get("github_stack_number")
+        if type(stack_number) is int:
+            numbers = " → ".join(f"#{pr['number']}" for pr in summary["pull_requests"])
+            line += (f"\nGitHub stack #{stack_number}: draft PRs {numbers}." if english else
+                     f"\nStack GitHub #{stack_number}: PR draft {numbers}.")
     return line

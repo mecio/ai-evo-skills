@@ -34,7 +34,8 @@ from .conversation_plan_validation import (report_plan, validate_plan, revision_
                                            apply_plan_revision, preflight_plan_content)
 from .conversation_context import ConversationContexts
 from .conversation_help import COMMAND_HELP, command_help, command_list, suggested_command
-from .conversation_activity_status import (completed_recipe_after_release, _supervisor_status,
+from .conversation_activity_status import (completed_recipe_after_release, completed_supervisor_summary,
+                                           _supervisor_status,
                                            unfinished_activity, workflow_status)
 from .conversation_progress import _turn_process, current_plan_validation, detailed_progress, station_progress
 from .autopilot import _attempt, AutopilotDenied, set_enabled as set_autopilot_enabled, status as autopilot_status
@@ -377,6 +378,8 @@ class ConversationService:
 
     def _current_supervisor_notice(self, store: IssueConversationStore) -> dict[str, Any] | None:
         """Ignore a saved question superseded by the latest supervisor pause."""
+        if completed_supervisor_summary(self.worklog_root, store.issue) is not None:
+            return None
         notice = store.supervisor_notice()
         if notice is None or not notice["waiting"]:
             return notice
@@ -804,6 +807,8 @@ class ConversationService:
     def _status_recovery_hint(self, store: IssueConversationStore, state: dict[str, Any],
                               message: InboundMessage, *, is_assignee: bool) -> str:
         """Recommend a next step only when the recorded state supports it."""
+        if completed_supervisor_summary(self.worklog_root, store.issue) is not None:
+            return ""
         supervisor_state, _ = _supervisor_status(self.worklog_root, store.issue, message.language)
         english = message.language == "en"
         lead = "- 🟡 Next: " if english else "- 🟡 Prossimo passo: "
@@ -1381,8 +1386,11 @@ class ConversationService:
         if command and command.name == "status":
             status_actions: tuple[dict[str, Any], ...] = ()
             state = store.snapshot()
+            final_summary = completed_supervisor_summary(self.worklog_root, binding.issue)
             active = ("sì" if message.language == "it" else "yes") if state["active_work"] else "no"
             pending = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, binding.issue).status()
+            if pending is not None and pending.get("status") not in {"pending", "approved", "consumed"}:
+                pending = None
             try:
                 autopilot = autopilot_status(self.contexts.project if self.contexts is not None
                                              else self.worklog_root.parent, binding.issue)
@@ -1432,8 +1440,8 @@ class ConversationService:
                     checkpoint_resumable = True
             waiting_for_input = False
             if state["active_work"] is None:
-                notice = None if completed is not None else self._current_supervisor_notice(store)
-                pending_input = store.get_pending()
+                notice = None if completed is not None or final_summary is not None else self._current_supervisor_notice(store)
+                pending_input = None if final_summary is not None else store.get_pending()
                 if (isinstance(pending_input, dict)
                         and pending_input.get("kind") == "supervisor_input"
                         and pending_input.get("issue") == binding.issue):
@@ -1480,7 +1488,7 @@ class ConversationService:
                                 and isinstance(pending_input.get("decision_id"), str)):
                             status_actions = self._workspace_actions(pending_input["decision_id"], message.language)
                 else:
-                    pause = None if completed is not None else self._last_supervisor_pause(store)
+                    pause = None if completed is not None or final_summary is not None else self._last_supervisor_pause(store)
                     if pause is not None:
                         label = (("Ultimo errore" if message.language == "it" else "Latest failure")
                                  if pause["event_type"] == "recipe-failed" else
@@ -1565,7 +1573,7 @@ class ConversationService:
                     label = ("**In attesa di una tua risposta**" if message.language == "it"
                              else "**Waiting for your reply**")
                     summary = label + "\n\n" + summary
-            if (not status_actions and completed is None and message.channel.adapter == "discord"
+            if (not status_actions and completed is None and final_summary is None and message.channel.adapter == "discord"
                     and is_assignee and owner == message.channel.channel_key):
                 selected, _ = self._catalog_ai_selection(store, message)
                 status_actions = tuple(
