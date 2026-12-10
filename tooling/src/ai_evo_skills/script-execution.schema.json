@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Direct project script execution contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "capability",
+    "arguments",
+    "codecs",
+    "output-template",
+    "output-markdown"
+  ],
+  "properties": {
+    "capability": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+    },
+    "arguments": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "input"
+            ],
+            "properties": {
+              "input": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "json"
+            ],
+            "properties": {
+              "json": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "context"
+            ],
+            "properties": {
+              "context": {
+                "enum": [
+                  "adapter",
+                  "note_context"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "flag",
+              "input"
+            ],
+            "properties": {
+              "flag": {
+                "type": "string",
+                "pattern": "^--[a-z][a-z0-9-]*$"
+              },
+              "input": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "codecs": {
+      "type": "object",
+      "additionalProperties": {
+        "enum": [
+          "json",
+          "integer",
+          "boolean"
+        ]
+      }
+    },
+    "stdin": {
+      "type": "string"
+    },
+    "output-template": {
+      "type": "string",
+      "pattern": "^references/"
+    },
+    "output-markdown": {
+      "type": "string",
+      "pattern": "^references/"
+    }
+  }
+}

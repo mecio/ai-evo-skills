@@ -22,6 +22,7 @@ class RecipeForEachTest(unittest.TestCase):
         temporary, root = self.repository()
         with temporary:
             self.initialize(root, 'codex')
+            (root / '.ai-evo-prj/skills/catalog/recipe-input-glossary.yaml').unlink()  # Legacy catalog fixture.
             commands = root / '.ai-evo-prj/skills/catalog/commands'
             for name, inputs in (
                 ('produce', {}),

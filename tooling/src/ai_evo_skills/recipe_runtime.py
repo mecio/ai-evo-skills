@@ -14,6 +14,7 @@ from referencing import Registry, Resource
 from .activity import coordinates_from_plan, make_context, validate_coordinates
 from .execution import ExecutionError, validate_plan, validate_step_consistency
 from .naming import recipe_name_error
+from .recipe_output import compile_output, present, references, validate_bound_contract
 
 
 @lru_cache(maxsize=1)
@@ -25,6 +26,7 @@ def runtime_validator() -> Draft202012Validator:
     planned = json.loads(resources.joinpath('execution-plan.schema.json').read_text(encoding='utf-8'))
     planned['$id'] = 'urn:ai-evo-skills:schema:planned-step:1.0'
     planned['properties']['with']['additionalProperties'] = {'$ref': schema['$id'] + '#/$defs/value'}
+    planned['properties']['input_checks']['items']['properties']['with']['additionalProperties'] = {'$ref': schema['$id'] + '#/$defs/value'}
     planned['properties']['when'] = {'$ref': schema['$id'] + '#/$defs/conditionSet'}
     planned['properties']['application']['properties']['mode'] = {'enum': ['current', 'delegated']}
     registry = Registry().with_resources((
@@ -49,6 +51,16 @@ def validate_request(request: Any) -> None:
                    for step in (node['steps'] if 'for_each' in node else [node])}
     if set(weighted) - planned_ids:
         raise ExecutionError('progress weights must name planned command steps')
+    def check_reference(value, available):
+        if isinstance(value, str): return
+        if not isinstance(value, dict):
+            raise ExecutionError('invalid bound output reference')
+        if value.get('type') == 'ai-evo-compiled-output':
+            validate_bound_contract(value)
+            for reference in references(value): check_reference(reference, available)
+        elif value.get('type') != 'ai-evo-foreach-item' and value.get('step') not in available:
+            raise ExecutionError('output reference must name an available step')
+
     prior: set[str] = set()
     conditional = False
     iterative = False
@@ -58,11 +70,16 @@ def validate_request(request: Any) -> None:
         if 'activity' in step:
             raise ExecutionError(f'{step["id"]}: activity context is runtime-only')
         validate_step_consistency(step)
-        references = list(step['with'].values())
+        step_references = list(step['with'].values())
+        for check in step.get('input_checks', []):
+            from .input_contract import check_input_schema
+            check_input_schema(check['input_schema'])
+            step_references.extend(check['with'].values())
         if 'when' in step:
             conditional = True
-            references.extend(clause['value'] for clause in step['when']['all'])
-        for value in references:
+            step_references.extend(clause['value'] for clause in step['when']['all'])
+        for value in step_references:
+            check_reference(value, available)
             if isinstance(value, dict) and value.get('type') == 'ai-evo-step-output' and value['step'] not in available:
                 raise ExecutionError(f'{step["id"]}: output reference must name a previous step: {value["step"]}')
             if isinstance(value, dict) and value.get('type') == 'ai-evo-foreach-item' and not allow_item:
@@ -89,15 +106,13 @@ def validate_request(request: Any) -> None:
                 raise ExecutionError(f'{sid}: duplicate foreach template step id {step["id"]}')
             validate_step_references(step, template_prior | template_ids, allow_item=True)
             template_ids.add(step['id'])
-        if node['result']['step'] not in template_ids:
-            raise ExecutionError(f'{sid}: foreach result must reference a template step')
+        check_reference(node['result'], template_ids)
         prior.add(sid)
     if conditional and plan['execution'].get('conditions') != 'exact-equals-v1':
         raise ExecutionError('conditional plans require the exact-equals-v1 capability')
     if iterative and plan['execution'].get('iterations') != 'json-array-sequential-v1':
         raise ExecutionError('for_each plans require the json-array-sequential-v1 capability')
-    if plan['result']['step'] not in prior:
-        raise ExecutionError('recipe result must reference an existing step')
+    check_reference(plan['result'], prior)
 
 
 def validate_recipe_snapshot(plan: Any) -> None:
@@ -111,6 +126,10 @@ def skipped_output(sid: str) -> dict[str, str]:
 def resolve_output(value: Any, outputs: dict[str, Any]) -> Any:
     if isinstance(value, str):
         return value
+    if value.get('type') == 'ai-evo-compiled-output':
+        compiled = compile_output(value, lambda ref: resolve_output(ref, outputs))
+        text = json.dumps(compiled, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+        return hashlib.sha256(text.encode('utf-8')).hexdigest() if value.get('digest') else text
     sid = value['step']
     if sid not in outputs:
         raise ExecutionError(f'missing runtime output for step {sid}')
@@ -146,6 +165,17 @@ def instantiate_iteration_value(value: Any, loop_id: str, index: int, item: Any)
     if value.get('type') == 'ai-evo-foreach-item':
         return iteration_input(item)
     instantiated = deepcopy(value)
+    if value.get('type') == 'ai-evo-compiled-output':
+        def visit(v):
+            if isinstance(v, dict):
+                if '$value' in v:
+                    v['$value'] = instantiate_iteration_value(v['$value'], loop_id, index, item)
+                else:
+                    for x in v.values(): visit(x)
+            elif isinstance(v, list):
+                for x in v: visit(x)
+        visit(instantiated['template'])
+        return instantiated
     prefix = loop_id + '.'
     if instantiated['step'].startswith(prefix):
         instantiated['step'] = f'{loop_id}.{index}.' + instantiated['step'][len(prefix):]
@@ -162,6 +192,9 @@ def instantiate_iteration_step(step: dict[str, Any], loop_id: str, index: int, i
         name: instantiate_iteration_value(value, loop_id, index, item)
         for name, value in instantiated['with'].items()
     }
+    for check in instantiated.get('input_checks', []):
+        check['with'] = {name: instantiate_iteration_value(value, loop_id, index, item)
+                         for name, value in check['with'].items()}
     if 'when' in instantiated:
         for clause in instantiated['when']['all']:
             clause['value'] = instantiate_iteration_value(clause['value'], loop_id, index, item)
@@ -195,6 +228,11 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
                 resolved = resolve_output(value, outputs)
                 prepared['with'][name] = (resolved if isinstance(resolved, str) else
                                           json.dumps(resolved, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+            for check in prepared.get('input_checks', []):
+                check['with'] = {name: iteration_input(resolve_output(value, outputs))
+                                 for name, value in check['with'].items()}
+            from .input_contract import validate_checks
+            validate_checks(prepared.get('input_checks', []))
             if activity_coordinates is not None:
                 prepared['activity'] = make_context(
                     activity_coordinates[0], activity_coordinates[1], plan['recipe'],
@@ -247,4 +285,10 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
 
     if cursor != len(results):
         raise ExecutionError('more runtime results than planned steps')
-    return {**transition, 'status': 'complete', 'output': resolve_output(plan['result'], outputs)}
+    output = resolve_output(plan['result'], outputs)
+    completed = {**transition, 'status': 'complete', 'output': output}
+    if plan['result'].get('type') == 'ai-evo-compiled-output':
+        markdown = present(plan['result'], json.loads(output))
+        if markdown is not None:
+            completed['presentations'] = {'markdown': markdown, 'discord': present(plan['result'], json.loads(output), format='discord')}
+    return completed

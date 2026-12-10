@@ -47,7 +47,7 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
         from .execution import ExecutionError
         from .output_contract import recover_failed_delivery
         try:
-            value = recover_failed_delivery(directory / f"step-{index:03d}", contract["schema"])
+            value = recover_failed_delivery(directory / f"step-{index:03d}", contract["schema"], contract=contract)
         except ExecutionError:
             raise
         output = json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -139,6 +139,11 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
         transition = json.loads(_call(("runtime", "recipe", "advance"),
                                       supplied={"plan": plan, "results": results}))
         if transition["status"] == "complete":
+            _write_json(directory / "complete.json", transition)
+            if transition.get("presentations", {}).get("markdown") is not None:
+                (directory / "output.md").write_text(transition["presentations"]["markdown"], encoding="utf-8")
+            if transition.get('presentations', {}).get('discord') is not None:
+                (directory / 'output.discord.md').write_text(transition['presentations']['discord'], encoding='utf-8')
             value = transition["output"]
             return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
         if transition["status"] == "skipped":

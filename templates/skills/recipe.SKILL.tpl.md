@@ -59,3 +59,7 @@ TODO
 ```text
 /<namespace>-recipe-<skill-name>
 ```
+
+For structured results, declare JSON template/schema and optional Markdown
+presentation in recipe.yaml. The runtime compiles the result; do not ask the AI
+to produce the final recipe output. See the compiled-output contract in authoring.

@@ -1,0 +1,109 @@
+# Core component map
+
+Use this map to find the existing implementation before adding another formatter,
+renderer or execution path. It describes the core, not application components.
+Project-owned component maps start from
+[`templates/project/component-map.tpl.md`](../templates/project/component-map.tpl.md).
+Source code, schemas and focused tests remain authoritative.
+
+## Choose a component by need
+
+| Need | Use | Responsibility and boundary |
+|---|---|---|
+| Describe a command or recipe without executing it | [`catalog_description.py`](../tooling/src/ai_evo_skills/catalog_description.py): `render_description`, `project_catalog_description`; CLI `catalog describe recipe\|cmd NAME --format markdown\|text\|discord` | Builds help from catalog metadata, input definitions and the glossary. This is the help formatter, not a recipe-result renderer. |
+| Validate and compile a recipe's official JSON result | [`recipe_output.py`](../tooling/src/ai_evo_skills/recipe_output.py): `load_contract`, `bind_contract`, `compile_output` | Loads and checks output files, binds references into the plan, preserves JSON types and validates the compiled result. The JSON is the authoritative machine output. |
+| Render a template using an already validated JSON value | [`output_markdown.py`](../tooling/src/ai_evo_skills/output_markdown.py): `parse`, `render` | Parses placeholders and optional sections, resolves JSON pointers, and passes resolved values to a transformer. `render` itself does not validate JSON against a schema. |
+| Produce Markdown from values without using a template or files | [`output_transformers.py`](../tooling/src/ai_evo_skills/output_transformers.py): `MarkdownTransformer` | Formats values, lists, labeled objects and tables. Receives resolved data, never template pointers. |
+| Produce Discord text from the same structured values | [`output_transformers.py`](../tooling/src/ai_evo_skills/output_transformers.py): `DiscordTransformer` | Reuses scalar/list formatting and renders tables as labeled records. Its `markdown` method adapts pre-authored tables while preserving fenced code. It does not send messages. |
+| Select a format or implement another output format | [`output_transformers.py`](../tooling/src/ai_evo_skills/output_transformers.py): `get_transformer`, `OutputTransformer` | Defines the reusable interface. Use the factory for built-in formats or inject an implementation with `render(..., transformer=instance)`. |
+| Convert JSON and template files from a shell script | `python -m ai_evo_skills.output_markdown --json RESULT --schema SCHEMA --template TEMPLATE --format markdown\|discord` | CLI wrapper: reads files, validates the JSON, renders the complete output, then writes stdout. Errors go to stderr with nonzero exit status. |
+| Advance a recipe and finalize its output | [`recipe_runtime.py`](../tooling/src/ai_evo_skills/recipe_runtime.py): `advance_recipe` | Validates the ordered journal, resolves steps, conditions and iterations, then compiles and presents the result before completion. Keeps `complete.output` as the machine JSON string and exposes `presentations.markdown` and `presentations.discord`. |
+| Execute recipe steps in the conversation host | [`conversation_skill_runner.py`](../tooling/src/ai_evo_skills/conversation_skill_runner.py): `execute_resolved_recipe` | Drives the runtime and records artifacts, including `complete.json`, `output.md` and `output.discord.md`. Returns the machine result to its caller. |
+| Read a verified recipe presentation for a human reply | [`conversation_recipe_presentation.py`](../tooling/src/ai_evo_skills/conversation_recipe_presentation.py): `recipe_presentations` | Recomputes the result from a directory's plan and journal and compares it with the completion receipt. With `include_host=True`, reads completed host recipes within the supplied turn directory. Does not select the user, issue, turn or autopilot policy. |
+| Decide when to show recipe results in a conversation | [`conversation_service.py`](../tooling/src/ai_evo_skills/conversation_service.py) | Selects the current turn's artifacts, handles direct invocations and human-supervised replies, and preserves specialized plan revision/actions. Non-autopilot supervisor replies can include verified recipe presentations. |
+| Deliver a conversation response to Discord | [`discord_channel.py`](../tooling/src/ai_evo_skills/discord_channel.py): `render_parts`, `DiscordConversationSink` | Adapts conversation messages for delivery, splits long replies and adds delivery markers. Does not compile recipe data or resolve output templates. |
+| Format activity events for Discord | [`discord_publisher.py`](../tooling/src/ai_evo_skills/discord_publisher.py): `format_event` | Formats activity/status events. These are separate from recipe result documents and catalog help. |
+| Generate scaffold files with `<name>` replacements | [`cli.py`](../tooling/src/ai_evo_skills/cli.py): `render` | Performs simple authoring-template substitution. Use the output-template renderer above for JSON pointers, lists and tables. |
+
+## Reuse the transformers directly
+
+```python
+from ai_evo_skills.output_transformers import MarkdownTransformer, DiscordTransformer
+
+headers = ["Branch", "Verified"]
+rows = [["feature/example", True]]
+
+markdown = MarkdownTransformer().table(headers, rows)
+discord = DiscordTransformer().table(headers, rows)
+```
+
+Both classes implement `value(value)`, `list(values)`, `fields(mapping)`,
+`table(headers, rows)` and `markdown(text)`. Table rows must match the header
+width; use `None` for an absent cell. The `markdown` method is an explicit opt-in
+to preserve pre-authored content; it is not an HTML sanitizer.
+
+To reuse a project template instead:
+
+```python
+from ai_evo_skills.output_markdown import render
+from ai_evo_skills.output_transformers import DiscordTransformer
+
+# Validate result against its JSON schema before calling render.
+text = render(template, result, transformer=DiscordTransformer())
+```
+
+The template renderer handles pointers and optional sections. Transformers handle
+presentation only. Keep file access, schema validation, workflow decisions and
+message delivery outside the transformers. Existing `--format` commands and
+recipe templates do not need to change when this interface is reused.
+
+## Result flow
+
+1. Catalog validation loads the JSON template, schema and optional Markdown template.
+2. Planning snapshots the contract and binds its input/step references.
+3. Runtime completion compiles and validates the machine JSON result.
+4. The template renderer resolves presentation elements and delegates to the selected transformer.
+5. The host persists the results. Conversation code selects verified presentations for human delivery.
+
+See [authoring](authoring.md#compiled-recipe-outputs) for the template contract,
+[recipe runtime](recipe-runtime.md) for execution, and
+[issue conversations](conversation-channels.md) for routing and ownership.
+
+## Focused regression tests
+
+| Change area | Tests |
+|---|---|
+| Direct transformer API, structured tables, custom transformer injection | [`test_output_transformers.py`](../tests/test_output_transformers.py) |
+| Template syntax, escaping, CLI validation, Markdown and Discord formatting | [`test_output_markdown.py`](../tests/test_output_markdown.py) |
+| Typed JSON compilation, nested recipes, completion and presentation receipts | [`test_recipe_output.py`](../tests/test_recipe_output.py) |
+| Human-supervised delivery and autopilot exclusion | `test_supervised_reply_includes_verified_recipe_presentation` and `test_autopilot_does_not_collect_human_recipe_presentations` in [`test_conversation_core.py`](../tests/test_conversation_core.py) |
+| Catalog help and Discord help delivery | `test_catalog_describe_renders_recipe_and_command_without_execution` in [`test_cli.py`](../tests/test_cli.py); `test_discord_skill_help_keeps_input_blocks_together_across_messages` in [`test_project_conversation.py`](../tests/test_project_conversation.py) |
+
+Run only checks covering the modified behavior and its directly affected boundaries,
+following [AGENTS.md](../AGENTS.md).
+
+## Direct script commands
+
+| Need | Component | Contract |
+| --- | --- | --- |
+| Execute a mechanical command without an AI process | `script_execution.py` | [Usage and maintenance guide](command-scripts.md) |
+| Declare capability, codecs, argv/stdin and templates | `script-execution.schema.json` | [Formal schema](../tooling/src/ai_evo_skills/script-execution.schema.json) |
+| Validate resolved inputs and pin the executable | `load_execution`, `normalize_inputs`, `snapshot`, `execute` | Catalog-owned references and capability grants |
+| Validate native output and recover a delivery failure | `output_contract.py` | Strict JSON for scripts; existing AI extraction remains compatible |
+| Render result files for humans | `output_markdown.py`, `output_transformers.py` | Shared Markdown/Discord transformer classes |
+| Check the direct execution boundary | `tests/test_script_execution.py` | Effects happen only after input and snapshot validation |
+
+`conversation_command_presentation.py` revalidates current-turn native evidence and the saved command result before the bridge presents a direct-command result to a human.
+
+## Recipe input contracts
+
+| Need | Component | Responsibility |
+| --- | --- | --- |
+| Validate inputs for commands and recipes | `input_contract.py::normalize_inputs` | Shared explicit codecs and JSON Schema enforcement |
+| Load a recipe's single input source | `input_contract.py::load_recipe_inputs` | Safe local file, metadata, defaults and codec declarations |
+| Preserve CLI strings while validating typed values | `input_contract.py::wire_value` and `normalize_inputs` | Convert defaults; validate copies of supplied values |
+| Render accurate help | `input_contract.py::input_glossary`, `catalog_description.py` | Derive recipe-local types/choices and support legacy glossary help |
+| Validate before and after a resolver | `cli.py::resolve_recipe_inputs` | Partial explicit validation, resolver contract, complete final validation |
+| Protect nested and iterative calls | `cli.py::cmd_recipe_plan`, `recipe_runtime.py`, `execution.py` | Bind, resolve and validate `input_checks` snapshots |
+| Create a recipe with an external input contract | `templates/skills/recipe.input.schema.tpl.json` and recipe scaffold | New schemas by default; old inline declarations remain supported |
+| Use and maintain the format | [Recipe input schemas](recipe-inputs.md) | Rules, examples, compatibility and focused checks |

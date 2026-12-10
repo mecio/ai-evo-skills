@@ -56,6 +56,43 @@ class ConversationCoreTest(unittest.TestCase):
         (self.root / "issue-42").mkdir()
         self.store = IssueConversationStore(self.root, 42)
 
+    def test_autopilot_does_not_collect_human_recipe_presentations(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        agent = Mock()
+        agent.run.return_value = {"_recipe_presentations": ["model supplied"]}
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), agent)
+        service.contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {"coordinator_root": str(self.root)})
+        service.model_routing = Mock()
+        service.model_routing.model.return_value = None
+        service.model_routing.reasoning_level.return_value = None
+        message = InboundMessage(ChannelRef("discord", "thread-1"), "run", "user-1", "!run", NOW.isoformat(), language="it")
+        self.store.initialize_owner(message.channel.channel_key)
+        for enabled in (True, False):
+            with patch.object(service, "_ai_selection", return_value=("codex", None)), patch.object(service, "_catalog_ai_selection", return_value=("codex", None)), patch("ai_evo_skills.conversation_service.autopilot_status", return_value={"enabled": enabled}), patch("ai_evo_skills.conversation_service.recipe_presentations", return_value=["verified"]) as collect:
+                value = service._run(self.store, message, "alice", "supervise", {"issue": "42"})
+            if enabled:
+                collect.assert_not_called()
+                self.assertNotIn("_recipe_presentations", value)
+            else:
+                collect.assert_called_once()
+                self.assertEqual(["verified"], value["_recipe_presentations"])
+
+    def test_supervised_reply_includes_verified_recipe_presentation(self):
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), None)
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
+        message = InboundMessage(ChannelRef("discord", "thread-1"), "run", "user-1",
+                                 "!run", NOW.isoformat(), language="it")
+        result = {"issue": 42, "profile": "supervised-local", "status": "completed-local",
+                  "reason": "Prossimo passo: review.", "missing_inputs": [],
+                  "_recipe_presentations": ["# Implementazione\n\n- Commit verificato"]}
+        with patch.object(service, "_run", return_value=result):
+            reply = service._supervise(self.store, binding, message, "alice", "supervised-local")
+        self.assertIn("Commit verificato", reply.text)
+        self.assertIn("Prossimo passo: review.", reply.text)
+
     def test_generic_plan_revision_apply_handoff_uses_project_script(self):
         project = self.root / "neutral-project"
         config = project / ".ai-evo-prj/skills/config"

@@ -44,9 +44,9 @@ The core checkout does not contain application instructions or developer worklog
 
 Commands are directly invocable skills with a `SKILL.md`, named inputs, an execution policy and an expected output. Public recipes combine commands, recipe-only steps and nested recipes. Personal recipes can reuse the shared catalog while remaining local and Git-ignored. Effort profiles hold shared preferences for reasoning, tests, resource use and reporting.
 
-The engine validates contracts, resolves inputs and dependencies, prepares execution plans and publishes public entrypoints to enabled clients. A recipe's invoking AI coordinates its steps; a step can select another installed AI as executor. Results pass to later steps only through declared references. The runtime can evaluate conditions, advance sequential iterations and recover a verified completed prefix. A failed step stops the recipe; additional feedback or revision rounds must be declared in its plan. See [authoring](docs/authoring.md), [recipe runtime](docs/recipe-runtime.md) and [execution policies](docs/execution.md).
+The engine validates contracts, resolves inputs and dependencies, prepares execution plans and publishes public entrypoints to enabled clients. A recipe's invoking AI coordinates its steps; a step can select another installed AI as executor. Results pass to later steps only through declared references. The runtime can evaluate conditions, advance sequential iterations and recover a verified completed prefix. A failed step stops the recipe; additional feedback or revision rounds must be declared in its plan. See [authoring](docs/authoring.md), [recipe input schemas](docs/recipe-inputs.md), [recipe runtime](docs/recipe-runtime.md) and [execution policies](docs/execution.md).
 
-Project commands may call deterministic helper scripts for tasks such as context detection, validation or tests. The project owns their contracts and permissions; recipes do not run arbitrary shell steps. See [commands that use scripts](docs/command-scripts.md).
+Project commands can execute declared capabilities directly, without an AI process, using validated input schemas, strict JSON output contracts and readable templates. Commands that require judgment can still call helper scripts for mechanical subtasks. The project owns their contracts and permissions; recipes do not run arbitrary shell steps. See [commands that use scripts](docs/command-scripts.md).
 
 [Effort profiles](docs/authoring.md#effort-profiles) configure reasoning, repository exploration, repeated context, test breadth and output verbosity. Optional project model routing can choose a model for each command step and reserve deeper reasoning for explicitly selected steps. These controls support more focused execution and potential token savings; the actual usage depends on the task, model and client.
 
@@ -94,6 +94,7 @@ The CLI groups operations under `core`, `catalog`, `workspace`, `runtime` and `w
 
 | Guide | Covers |
 |---|---|
+| [Core component map](docs/component-map.md) | Which component or API to reuse for help, output compilation, rendering and delivery. |
 | [First skill](docs/first-skill.md) | Installation, a complete command and a short recipe. |
 | [Project setup](docs/project-setup.md) and [setup synchronization](docs/setup-sync.md) | Three-area bootstrap, publication, prerequisites and local providers. |
 | [Authoring](docs/authoring.md), [recipe runtime](docs/recipe-runtime.md) and [execution](docs/execution.md) | Skill contracts, delegation, conditions, result passing and recovery. |

@@ -16,6 +16,7 @@ class InputContractTest(unittest.TestCase):
         temporary, root = self.repository()
         with temporary:
             self.initialize(root, 'codex')
+            (root / '.ai-evo-prj/skills/catalog/recipe-input-glossary.yaml').unlink(missing_ok=True)
             command = root / '.ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md'
             command.parent.mkdir(parents=True)
             recipe = root / '.ai-evo-prj/skills/catalog/recipes/abc-recipe-flow'

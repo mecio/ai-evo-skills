@@ -120,9 +120,15 @@ def project_catalog_description(project: Path, kind: str, name: str, *, format: 
             or not isinstance(frontmatter.get("metadata"), dict)
             or frontmatter["metadata"].get("ai-evo-kind") != expected):
         raise CatalogDescriptionError(f"invalid project skill frontmatter: {skill_path}")
+    contract = None
     if kind == "recipe":
         recipe_path = directory / "recipe.yaml"
-        inputs = _read_regular_yaml(recipe_path).get("inputs", {})
+        from .input_contract import load_recipe_inputs
+        from .execution import ExecutionError
+        try:
+            inputs, contract = load_recipe_inputs(recipe_path, _read_regular_yaml(recipe_path))
+        except ExecutionError as exc:
+            raise CatalogDescriptionError(str(exc)) from exc
     else:
         blocks = re.findall(r"```yaml ai-evo-interface\n(.*?)\n```", match.group(2), re.S)
         if len(blocks) != 1:
@@ -143,4 +149,7 @@ def project_catalog_description(project: Path, kind: str, name: str, *, format: 
     glossary = _read_regular_yaml(glossary_path).get("inputs", {}) if glossary_path.exists() else {}
     if not isinstance(glossary, dict):
         raise CatalogDescriptionError(f"invalid input glossary: {glossary_path}")
+    if contract:
+        from .input_contract import input_glossary
+        glossary = input_glossary(contract)
     return render_description(name, frontmatter["description"], inputs, glossary, format=format, prefix=prefix)

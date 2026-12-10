@@ -20,21 +20,59 @@
   },
   "$defs": {
     "reference": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "type",
-        "step"
-      ],
-      "properties": {
-        "type": {
-          "enum": ["ai-evo-step-output", "ai-evo-step-output-sha256"]
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "step"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "ai-evo-step-output",
+                "ai-evo-step-output-sha256"
+              ]
+            },
+            "step": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*(\\.(?:[a-z][a-z0-9_]*|[0-9]+))*$"
+            }
+          }
         },
-        "step": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*(\\.(?:[a-z][a-z0-9_]*|[0-9]+))*$"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "template",
+            "schema",
+            "markdown"
+          ],
+          "properties": {
+            "type": {
+              "const": "ai-evo-compiled-output"
+            },
+            "template": {},
+            "schema": {
+              "type": [
+                "object",
+                "boolean"
+              ]
+            },
+            "markdown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "digest": {
+              "const": true
+            }
+          }
         }
-      }
+      ]
     },
     "skipped": {
       "type": "object",
@@ -73,7 +111,9 @@
     "foreachItem": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "properties": {
         "type": {
           "const": "ai-evo-foreach-item"
@@ -275,11 +315,20 @@
                 "oneOf": [
                   {
                     "allOf": [
-                      { "$ref": "urn:ai-evo-skills:schema:planned-step:1.0" },
-                      { "required": ["id", "uses"] }
+                      {
+                        "$ref": "urn:ai-evo-skills:schema:planned-step:1.0"
+                      },
+                      {
+                        "required": [
+                          "id",
+                          "uses"
+                        ]
+                      }
                     ]
                   },
-                  { "$ref": "#/$defs/foreach" }
+                  {
+                    "$ref": "#/$defs/foreach"
+                  }
                 ]
               }
             },
@@ -297,14 +346,19 @@
         "progress": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["weights"],
+          "required": [
+            "weights"
+          ],
           "properties": {
             "weights": {
               "type": "object",
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]*(\\.(?:[a-z][a-z0-9_]*|[0-9]+))*$"
               },
-              "additionalProperties": { "type": "integer", "minimum": 1 }
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1
+              }
             }
           }
         }
@@ -313,7 +367,12 @@
     "foreach": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "for_each", "steps", "result"],
+      "required": [
+        "id",
+        "for_each",
+        "steps",
+        "result"
+      ],
       "properties": {
         "id": {
           "type": "string",
@@ -322,9 +381,13 @@
         "for_each": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["items"],
+          "required": [
+            "items"
+          ],
           "properties": {
-            "items": { "$ref": "#/$defs/value" }
+            "items": {
+              "$ref": "#/$defs/value"
+            }
           }
         },
         "steps": {
@@ -332,12 +395,21 @@
           "minItems": 1,
           "items": {
             "allOf": [
-              { "$ref": "urn:ai-evo-skills:schema:planned-step:1.0" },
-              { "required": ["id", "uses"] }
+              {
+                "$ref": "urn:ai-evo-skills:schema:planned-step:1.0"
+              },
+              {
+                "required": [
+                  "id",
+                  "uses"
+                ]
+              }
             ]
           }
         },
-        "result": { "$ref": "#/$defs/reference" }
+        "result": {
+          "$ref": "#/$defs/reference"
+        }
       }
     }
   }

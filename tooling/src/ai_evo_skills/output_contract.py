@@ -50,8 +50,9 @@ def check_schema(schema):
                 target = schema
                 try:
                     for part in ref[2:].split("/") if ref != "#" else []:
-                        target = target[part.replace("~1", "/").replace("~0", "~")]
-                except (KeyError, TypeError):
+                        key = part.replace("~1", "/").replace("~0", "~")
+                        target = target[int(key)] if isinstance(target, list) else target[key]
+                except (KeyError, TypeError, ValueError, IndexError):
                     raise ExecutionError(f"unresolved output schema reference: {ref}") from None
             for value in node.values():
                 visit(value)
@@ -109,7 +110,20 @@ def decode_result(raw, schema):
     return value
 
 
-def recover_failed_delivery(artifacts_dir, schema):
+def decode_contract(raw, contract):
+    if 'script_output' not in contract:
+        return decode_result(raw, contract['schema'])
+    from .recipe_output import compile_output
+    value = strict_json(raw.decode('utf-8'))
+    def resolve(reference):
+        if reference != '${{ steps.script.output }}':
+            raise ExecutionError('unknown script output reference')
+        return value
+    compiled = compile_output(contract['script_output'], resolve)
+    return decode_result(json.dumps(compiled, ensure_ascii=False, allow_nan=False).encode(), contract['schema'])
+
+
+def recover_failed_delivery(artifacts_dir, schema, *, contract=None):
     """Revalidate native output after a successful command lost its result pipe."""
     artifacts = Path(artifacts_dir)
     diagnostic_path = artifacts / "diagnostic.json"
@@ -123,7 +137,7 @@ def recover_failed_delivery(artifacts_dir, schema):
         if (not isinstance(diagnostic, dict) or diagnostic.get("code") != "output-delivery-failed"
                 or diagnostic.get("native_exit_code") != 0 or diagnostic.get("exit_code") != 1):
             raise ExecutionError("output recovery requires a completed native command and failed delivery")
-        value = decode_result(output_path.read_bytes(), schema)
+        value = decode_contract(output_path.read_bytes(), contract or {"schema": schema})
     except (OSError, UnicodeError, ValueError) as exc:
         raise ExecutionError(f"cannot recover delivered output: {exc}") from exc
     if isinstance(value, dict) and value.get("status") in schema.get("x-ai-evo-stop-statuses", []):
@@ -150,9 +164,16 @@ def execute_structured(argv, *, contract, artifacts_dir=None, **kwargs):
             if native_status:
                 diagnostic = {"code": "native-execution-failed", "message": f"native CLI exited with {native_status}"}
             else:
-                value = decode_result((artifacts / "native.stdout").read_bytes(), contract["schema"])
+                value = decode_contract((artifacts / "native.stdout").read_bytes(), contract)
+                if 'script_output' in contract:
+                    from .recipe_output import present
+                    for format, name in [('markdown', 'output.md'), ('discord', 'output.discord.md')]:
+                        rendered = present(contract['script_output'], value, format=format)
+                        if rendered is not None:
+                            (artifacts / name).write_text(rendered, encoding='utf-8')
                 # Finish serialization before emitting any bytes or success.
                 payload = (json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+                (artifacts / 'output.json').write_bytes(payload)
                 stops = contract['schema'].get('x-ai-evo-stop-statuses', [])
                 if isinstance(value, dict) and value.get('status') in stops:
                     status = 3

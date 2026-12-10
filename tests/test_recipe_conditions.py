@@ -31,6 +31,7 @@ class RecipeConditionsTest(unittest.TestCase):
         temporary, root = self.repository()
         with temporary:
             self.initialize(root, 'codex', 'claude')
+            (root / '.ai-evo-prj/skills/catalog/recipe-input-glossary.yaml').unlink()  # Legacy catalog fixture.
             commands = root / '.ai-evo-prj/skills/catalog/commands'
             for name in ('detect', 'legacy', 'unit', 'aggregate'):
                 path = commands / f'abc-{name}/SKILL.md'
@@ -381,6 +382,7 @@ class RecipeConditionsTest(unittest.TestCase):
         with temporary:
             initialized = self.run_cli(root, 'workspace', 'init', '--namespace', 'acme', '--adapter', 'codex', '--adapter', 'claude')
             self.assertEqual(0, initialized.returncode, initialized.stderr)
+            (root / ".ai-evo-prj/skills/catalog/recipe-input-glossary.yaml").unlink()  # Legacy example.
             shutil.copytree(fixtures.ENGINE / 'examples/runtime-tests/catalog',
                             root / '.ai-evo-prj/skills/catalog', dirs_exist_ok=True)
             checked = self.run_cli(root, 'catalog', 'validate')

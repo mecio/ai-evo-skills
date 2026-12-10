@@ -30,6 +30,8 @@ from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
 from .catalog_description import CatalogDescriptionError, project_catalog_description
+from .conversation_recipe_presentation import recipe_presentations
+from .conversation_command_presentation import command_presentations
 from .conversation_plan_validation import (report_plan, validate_plan, revision_choices, revision_current,
                                            preflight_plan_revision, prepare_plan_revision_base,
                                            apply_plan_revision, preflight_plan_content)
@@ -1074,6 +1076,13 @@ class ConversationService:
             store.finish_work(turn_id)
             if store.cancel_request() is not None:
                 self.recover_issue(store.issue)
+        if command == self.config.supervisor_command:
+            # Never trust a presentation supplied by the supervisor model.
+            value = dict(value)
+            value.pop('_recipe_presentations', None)
+            if (message.channel.adapter == 'discord' and self.contexts is not None
+                    and not autopilot_status(self.contexts.project, store.issue).get('enabled', False)):
+                value['_recipe_presentations'] = recipe_presentations(artifacts, include_host=True)
         return value
 
     def recover_issue(self, issue: int, *, process_tree_verified_dead: bool = False,
@@ -2556,6 +2565,17 @@ class ConversationService:
             next_step, actions = self._plan_next_step(store, message, action_report)
             if next_step:
                 output += "\n\n" + next_step
+        if (message.channel.adapter == 'discord' and matches[0] == 'recipe'
+                and action_report is None and not revision_paused
+                and not (inputs is not None and 'expected_sha256' in inputs)):
+            rendered = recipe_presentations(store.state_dir / 'artifacts' / turn_id)
+            if rendered:
+                output = '\n\n'.join(rendered)
+        if matches[0] == 'cmd' and action_report is None and not revision_paused:
+            rendered = command_presentations(store.state_dir / 'artifacts' / turn_id,
+                                             format='discord' if message.channel.adapter == 'discord' else 'markdown')
+            if rendered:
+                output = '\n\n'.join(rendered)
         if len(output) > 64_000:
             suffix = ("\n[Output troncato; risultato completo negli artifact privati.]"
                       if message.language == "it" else
@@ -2604,6 +2624,8 @@ class ConversationService:
         reason = value.get("reason")
         if not isinstance(reason, str) or not reason:
             raise ConversationError("invalid supervisor reason")
+        if value.get('_recipe_presentations'):
+            reason = '\n\n'.join([*value['_recipe_presentations'], reason])
         if status == "input-required":
             missing = value.get("missing_inputs")
             if not isinstance(missing, list) or not missing or any(not isinstance(item, str) for item in missing):
@@ -2707,7 +2729,7 @@ class ConversationService:
         kind = "input_request" if waiting else "workflow_result"
         if decision is not None:
             prefix = "!" if message.channel.adapter == "discord" else "/"
-            question = decision["question"] + "\n\n" + "\n".join(
+            question = ('\n\n'.join(value.get('_recipe_presentations', [])) + '\n\n' if value.get('_recipe_presentations') else '') + decision["question"] + "\n\n" + "\n".join(
                 f"{index}. **{option['label']}** — {option['description']}"
                 for index, option in enumerate(decision["options"], 1))
             question += ("\n\nScegli un'opzione o discutiamone. Una scelta risponde solo a questa domanda."

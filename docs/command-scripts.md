@@ -1,130 +1,208 @@
-# Commands that use project scripts
+# Deterministic command scripts
 
-[Back to the README](../README.md)
+[Component map](component-map.md) · [Authoring](authoring.md) · [Execution](execution.md)
 
-A command can instruct its executing AI to call an existing script, inspect the exit status and return
-either its exact machine-readable output or an evidence-based report. Use scripts for mechanical work:
-resolving configuration, normalizing names, validating constraints and running established test tools.
-Use the AI for judgment: analyzing requirements, interpreting failures, implementing changes and reviewing code.
+Use a direct script command when the operation is fully specified by inputs and observed state. Use an AI command when requirements, implementation, review or a decision still require judgment. Both keep the same `runtime command plan/execute` and recipe `uses` interfaces.
+
+## Execution contract
 
 ```mermaid
 flowchart LR
-    A[Coordinator] -->|Resolved task and inputs| B[Command AI]
-    B -->|Arguments or stdin| C[Project script]
-    C -->|stdout, stderr, exit status| B
-    B -->|Command output| A
-    A -->|Declared input reference| D[Next command]
+    A[Resolved string inputs] --> B[Explicit codecs]
+    B --> C[Input JSON Schema]
+    C --> D[Catalog identity and capability check]
+    D --> E[Project script: fixed operation and argv or stdin]
+    E --> F[Strict native JSON]
+    F --> G[JSON template and output schema]
+    G --> H[Machine JSON]
+    G --> I[MarkdownTransformer]
+    G --> J[DiscordTransformer]
 ```
 
-The recipe engine runs catalog **commands and steps**, not arbitrary shell steps. `uses` names a command, step or recipe;
-there is no recipe `run:` field or `executor: shell`. A deterministic script does not make an AI's entire
-response deterministic: define how its output must be returned and checked at the command boundary.
-See the [runnable context helper and test workflow](../examples/runtime-tests/README.md) and the
-[Acme internal output-check step](../examples/acme/README.md).
+The runtime invokes the project capability directly, without starting an AI process. Scripts are trusted project code, with the same host trust boundary as project capabilities. The declaration is not an operating-system sandbox: helpers must implement their state checks, allowed effects and remote authorization gates. A schema checks structure, not the truth of a claim or permission to publish.
 
-## Location and ownership
+## Files and ownership
 
-Keep project-owned helpers under `.ai-evo-prj/scripts/`, with their configuration under
-`.ai-evo-prj/skills/config/`. Existing application tools can remain under paths such as `scripts/run-unit-tests`.
-Document the working directory, interpreter, dependencies and path in the command's `Procedure`.
+| File | Purpose | Owner |
+| --- | --- | --- |
+| `SKILL.md` | Public inputs, execution policy, links to contracts | Command author |
+| `references/execution.json` | Capability, argument mapping, codecs, JSON and Markdown template paths | Command author |
+| `references/input.schema.json` | Complete normalized input object; reject unknown keys | Command author |
+| `references/output.schema.json` | Complete final machine result, including variants and stop statuses | Command author |
+| `references/output.tpl.json` | Deterministic transformation of native JSON | Command author |
+| `references/output.md.tpl` | Human presentation; shared Markdown and Discord transformers | Command author |
+| `skills/config/execution-capabilities.yaml` | Allowed script, fixed operation, arguments and workspace policies | Project maintainer |
+| `scripts/<helper>` | Domain validation, provenance, effects, atomic writes and receipts | Project maintainer |
+| Core `script_execution.py` | Generic validation, snapshots and process invocation | Core maintainer |
 
-AI Evo Skills command and step directories may contain `SKILL.md` and `references/` for supporting documents and schemas. Although the general Agent Skills format
-allows bundled resources, this project's validator rejects a `scripts/` subdirectory inside a command.
-Keep helpers outside command directories and use paths resolved from the application root. With shared
-specifications, the script may live outside the application checkout; use the caller's Git root to identify
-the worktree, not the resolved location of the script itself.
+Helpers stay outside command directories. Paths to contract files must remain under `references/`; symlink contract files and traversal are rejected. JSON Schema references must be local fragments. Package dependencies and interpreters belong to the project helper.
 
-`workspace init` and `workspace publish` do not install project tools or grant permission to execute them. `catalog validate` checks the
-skill contract and declared output schemas, not the behavior of referenced scripts or their dependencies. Version and test helpers
-alongside the specifications or application that owns them.
+## Declare a command
 
-## Define the script and command contracts
-
-| Contract | What to declare |
-|---|---|
-| Inputs | Named options, argv elements, stdin JSON or a documented input file; avoid interpolating input into shell code. |
-| Preconditions | Required config, current directory, runtime and available local tools. |
-| Success | Exit code 0 plus an exact token, versioned JSON payload or a report based on captured evidence. |
-| Failure | Nonzero exit, diagnostic stderr and any documented failure payload; never substitute a successful default. |
-| Side effects | Files, test caches, Git refs, configuration or remote state the helper may change. |
-| Output consumer | A `when` condition, another command input or the final user report. |
-
-For a detector, keep stdout limited to the success token or JSON. Put progress and diagnostics on stderr.
-If a validator returns JSON with `valid: false` and a nonzero status, that JSON is diagnostic data, not a
-successful step result. Determinism means the same inputs, configuration and observed state produce the
-same decision; scripts inspecting Git or running tests also depend on that state.
-
-For example, the context command runs:
-
-```bash
-python3 .ai-evo-prj/scripts/acme-worktree-context.py --field context
+```yaml ai-evo-interface
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+script-execution: references/execution.json
+execution-policy:
+  workspace: read-write
+  network: disabled
+  capabilities: [acme.record]
+inputs:
+  issue: { required: true, description: "Positive issue number." }
+  report: { required: true, description: "Verified report JSON." }
 ```
 
-Its instructions require a zero exit code, a `php72` or `php83` token and return of stdout unchanged.
-They forbid explanations or Markdown around the token. The recipe coordinator checks that token before
-recording success, and its Unit step uses:
+The matching project capability fixes the executable and operation:
 
 ```yaml
-when:
-  value: "${{ steps.php_context.output }}"
-  normalize: trim
-  equals: php83
+version: '1.0'
+capabilities:
+  acme.record:
+    script: acme-record
+    operation: record
+    arguments: true
+    workspaces: [read-write]
 ```
 
-`normalize: trim` applies only to the comparison. It does not rewrite the journal or downstream input.
-Without an `output-schema`, the runtime accepts successful output strings; the command/coordinator must
-check scalar tokens. For JSON objects, a declared `output-schema` is enforced at the delegated execution
-boundary, even when the native CLI exits zero. A typo such as `php8` must fail before it can
-silently select a skipped branch.
+`references/execution.json` follows the core's [formal schema](../tooling/src/ai_evo_skills/script-execution.schema.json):
 
-For JSON, pass `${{ steps.plan.output }}` as a whole string input and tell the consuming command how to
-validate and parse it. The engine does not support references such as `${{ steps.plan.output.branches }}`.
-For large logs, document an artifact path and its lifecycle explicitly; passing a path does not embed the
-file contents or establish that another executor can read it.
+```json
+{
+  "capability": "acme.record",
+  "codecs": {"issue": "integer", "report": "json"},
+  "arguments": ["--issue", {"input": "issue"}, "--report", "-"],
+  "stdin": "report",
+  "output-template": "references/output.tpl.json",
+  "output-markdown": "references/output.md.tpl"
+}
+```
 
-## Adapter permissions
+`references/input.schema.json` requires all resolved inputs, including inputs with defaults:
 
-Scripts run under the command's resolved policy and the selected adapter's actual tool permissions.
-Calling a script from a prompt does not bypass either. Choose policies according to the work: a context
-lookup is read-only; tests may need writable caches; publishing a stack requires network access and writes.
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issue", "report"],
+  "properties": {
+    "issue": {"type": "integer", "minimum": 1},
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "summary"],
+      "properties": {
+        "status": {"const": "ready"},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}
+```
 
-With the bundled adapters:
+Inputs remain strings at the public CLI and recipe boundary. The runtime applies declared defaults, then explicit codecs, then the schema. It validates again after recipe references are resolved and before execution. It does not infer a type from text or insert schema defaults.
 
-- Codex can run a local Python helper under a read-only, network-disabled sandbox when the interpreter
-  and files are accessible. Helpers must respect the sandbox; a test command may need `read-write`.
-- Claude's `workspace: read-only` translation restricts Bash to the fixed Git wrapper and explicitly declared capabilities.
-  The GitHub wrapper supports only `auth-status`, `repo-view` and `issue-view NUMBER`.
-  With `network: disabled`, only `.ai-evo/bin/ai-evo-git-read` remains available.
-  Declare `github.auth-status`, `github.repo-view` and/or `github.issue-view` in `execution-policy.capabilities`.
-  A network-disabled profile blocks planning when a GitHub capability is required.
-  Arbitrary project scripts and test runners are unavailable in these restricted modes.
-  A prompt or effort-profile preference cannot add them to the permitted tool set.
+| Codec | Accepted input | Normalized value |
+| --- | --- | --- |
+| Omitted | String without NUL | Unchanged string |
+| `integer` | Decimal digits, including zero-padded attempt numbers | Integer; schema sets allowed range |
+| `boolean` | Exactly `true` or `false` | Boolean |
+| `json` | Exactly one JSON document | Parsed JSON; duplicate keys and non-finite numbers rejected |
 
-The runtime-tests recipe therefore assigns script and test steps to `executor: codex`; Claude may still
-coordinate and summarize. This is an adaptation of the source workflow, not a claim that project commands
-can run unchanged with restrictive Claude policies. For another adapter, verify its enforcement and native
-permissions before use; do not weaken a command's restrictions merely to make its script run.
-See the [execution reference](execution.md#execution-policies-and-prompt-delivery).
+## Argument forms
 
-## Reusable script patterns
+The fixed executable and operation come exclusively from the capability. No shell is used.
 
-The [Acme workflow catalog](../examples/acme/README.md) demonstrates project command scripts and
-GitHub issue workflows. The [runtime-tests example](../examples/runtime-tests/README.md) shows a
-context detector, conditional test suites and result reporting. These examples use placeholder
-configuration; adapt and validate their scripts, paths and execution policies for each application.
+| Declaration | Result |
+| --- | --- |
+| `"--issue"` | One literal argv item |
+| `{"input":"issue"}` | One normalized value; objects, arrays, numbers and booleans are serialized as JSON |
+| `{"json":{"attempt":"epic_attempt","issue":"issue"}}` | One JSON argument, explicitly renaming input fields |
+| `{"flag":"--local-only","input":"local_only"}` | Literal flag only when that boolean input is true |
+| `{"context":"adapter"}` | Current resolved adapter identifier |
+| `{"context":"note_context"}` | Runtime activity token, or the declared input when there is no runtime token |
+| Top-level `"stdin":"report"` | That normalized input as stdin, without a temporary file |
 
-A project script should have an explicit command caller, a stable output contract and tests for
-success, failure and unexpected input. Keep project-specific branch conventions, runtime wrappers
-and remote publication rules in the project catalog, outside this core.
+Empty strings are not automatically omitted. An optional flag requires the explicit boolean form. Input data never chooses an executable, shell fragment or capability operation.
 
-## Verify the integration
+## Output contracts and presentation
 
-Run the helper directly against known success and failure fixtures, then validate and plan the catalog.
-For context selection, cover both supported contexts, an unconfigured root, invalid configuration and a
-subdirectory or symlinked checkout. For a runner, verify nonzero statuses survive through its wrapper.
-For a recipe, check successful routing, skip propagation and stopping on failure separately from live AI execution.
+For an unchanged native result, use this JSON template:
 
-An AI reporting a tool failure can still exit its native CLI successfully. The coordinator must record task
-failure when the command contract fails; native process status alone is not proof of successful tests.
-Once a failure is recorded, `runtime recipe advance` stops the workflow. A later report or diagnosis step does not
-run as an automatic error handler. See the [runtime protocol](recipe-runtime.md#coordinator-loop).
+```json
+{"$value":"${{ steps.script.output }}","decode":"json"}
+```
+
+To extract an envelope, add `"pointer":"/result"`. To reshape a result, place references inside an object or array. Only `steps.script.output` is available; script templates cannot read arbitrary files or other recipe steps. Define the **final** shape in `output.schema.json` with `type: object` or `type: array`. Native stdout must contain a single JSON document: fenced JSON or explanatory prose is rejected. Put progress and diagnostics on stderr.
+
+For example:
+
+```markdown
+# Result
+
+{{#has /status}}
+Status: {{ /status }}
+{{/has}}
+
+{{#has /items}}
+## Items
+
+{{ table /items | Name=/name | Outcome=/outcome }}
+{{/has}}
+```
+
+Use `list`, `fields`, `table`, optional `has` sections and explicitly authored `markdown` fields. Objects and arrays render as readable structures. Discord tables become labeled records through the reusable transformer. The CLI formatter remains available independently:
+
+```bash
+python -m ai_evo_skills.output_markdown \
+  --json attempt/output.json \
+  --schema references/output.schema.json \
+  --template references/output.md.tpl --format discord
+```
+
+The conversation bridge recomputes verified direct-command presentations for human delivery (Markdown for CLI, Discord formatting for Discord). The saved machine result stays JSON.
+
+Catalog `describe --format discord` continues to format **help**, not command results.
+
+## Run and inspect
+
+```bash
+.ai-evo/bin/ai-evo-skills catalog validate
+.ai-evo/bin/ai-evo-skills runtime command plan acme-record \
+  --adapter codex --input issue=42 --input 'report={"status":"ready","summary":"Verified"}' \
+  > /tmp/record-plan.json
+.ai-evo/bin/ai-evo-skills runtime command execute \
+  --artifacts-dir /tmp/record-attempt < /tmp/record-plan.json
+```
+
+Use a new artifacts directory for each attempt. A direct command is planned as `delegated` even with the current executor; this means the runtime executes it, not that an AI is started. Adapter/profile compatibility and capability grants still apply. AI session resume and correction options are rejected for scripts.
+
+| Artifact | Meaning |
+| --- | --- |
+| `native.stdout`, `native.stderr` | Original process evidence |
+| `output.json` | Fully transformed, validated JSON, written before delivery |
+| `output.md`, `output.discord.md` | Presentations generated from that same JSON |
+| `diagnostic.json` | Native status, runtime status and failure code |
+| `pause.json` | Valid result whose status requires a pause |
+
+A nonzero process status is a failure even if stdout resembles a valid result. A zero status with malformed JSON, an invalid schema result or a broken template also fails. `x-ai-evo-stop-statuses` preserves the existing pause protocol (exit 3); timeouts return 124. Structured failures are evidence, not successful downstream input.
+
+A plan snapshots the contract, executable path and SHA-256. Execution reloads the catalog and compares policy, schema, template and capability binding before effects. Replan after any mismatch. The digest covers the entrypoint, **not all transitive imports**: version helpers and their libraries together.
+
+Delivery recovery is allowed only for a native exit 0 followed by `output-delivery-failed`. The runtime recompiles the saved native stdout with the same contract; it does not rerun the script. Other failures require inspecting state and evidence before deciding how to resume.
+
+## Maintain and migrate
+
+1. Decide whether all choices are already inputs or facts that the helper can verify. Keep semantic analysis in a separate AI command.
+2. Implement domain checks before writes: current attempt, ownership, digest, branch/OID, receipt and remote gate as applicable. Never treat a schema-valid claim as provenance.
+3. Define complete input and output schemas, including failure/pause variants. Reuse an upstream contract through a local `$defs` snapshot and keep it synchronized when that producer changes.
+4. Declare the capability and argv/stdin mapping. Preserve existing helper CLI forms when adding an operation alias.
+5. Create readable templates and inspect representative variants in both formats.
+6. Run catalog validation and focused tests: valid execution, invalid input before effects, nonzero exit, malformed output, stale snapshot, pause, and delivery recovery. For domain changes, run the relevant helper tests too.
+7. Update the project's command execution map and this guide if the protocol changes.
+
+Existing commands without `script-execution` retain the AI route and existing output contracts. Older specialized worklog recording remains compatible because its exact byte-preserving output can be non-JSON. Migrate such boundaries explicitly with their consumers; do not silently change a scalar token into a JSON object.
+
+## Shared recipe input validation
+
+Command normalization is now implemented in `input_contract.py` and re-exported by `script_execution.py` for compatibility. Recipes use the same validator with a single external schema; see [recipe input schemas](recipe-inputs.md). Existing command interface files and codec declarations remain compatible.

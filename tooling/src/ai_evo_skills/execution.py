@@ -28,6 +28,11 @@ def validate_plan(step: Any) -> None:
         details = '\n'.join(f"- {'.'.join(map(str, error.absolute_path)) or 'plan'}: {error.message}" for error in errors)
         raise ExecutionError('invalid execution plan; resolve all step output references before execution:\n' + details)
     validate_step_consistency(step)
+    from .input_contract import validate_checks
+    validate_checks(step.get('input_checks', []))
+    if 'script_execution' in step['application']:
+        from .script_execution import normalize_inputs
+        normalize_inputs(step['application']['script_execution'], step['with'])
 
 
 def validate_step_consistency(step: dict[str, Any]) -> None:

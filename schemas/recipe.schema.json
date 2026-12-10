@@ -4,34 +4,60 @@
   "title": "AI Evo Skills recipe",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "name", "inputs", "steps", "outputs"],
+  "required": [
+    "version",
+    "name",
+    "steps",
+    "outputs"
+  ],
   "properties": {
-    "version": { "const": "1.0" },
-    "name": { "$ref": "#/$defs/recipeName" },
-    "inputs": { "$ref": "#/$defs/inputs" },
+    "version": {
+      "const": "1.0"
+    },
+    "name": {
+      "$ref": "#/$defs/recipeName"
+    },
+    "inputs": {
+      "$ref": "#/$defs/inputs"
+    },
     "progress": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["weights"],
+      "required": [
+        "weights"
+      ],
       "properties": {
         "weights": {
           "type": "object",
           "minProperties": 1,
-          "propertyNames": { "$ref": "#/$defs/identifier" },
-          "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 100 }
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
         }
       }
     },
     "input-resolver": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["uses", "with"],
+      "required": [
+        "uses",
+        "with"
+      ],
       "properties": {
-        "uses": { "$ref": "#/$defs/skillName" },
+        "uses": {
+          "$ref": "#/$defs/skillName"
+        },
         "with": {
           "type": "object",
           "minProperties": 1,
-          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
           "additionalProperties": {
             "type": "string",
             "minLength": 1
@@ -45,10 +71,17 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "uses"],
+        "required": [
+          "id",
+          "uses"
+        ],
         "properties": {
-          "id": { "$ref": "#/$defs/identifier" },
-          "uses": { "$ref": "#/$defs/skillName" },
+          "id": {
+            "$ref": "#/$defs/identifier"
+          },
+          "uses": {
+            "$ref": "#/$defs/skillName"
+          },
           "executor": {
             "type": "string",
             "pattern": "^(current|[a-z][a-z0-9-]*|\\$\\{\\{ inputs\\.[a-z][a-z0-9_]* \\}\\})$"
@@ -56,7 +89,9 @@
           "for_each": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["items"],
+            "required": [
+              "items"
+            ],
             "properties": {
               "items": {
                 "type": "string",
@@ -67,19 +102,28 @@
           "when": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["value", "equals"],
+            "required": [
+              "value",
+              "equals"
+            ],
             "properties": {
               "value": {
                 "type": "string",
                 "pattern": "^\\$\\{\\{ (inputs\\.[a-z][a-z0-9_]*|steps\\.[a-z][a-z0-9_]*\\.output) \\}\\}$"
               },
-              "equals": { "type": "string" },
-              "normalize": { "const": "trim" }
+              "equals": {
+                "type": "string"
+              },
+              "normalize": {
+                "const": "trim"
+              }
             }
           },
           "with": {
             "type": "object",
-            "propertyNames": { "$ref": "#/$defs/identifier" },
+            "propertyNames": {
+              "$ref": "#/$defs/identifier"
+            },
             "additionalProperties": {
               "type": "string"
             }
@@ -90,17 +134,69 @@
     "outputs": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["result"],
+      "required": [
+        "result"
+      ],
       "properties": {
         "result": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["value"],
           "properties": {
-            "value": { "type": "string", "minLength": 1 }
-          }
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "template": {
+              "type": "string",
+              "minLength": 1
+            },
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "presentations": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "markdown"
+              ],
+              "properties": {
+                "markdown": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "value"
+              ],
+              "not": {
+                "required": [
+                  "template"
+                ]
+              }
+            },
+            {
+              "required": [
+                "template",
+                "schema"
+              ],
+              "not": {
+                "required": [
+                  "value"
+                ]
+              }
+            }
+          ]
         }
       }
+    },
+    "input-schema": {
+      "type": "string",
+      "pattern": "^references/[^\\\\]+\\.json$"
     }
   },
   "$defs": {
@@ -109,7 +205,10 @@
       "maxLength": 64,
       "pattern": "^[a-z]{3,6}-recipe-[a-z0-9]+(?:-[a-z0-9]+)*$"
     },
-    "identifier": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
     "skillName": {
       "type": "string",
       "minLength": 1,
@@ -119,21 +218,74 @@
     "input": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["description"],
+      "required": [
+        "description"
+      ],
       "properties": {
-        "description": { "type": "string", "minLength": 1 },
-        "required": { "const": true },
-        "default": { "type": "string" }
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "required": {
+          "const": true
+        },
+        "default": {
+          "type": "string"
+        }
       },
       "oneOf": [
-        { "required": ["required"], "not": { "required": ["default"] } },
-        { "required": ["default"], "not": { "required": ["required"] } }
+        {
+          "required": [
+            "required"
+          ],
+          "not": {
+            "required": [
+              "default"
+            ]
+          }
+        },
+        {
+          "required": [
+            "default"
+          ],
+          "not": {
+            "required": [
+              "required"
+            ]
+          }
+        }
       ]
     },
     "inputs": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/identifier" },
-      "additionalProperties": { "$ref": "#/$defs/input" }
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/input"
+      }
     }
-  }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "inputs"
+      ],
+      "not": {
+        "required": [
+          "input-schema"
+        ]
+      }
+    },
+    {
+      "required": [
+        "input-schema"
+      ],
+      "not": {
+        "required": [
+          "inputs"
+        ]
+      }
+    }
+  ]
 }

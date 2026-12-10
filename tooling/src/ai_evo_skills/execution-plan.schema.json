@@ -40,13 +40,21 @@
         },
         "recipe": {
           "oneOf": [
-            {"type": "null"},
-            {"type": "string", "minLength": 1, "maxLength": 64}
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
           ]
         },
         "step": {
           "oneOf": [
-            {"type": "null"},
+            {
+              "type": "null"
+            },
             {
               "type": "string",
               "pattern": "^[a-z][a-z0-9_]*(\\.(?:[a-z][a-z0-9_]*|[0-9]+))*$"
@@ -147,12 +155,20 @@
           ],
           "properties": {
             "capabilities": {
-              "type": "array", "uniqueItems": true,
-              "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$" }
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+              }
             },
             "deny-capabilities": {
-              "type": "array", "uniqueItems": true,
-              "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$" }
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+              }
             },
             "workspace": {
               "enum": [
@@ -170,16 +186,52 @@
           }
         },
         "broker_capabilities": {
-          "type": "array", "minItems": 1, "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"}
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+          }
         },
-        "broker_recipe_execute": {"type": "boolean"},
+        "broker_recipe_execute": {
+          "type": "boolean"
+        },
         "output_contract": {
-          "type": "object", "additionalProperties": false,
-          "required": ["format", "schema"],
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "format",
+            "schema"
+          ],
           "properties": {
-            "format": { "enum": ["json-object", "json-array"] },
-            "schema": { "type": "object" }
+            "format": {
+              "enum": [
+                "json-object",
+                "json-array"
+              ]
+            },
+            "schema": {
+              "type": "object"
+            },
+            "script_output": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "template",
+                "schema",
+                "markdown"
+              ],
+              "properties": {
+                "template": {},
+                "schema": {
+                  "type": "object"
+                },
+                "markdown": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "session": {
@@ -293,8 +345,177 @@
               ]
             }
           }
+        },
+        "script_execution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "capability",
+            "arguments",
+            "codecs",
+            "output-template",
+            "output-markdown",
+            "input_schema",
+            "output",
+            "script",
+            "operation",
+            "sha256"
+          ],
+          "properties": {
+            "capability": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+            },
+            "arguments": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "input"
+                    ],
+                    "properties": {
+                      "input": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "json"
+                    ],
+                    "properties": {
+                      "json": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "context"
+                    ],
+                    "properties": {
+                      "context": {
+                        "enum": [
+                          "adapter",
+                          "note_context"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "flag",
+                      "input"
+                    ],
+                    "properties": {
+                      "flag": {
+                        "type": "string",
+                        "pattern": "^--[a-z][a-z0-9-]*$"
+                      },
+                      "input": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "codecs": {
+              "type": "object",
+              "additionalProperties": {
+                "enum": [
+                  "json",
+                  "integer",
+                  "boolean"
+                ]
+              }
+            },
+            "stdin": {
+              "type": "string"
+            },
+            "output-template": {
+              "type": "string",
+              "pattern": "^references/"
+            },
+            "output-markdown": {
+              "type": "string",
+              "pattern": "^references/"
+            },
+            "input_schema": {
+              "type": "object"
+            },
+            "output": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "template",
+                "schema",
+                "markdown"
+              ],
+              "properties": {
+                "template": {},
+                "schema": {
+                  "type": "object"
+                },
+                "markdown": {
+                  "type": "string"
+                }
+              }
+            },
+            "script": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operation": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "script_execution"
+            ]
+          },
+          "then": {
+            "required": [
+              "output_contract"
+            ],
+            "properties": {
+              "mode": {
+                "const": "delegated"
+              },
+              "output_contract": {
+                "required": [
+                  "script_output"
+                ]
+              }
+            }
+          }
+        }
+      ]
     },
     "handoff": {
       "type": "object",
@@ -341,6 +562,39 @@
         "skill_content": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "input_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "input_schema",
+          "codecs",
+          "with"
+        ],
+        "properties": {
+          "input_schema": {
+            "type": "object"
+          },
+          "codecs": {
+            "type": "object",
+            "additionalProperties": {
+              "enum": [
+                "json",
+                "integer",
+                "boolean"
+              ]
+            }
+          },
+          "with": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
         }
       }
     }

@@ -28,6 +28,7 @@ from .autopilot import (
 )
 from .yaml_loading import load_strict_yaml
 from .catalog_description import render_description
+from .recipe_output import load_contract, bind_contract
 from .catalog_model_routing import (CatalogModelRoutingError, command_choice,
                                     load_catalog_model_routing, requires_current_mode)
 from .process_tree import ProcessTreeError
@@ -114,6 +115,8 @@ class Skill:
     output_schema: dict[str, Any] | None = None
     internal: bool = False
     recipe_coordinator: bool = False
+    script_execution: dict[str, Any] | None = None
+    input_contract: dict[str, Any] | None = None
 
 
 @dataclass
@@ -248,8 +251,8 @@ def parse_command_interface(body: str, path: Path) -> tuple[dict[str, Any], dict
     if isinstance(data, dict) and "executor" in data:
         raise EvoError(f"{path}: commands always use the current AI; executor is only supported on recipe steps")
     if (not isinstance(data, dict) or not {"inputs", "execution-policy"} <= set(data)
-            or set(data) - {"inputs", "execution-policy", "output-schema"}):
-        raise EvoError(f"{path}: interface requires inputs and execution-policy; only output-schema is optional")
+            or set(data) - {"inputs", "execution-policy", "output-schema", "input-schema", "script-execution"}):
+        raise EvoError(f"{path}: interface requires inputs and execution-policy; optional contracts are output-schema, input-schema and script-execution")
     policy = data.get("execution-policy")
     if not isinstance(data.get("inputs"), dict) or not isinstance(policy, dict):
         raise EvoError(f"{path}: malformed command interface")
@@ -576,6 +579,8 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
             recipe = None
             execution_policy = None
             output_schema = None
+            script_execution = None
+            input_contract = None
             inputs: dict[str, Any] = {}
             if expected_kind in {"command", "step"}:
                 extra = [
@@ -590,6 +595,8 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 errors += validate_references(path.parent, expected_kind)
                 try:
                     inputs, execution_policy, output_schema = parse_command_interface(body, path)
+                    from .script_execution import load_execution
+                    script_execution = load_execution(path, load_strict_yaml(re.search(r"```yaml ai-evo-interface\n(.*?)\n```", body, re.S)[1]))
                 except (EvoError, ExecutionError, yaml.YAMLError) as exc:
                     errors.append(str(exc))
                 errors += validate_inputs(inputs, f"{path}:inputs")
@@ -613,7 +620,8 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                         recipe_validation = schema_errors(recipe, engine / "schemas/recipe.schema.json", recipe_path)
                         errors += recipe_validation
                         if not recipe_validation and isinstance(recipe, dict):
-                            inputs = recipe.get("inputs", {})
+                            from .input_contract import load_recipe_inputs
+                            inputs, input_contract = load_recipe_inputs(recipe_path, recipe)
                             if glossary_inputs is not None:
                                 for input_name in sorted(set(inputs) - set(glossary_inputs)):
                                     errors.append(f"{recipe_path}: input {input_name!r} is not defined in {glossary_path}")
@@ -621,7 +629,7 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                                 errors.append(f"{recipe_path}: name must equal SKILL name")
                         if recipe_validation:
                             recipe = None
-                    except EvoError as exc:
+                    except (EvoError, ExecutionError) as exc:
                         errors.append(str(exc))
                 extra = [
                     item.name for item in path.parent.iterdir()
@@ -635,7 +643,7 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 errors += validate_references(path.parent, "recipe")
             registry[name] = Skill(
                 name, expected_kind, path, inputs, execution_policy, recipe, output_schema, internal,
-                metadata.get("ai-evo-recipe-coordinator") is True and expected_kind == "command",
+                metadata.get("ai-evo-recipe-coordinator") is True and expected_kind == "command", script_execution, input_contract,
             )
 
     profiles: dict[str, dict[str, Any]] = {}
@@ -732,6 +740,15 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                                                            f"the arguments for {native}."]}
         except EvoError as exc:
             errors.append(str(exc))
+    for skill in registry.values():
+        if skill.script_execution is not None:
+            spec = skill.script_execution
+            definition = capabilities.get(spec['capability'])
+            if (not definition or not definition.get('arguments')
+                    or skill.execution_policy['workspace'] not in definition['workspaces']):
+                errors.append(f"{skill.path}: script execution requires a compatible project capability")
+            elif not os.access(project / 'scripts' / definition['script'], os.X_OK):
+                errors.append(f"{skill.path}: direct script is missing or not executable")
     if not (project / "entrypoint.md").is_file():
         errors.append(f"{project / 'entrypoint.md'}: missing project entrypoint")
     for target in config["targets"]:
@@ -830,7 +847,7 @@ def validate_recipes(context: Context) -> list[str]:
                     errors.append(f"{skill.name}: input-resolver {used} must use a project-script capability")
                 for name, value in supplied.items():
                     variable = parse_variable(value)
-                    if variable and (variable[0] != "inputs" or variable[1] not in recipe["inputs"]):
+                    if variable and (variable[0] != "inputs" or variable[1] not in skill.inputs):
                         errors.append(f"{skill.name}: input-resolver.{name} must reference a recipe input")
         for step in recipe.get("steps", []):
             if not isinstance(step, dict):
@@ -889,7 +906,13 @@ def validate_recipes(context: Context) -> list[str]:
             prior.add(sid)
         output = recipe.get("outputs", {}).get("result", {}).get("value", "")
         variable = parse_variable(output)
-        if not variable or variable[0] != "steps" or variable[1] not in prior:
+        spec = recipe.get("outputs", {}).get("result", {})
+        if "template" in spec:
+            try:
+                load_contract(skill.path.parent, spec, skill.inputs, prior)
+            except Exception as exc:
+                errors.append(f"{skill.name}: {exc}")
+        elif not variable or variable[0] != "steps" or variable[1] not in prior:
             errors.append(f"{skill.name}: outputs.result.value must reference an existing step output")
 
     state: dict[str, int] = {}
@@ -1050,8 +1073,9 @@ def command_application(
 ) -> dict[str, Any]:
     adapter_id = current_adapter if executor == "current" else executor
     try:
-        routed_choice = command_choice(context.model_routing, skill.name, adapter_id,
-                                       deep_reason=model_escalation_reason)
+        routed_choice = (None if skill.script_execution is not None else
+                         command_choice(context.model_routing, skill.name, adapter_id,
+                                        deep_reason=model_escalation_reason))
     except CatalogModelRoutingError as exc:
         raise EvoError(str(exc)) from exc
     payload = profile_payload(context, profile_name, adapter_id)
@@ -1216,9 +1240,15 @@ def command_application(
     output_contract = None
     if skill.output_schema is not None:
         output_contract = {"format": "json-" + skill.output_schema["type"], "schema": skill.output_schema}
-    delegated = executor != "current" or conversation_origin or apply_model
+    script_snapshot = None
+    if skill.script_execution is not None:
+        from .script_execution import snapshot
+        script_snapshot = snapshot(context, skill)
+        output_contract['script_output'] = script_snapshot['output']
+    delegated = executor != "current" or conversation_origin or apply_model or script_snapshot is not None
     return {
         **({"output_contract": output_contract} if output_contract else {}),
+        **({"script_execution": script_snapshot} if script_snapshot else {}),
         "executor": adapter_id,
         "mode": "delegated" if delegated else "current",
         "command": command,
@@ -1273,6 +1303,9 @@ def cmd_catalog_describe(args: argparse.Namespace) -> None:
     frontmatter, _ = parse_frontmatter(skill.path)
     glossary_path = context.skills / "catalog/recipe-input-glossary.yaml"
     glossary = load_yaml(glossary_path)["inputs"] if glossary_path.is_file() else {}
+    if skill.input_contract:
+        from .input_contract import input_glossary
+        glossary = input_glossary(skill.input_contract)
     print(render_description(skill.name, frontmatter["description"], skill.inputs,
                              glossary, format=args.format, prefix="!" if args.format == "discord" else ""))
 
@@ -1465,6 +1498,7 @@ def cmd_create(args: argparse.Namespace) -> None:
         files = [
             (context.engine / "templates/skills/recipe.SKILL.tpl.md", destination / "SKILL.md"),
             (context.engine / "templates/skills/recipe.tpl.yaml", destination / "recipe.yaml"),
+            (context.engine / "templates/skills/recipe.input.schema.tpl.json", destination / "references/input.schema.json"),
         ]
     else:
         destination = context.skills / "config/effort-profiles"
@@ -1924,6 +1958,8 @@ def resolve_value(value: str, inputs: dict[str, Any], outputs: dict[str, Any]) -
         return inputs[variable[1]]
     value = outputs[variable[1]]
     if variable[0] == "steps_sha256":
+        if value.get("type") == "ai-evo-compiled-output":
+            return {**value, "digest": True}
         return {"type": "ai-evo-step-output-sha256", "step": value["step"]}
     return value
 
@@ -1977,6 +2013,11 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         raise EvoError(f"invalid execution plan JSON: {exc}") from exc
     validate_plan(step)
     application = step["application"]
+    if 'script_execution' in application:
+        if args.resume_session or args.correction:
+            raise EvoError('script commands do not support AI session resume or correction')
+        from .script_execution import execute
+        raise SystemExit(execute(validated_context(), step, timeout=args.timeout, artifacts_dir=args.artifacts_dir))
     if args.conversation_origin and step.get("uses") == (validated_context().skill_roles or {}).get("save_worklog_output"):
         from .conversation_skill_runner import _record_worklog_transition
         print(_record_worklog_transition({"status": "ready", "step": step}, args.timeout))
@@ -2320,6 +2361,9 @@ def cmd_command_plan(args: argparse.Namespace) -> None:
                                             model_escalation_reason=args.deep_reason),
         "handoff": resolved_handoff(skill, recipe=False),
     }
+    if skill.script_execution is not None:
+        from .script_execution import normalize_inputs
+        normalize_inputs(skill.script_execution, payload['with'])
     if args.activity_issue is not None:
         try:
             issue, session = validate_coordinates(args.activity_issue, args.activity_session)
@@ -2927,6 +2971,9 @@ def cmd_recipe_recover(args: argparse.Namespace) -> None:
 def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str]) -> dict[str, str]:
     """Run a deterministic recipe resolver before defaults and required-input checks."""
     assert root.recipe is not None
+    from .input_contract import normalize_inputs
+    if root.input_contract:
+        normalize_inputs(root.input_contract, explicit, partial=True)
     resolver = root.recipe.get("input-resolver")
     resolved: dict[str, str] = {}
     if isinstance(resolver, dict):
@@ -2940,16 +2987,33 @@ def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str
                 arguments.extend(["--" + name.replace("_", "-"), reference])
             elif source[1] in explicit:
                 arguments.extend(["--" + name.replace("_", "-"), explicit[source[1]]])
+        stdin = None
+        if command.script_execution:
+            from .script_execution import invocation as script_invocation, snapshot
+            mapped = {}
+            for name, reference in resolver['with'].items():
+                source = parse_variable(reference)
+                if source is None:
+                    mapped[name] = reference
+                elif source[1] in explicit:
+                    mapped[name] = explicit[source[1]]
+            mapped = resolve_inputs(command.inputs, [f'{key}={value}' for key, value in mapped.items()])
+            arguments, stdin = script_invocation(snapshot(context, command), mapped)
         try:
-            invocation = subprocess.run(arguments, cwd=context.repo, text=True, capture_output=True, check=False)
+            invocation = subprocess.run(arguments, input=stdin, cwd=context.repo, text=True, capture_output=True, check=False)
         except OSError as exc:
             raise EvoError(f"input resolver {command.name} cannot start: {exc}") from exc
         if invocation.returncode:
             message = invocation.stderr.strip() or invocation.stdout.strip() or f"exit status {invocation.returncode}"
             raise EvoError(f"input resolver {command.name} failed: {message}")
         try:
-            report = json.loads(invocation.stdout)
-        except json.JSONDecodeError as exc:
+            if command.script_execution:
+                from .output_contract import decode_contract
+                report = decode_contract(invocation.stdout.encode('utf-8'), {
+                    'schema': command.output_schema, 'script_output': command.script_execution['output']})
+            else:
+                report = strict_json(invocation.stdout)
+        except (ValueError, ExecutionError) as exc:
             raise EvoError(f"input resolver {command.name} returned invalid JSON: {exc}") from exc
         if not isinstance(report, dict):
             raise EvoError(f"input resolver {command.name} returned a non-object JSON value")
@@ -2976,6 +3040,8 @@ def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str
         unresolved = [name for name in missing if name not in explicit]
         if unresolved:
             raise EvoError("missing required input " + ", ".join(unresolved))
+        if root.input_contract:
+            normalize_inputs(root.input_contract, candidate, partial=True)
         resolved = candidate
     supplied = {**resolved, **explicit}
     for key, spec in root.inputs.items():
@@ -2984,6 +3050,8 @@ def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str
                 supplied[key] = spec["default"]
             else:
                 raise EvoError(f"missing required input {key}")
+    if root.input_contract:
+        normalize_inputs(root.input_contract, supplied)
     return supplied
 
 
@@ -3017,8 +3085,15 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
         inherited: list[dict[str, Any]], coordinator: str, delegated_scope: bool,
         target: list[dict[str, Any]], template_mode: bool = False,
         parent_weight: int = 1,
+        input_checks: list[dict[str, Any]] | None = None,
     ) -> Any:
         values = {key: supplied.get(key, spec.get("default")) for key, spec in skill.inputs.items()}
+        checks = list(input_checks or [])
+        if skill.input_contract:
+            checks.append({**skill.input_contract, 'with': values})
+            if all(isinstance(value, str) for value in values.values()) and not inherited:
+                from .input_contract import normalize_inputs
+                normalize_inputs(skill.input_contract, values)
         outputs: dict[str, Any] = {}
         assert skill.recipe is not None
         for step in skill.recipe["steps"]:
@@ -3051,7 +3126,7 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
                 templates: list[dict[str, Any]] = []
                 child_result = expand(
                     child, child_values, full_id, guards, child_coordinator,
-                    delegated_scope or declared != "current", templates, True, weight,
+                    delegated_scope or declared != "current", templates, True, weight, checks,
                 )
                 target.append({
                     "id": full_id,
@@ -3066,7 +3141,7 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
                 child_coordinator = coordinator if declared == "current" else declared
                 outputs[step["id"]] = expand(
                     child, child_values, full_id, guards, child_coordinator,
-                    delegated_scope or declared != "current", target, template_mode, weight,
+                    delegated_scope or declared != "current", target, template_mode, weight, checks,
                 )
             else:
                 executor = declared_executor
@@ -3075,11 +3150,17 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
                 if executor == "current" and (delegated_scope or coordinator != args.adapter):
                     executor = coordinator
                 target.append({"id": full_id, "uses": child.name, "skill_path": str(child.path), "with": child_values, "application": command_application(context, child, args.profile, args.adapter, executor=executor, conversation_origin=args.conversation_origin, model_escalation_reason=deep_steps.pop(full_id, None)), "handoff": resolved_handoff(child, recipe=True)})
+                if checks:
+                    target[-1]['input_checks'] = checks
                 progress_weights[full_id] = weight
                 if guards:
                     target[-1]["when"] = {"all": guards}
                 outputs[step["id"]] = step_output_reference(full_id)
-        return resolve_value(skill.recipe["outputs"]["result"]["value"], values, outputs)
+        spec = skill.recipe["outputs"]["result"]
+        if "template" in spec:
+            contract = load_contract(skill.path.parent, spec, values, outputs)
+            return bind_contract(contract, lambda ref: resolve_value(ref, values, outputs))
+        return resolve_value(spec["value"], values, outputs)
 
     result = expand(root, initial, "", [], args.adapter, False, plan)
     if deep_steps:

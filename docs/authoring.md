@@ -71,7 +71,7 @@ once and in this order: `Purpose`, `Interface`, `Procedure`, `Expected output`, 
 and `Examples`. Use the generated template as the starting point; do not add extra H2 sections or move these
 sections to suit an individual skill.
 
-Commands always use the invoking AI. Their interfaces contain `inputs`, `execution-policy` and optionally `output-schema`;
+Commands use the invoking AI unless they declare direct `script-execution`. Their interfaces contain `inputs`, `execution-policy` and optional input/output and script contracts;
 an `executor` field is invalid, including `executor: current`. Choose another executor only on a recipe
 step to reuse the same command with different AIs.
 
@@ -125,7 +125,7 @@ entries may be regular files or directories and may not be symbolic links. Other
 directories remain invalid. Start with the generated template and the
 [review, verification and revision example](first-skill.md#compose-skills-into-recipes).
 
-Recipe inputs follow the same description and required/default rules as command inputs. Each step has a unique
+New recipes use `input-schema: references/input.schema.json` as the single source for names, descriptions, required fields, typed defaults and explicit codecs. See [recipe input schemas](recipe-inputs.md). Existing inline `inputs` mappings keep their original description and required/default rules. Each step has a unique
 `id`, a `uses` reference to a command, step or recipe, and a `with` mapping matching that child's inputs.
 `${{ inputs.name }}` reads a recipe input; `${{ steps.id.output }}` reads an earlier step's output.
 Recipes form a directed acyclic graph and execute in declared sequence. Unknown skills, unknown inputs,
@@ -322,3 +322,111 @@ and remote mutation commands. Denies take precedence. These mappings are command
 patterns, not a network firewall or an exhaustive classification of remote writes.
 Authorized scripts and configured Git hooks remain trusted code. Remote reads can
 use the dedicated read capabilities without authorizing remote writes.
+
+## Compiled recipe outputs
+
+New recipes declare `outputs.result.template`, `outputs.result.schema` and optional
+`outputs.result.presentations.markdown`, relative to the recipe directory. Files
+must be regular files inside that directory, without symlink components. Legacy
+`outputs.result.value` remains supported, mutually exclusive with templates.
+
+JSON templates are JSON values. A reference is an object containing `$value` with
+an entire `${{ inputs.name }}` or `${{ steps.id.output }}` expression, optional
+`decode: json` and optional `pointer: /field/0`. Other objects and arrays are
+compiled recursively. Raw references preserve their type; JSON decoding is
+explicit and rejects malformed JSON. Missing fields are errors; explicit JSON
+null is preserved. Skipped steps remain typed markers, never invented success
+values. A schema must explicitly accept a marker if a recipe can finish that way.
+Loops expose their aggregated output; template-local step names are unavailable
+outside the loop. There is no expression evaluation or output-to-output reference.
+
+Catalog validation loads all files, checks schemas and references. Plans snapshot
+the contracts and bind references to expanded step IDs, including nested recipes
+and loop iterations. Runtime compilation validates before completing. Schemas use
+Draft 2020-12 and local fragment references only; remote retrieval is forbidden.
+The canonical machine result remains `complete.output`, a JSON string, preserving
+the transport contract. JSON whitespace is canonicalized; step journals and their
+hashes remain unchanged. Nested recipes supply this same validated JSON string.
+
+Markdown templates are rendered by `ai_evo_skills.output_markdown`, also used by
+`recipe_output.present`. The standalone script validates JSON against the schema
+and builds the complete presentation before writing stdout:
+
+```bash
+.venv/bin/python -m ai_evo_skills.output_markdown \
+  --json result.json --schema output.schema.json --template output.md.tpl
+```
+
+- `{{ /field }}`: escaped scalar; null becomes an em dash, booleans Sì/No.
+- `{{ list /items }}`: bullet list, including recursively formatted objects.
+- `{{ fields /object }}`: labeled fields, with nested lists for structured data.
+- `{{ table /items | Name=/name | Result=/result }}`: explicit columns. Optional
+  missing cells become em dashes; pipes are escaped and line breaks use `<br>`.
+- `{{#has /field}}...{{/has}}`: optionally nested section, rendered when the
+  pointer exists and is not null. False, zero and empty arrays are present values.
+- `{{ markdown /report }}`: explicit insertion of already-authored Markdown.
+  This is an opt-in to preserve content formatting, not HTML sanitization.
+
+Pointers follow JSON Pointer escaping (`~0`, `~1`). The only operations are these
+fixed directives: no expressions, includes or executable code. Missing ordinary
+placeholders, invalid syntax and incompatible types fail rendering. Empty lists
+and tables show “Nessuno.”. Legacy whole-result placeholders remain supported but
+render structured values as labeled lists instead of JSON. Template validation
+runs during catalog loading and snapshot validation as well as standalone use.
+
+The runtime exposes `presentations.markdown`. The host runner persists
+`complete.json` and `output.md`; downstream machine consumers retain JSON.
+
+
+### Discord recipe results
+
+The same Markdown template can target Discord with `--format discord`. Pipe tables
+become labeled records; pre-authored Markdown tables are adapted too, while fenced
+code is preserved. No second data source or project-specific formatter is needed.
+The runtime adds `presentations.discord`, and the host writes `output.discord.md`.
+
+Explicit recipe invocations on Discord use the verified presentation when available.
+For supervisor runs with autopilot disabled, completed host recipe results from the
+current turn precede the supervisor's next-step guidance. The bridge recomputes each
+presentation from `plan.json` and `results.json` and compares its machine output to
+`complete.json`; missing, partial or mismatched receipts are not presented as success.
+Autopilot keeps the existing concise supervisor replies. Plan revision and plan-info
+retain their specialized validation and action handling. The normal Discord delivery
+layer still splits long responses and disables unsolicited mentions. This is a local
+code change; running bridges need their normal update/restart before using it.
+
+
+### Reusable output transformers
+
+See the [core component map](component-map.md) to choose between catalog help,
+JSON compilation, template rendering, reusable transformers and message delivery.
+
+`ai_evo_skills.output_transformers` exposes `MarkdownTransformer`,
+`DiscordTransformer` and the `OutputTransformer` protocol. They accept resolved
+values, not JSON pointers, templates or filenames:
+
+```python
+from ai_evo_skills.output_transformers import DiscordTransformer
+
+transformer = DiscordTransformer()
+text = transformer.table(["Branch", "Verified"], [["feature", True]])
+text += "\n\n" + transformer.list(["Tests passed", "Ready for review"])
+```
+
+Both classes provide `value`, `list`, `fields`, `table(headers, rows)` and
+`markdown`. Structured cells remain readable; empty tables and lists retain the
+existing placeholder text. Rows must have the same width as the headers. The
+`markdown` method explicitly handles pre-authored Markdown, including Discord's
+adaptation of tables outside code fences.
+
+`output_markdown.render(template, value, format="discord")` selects the class
+through `get_transformer`; callers may instead pass `transformer=instance` to
+reuse or extend the protocol. When supplied, the instance takes precedence over
+`format`. Parsing, pointer resolution and optional sections stay in the template
+renderer. CLI file/schema handling remains in `output_markdown.main`. Recipe
+runtime rendering and the Discord receipt reader use the same path. Existing
+CLI arguments, template syntax and helper imports remain compatible.
+
+### Direct mechanical commands
+
+Declare `input-schema` and `script-execution` next to `output-schema` to execute a project capability without invoking an AI. The complete file layout, typed codecs, argument grammar, trust boundary and migration checklist are in [Deterministic command scripts](command-scripts.md). Commands without that declaration keep their existing execution path.

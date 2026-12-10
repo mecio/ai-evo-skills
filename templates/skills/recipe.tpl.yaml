@@ -1,10 +1,9 @@
 version: "1.0"
 name: <namespace>-recipe-<skill-name>
 
-# Choose each input key from skills/catalog/recipe-input-glossary.yaml.
-# Define a new key there first, including its type, description and any finite choices.
-# Keep required/default and recipe-specific descriptions here.
-inputs: {}
+# Input types, descriptions, required fields and defaults live only in this schema.
+# Legacy inline inputs mappings remain supported for existing catalogs.
+input-schema: references/input.schema.json
 
 steps:
   - id: TODO
@@ -19,3 +18,10 @@ steps:
 outputs:
   result:
     value: "${{ steps.TODO.output }}"
+
+# For a compiled result, replace value with:
+# template: references/output.tpl.json
+# schema: references/output.schema.json
+# presentations:
+#   markdown: references/output.md.tpl
+# Create these regular files in the recipe directory; see docs/authoring.md.
