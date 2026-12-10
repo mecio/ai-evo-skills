@@ -16,6 +16,24 @@ from progression_fixture import write_progression
 
 
 class ProjectConversationTest(unittest.TestCase):
+
+    def test_discord_skill_help_keeps_input_blocks_together_across_messages(self):
+        from ai_evo_skills.catalog_description import render_description
+        from ai_evo_skills.discord_channel import render_parts
+        from ai_evo_skills.conversation_models import OutboundMessage
+
+        inputs = {f"field_{index}": {"required": True, "description": "Detail " + "word " * 24}
+                  for index in range(20)}
+        body = render_description("demo-recipe-long-help", "A long recipe.", inputs, {},
+                                  format="discord", prefix="!")
+        message = OutboundMessage(ChannelRef("discord", "123"), "command_result",
+                                  body, "turn-help", "reply-help")
+        parts = render_parts(message)
+        self.assertGreater(len(parts), 1)
+        for key in inputs:
+            block = f"`{key}` — obbligatorio: {inputs[key]['description'].strip()}"
+            self.assertTrue(any(block in content for content, _ in parts), key)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -559,6 +577,16 @@ class ProjectConversationTest(unittest.TestCase):
         (recipe / "SKILL.md").write_text(
             "---\nname: demo-recipe-resume-work\ndescription: Example\n"
             "metadata: { ai-evo-kind: recipe, ai-evo-version: '1.0' }\n---\n")
+        (recipe / "recipe.yaml").write_text(
+            "version: '1.0'\nname: demo-recipe-resume-work\n"
+            "inputs:\n  issue: {required: true, description: Issue to resume.}\n")
+        command = self.root / ".ai-evo-prj/skills/catalog/commands/demo-cmd-inspect"
+        command.mkdir(parents=True)
+        (command / "SKILL.md").write_text(
+            "---\nname: demo-cmd-inspect\ndescription: Inspect the target.\n"
+            "metadata: { ai-evo-kind: command, ai-evo-version: '1.0' }\n---\n"
+            "```yaml ai-evo-interface\ninputs:\n"
+            "  target: {default: current, description: Target to inspect.}\n```\n")
         self.assertIn("/skill recipe", self.send("/help").text)
         self.assertIn("/skill recipe", self.send("/skill").text)
         self.assertIn("demo-recipe-resume-work", self.send("/skill recipe").text)
@@ -566,6 +594,7 @@ class ProjectConversationTest(unittest.TestCase):
         skill_help = self.send("/demo-recipe-resume-work --help")
         self.assertEqual("command_result", skill_help.kind)
         self.assertIn("/demo-recipe-resume-work", skill_help.text)
+        self.assertIn("issue", skill_help.text)
         self.service.config = replace(self.service.config, project_thread_id="123")
         discord_message = InboundMessage(ChannelRef("discord", "123"), "discord-1", "user-1",
                                          discord_command_text("!skill recipe"),
@@ -574,6 +603,23 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertEqual("command_result", discord_reply.kind)
         self.assertIn("demo-recipe-resume-work", discord_reply.text)
         self.assertIn("!<name>", discord_reply.text)
+        help_message = InboundMessage(ChannelRef("discord", "123"), "discord-help", "user-1",
+                                      discord_command_text("!demo-recipe-resume-work --help"),
+                                      "2026-12-02T12:00:00+00:00")
+        help_reply = self.service.handle(ProjectBinding("discord", "123"), help_message)[0]
+        self.assertEqual("command_result", help_reply.kind)
+        self.assertIn("**!demo-recipe-resume-work**", help_reply.text)
+        self.assertIn("`issue` — obbligatorio", help_reply.text)
+        self.assertIn('Uso: `!demo-recipe-resume-work issue="<issue>"`', help_reply.text)
+        from ai_evo_skills.discord_channel import render_parts
+        self.assertIn("🔵 **!demo-recipe-resume-work**", render_parts(help_reply)[0][0])
+        command_message = InboundMessage(ChannelRef("discord", "123"), "discord-command-help", "user-1",
+                                         discord_command_text("!demo-cmd-inspect --help"),
+                                         "2026-12-02T12:00:00+00:00")
+        command_reply = self.service.handle(ProjectBinding("discord", "123"), command_message)[0]
+        self.assertEqual("command_result", command_reply.kind)
+        self.assertIn("**!demo-cmd-inspect**", command_reply.text)
+        self.assertIn("`target` — default: 'current': Target to inspect.", command_reply.text)
         self.assertEqual("error", self.send("/demo-recipe-resume-work").kind)
         self.assertEqual("error", self.send("/skill recipe two words").kind)
         self.agent.run.assert_not_called()

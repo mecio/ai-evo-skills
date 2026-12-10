@@ -22,6 +22,13 @@ skill directories. Recipes default to the local, Git-ignored `skills/custom/reci
 directly invocable shared recipe under `skills/catalog/recipes`. Templates live under `.ai-evo/templates/`,
 organized by artifact type. Generated `TODO` markers must be completed before validation and synchronization can succeed.
 Creation validates project integration, storage and reserved names, but allows incomplete draft content.
+For command and recipe inputs, select keys from `skills/catalog/recipe-input-glossary.yaml` or define them there first.
+When a project has a glossary, `catalog validate` rejects unknown command and recipe input keys.
+Use `./.ai-evo/bin/ai-evo-skills catalog describe recipe <name> --format markdown` or
+`catalog describe cmd <name> --format text` to render the frontmatter description,
+input requirements, defaults, types and finite choices without executing the skill.
+Use `--format discord` for compact Discord Markdown with `!` invocation syntax. In a Discord
+conversation, `<skill> --help` uses this format and posts the result in the current thread.
 You can create several commands, recipes and profiles before completing them. All generated YAML is parsable;
 `catalog validate`, `workspace publish` and planners still reject unresolved TODOs and invalid contracts.
 Examples under `.ai-evo/examples/` are documentation and are never installed by `workspace init`.

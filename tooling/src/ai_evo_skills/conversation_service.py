@@ -29,6 +29,7 @@ from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
+from .catalog_description import CatalogDescriptionError, project_catalog_description
 from .conversation_plan_validation import (report_plan, validate_plan, revision_choices, revision_current,
                                            preflight_plan_revision, prepare_plan_revision_base,
                                            apply_plan_revision, preflight_plan_content)
@@ -1206,14 +1207,20 @@ class ConversationService:
         if name in COMMAND_HELP:
             text = command_help(name, language=message.language, prefix=prefix)
         else:
-            if self.contexts is None or not any(
-                    name in project_skill_names(self.contexts.project, kind, name)
-                    for kind in ("recipe", "cmd")):
+            if self.contexts is None:
                 raise ConversationError(f"Unknown command: {name}")
-            text = (f"{prefix}{name}\n\n" +
-                    ("Esegue questa skill del catalogo sulla issue del thread. Richiede Assignee titolare e contesto verificato. Gli altri input obbligatori sono validati in fase di pianificazione."
-                     if message.language == "it" else
-                     "Execute this catalog skill for the thread issue. Requires the owning Assignee and a verified context. Other required inputs are validated during planning."))
+            matches = [kind for kind in ("recipe", "cmd")
+                       if name in project_skill_names(self.contexts.project, kind, name)]
+            if len(matches) != 1:
+                raise ConversationError(f"Unknown command: {name}")
+            try:
+                text = project_catalog_description(
+                    self.contexts.project, matches[0], name,
+                    format="discord" if message.channel.adapter == "discord" else "text",
+                    prefix=prefix,
+                )
+            except CatalogDescriptionError as exc:
+                raise ConversationError(str(exc)) from exc
         return self._reply(message, "command_result", text)
 
     def _handle_authorized(self, store: IssueConversationStore, binding: IssueBinding,

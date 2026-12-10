@@ -14,7 +14,13 @@ TODO
 
 ## Interface
 
-The formal interface is defined in `recipe.yaml`.
+The formal interface is defined in `recipe.yaml`. Choose input keys from
+`../../recipe-input-glossary.yaml` for shared recipes, or from the same project
+glossary under `skills/catalog/` for personal recipes. Define missing keys in
+the glossary before using them in `recipe.yaml`; `catalog validate` rejects
+unknown keys.
+When invoked with only `--help`, run `.ai-evo/bin/ai-evo-skills catalog describe recipe <namespace>-recipe-<skill-name> --format markdown`
+and return its stdout without planning or executing steps.
 
 ## Procedure
 

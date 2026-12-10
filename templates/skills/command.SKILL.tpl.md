@@ -15,6 +15,12 @@ TODO
 
 ## Interface
 
+Choose input keys from `../../recipe-input-glossary.yaml`. Define missing keys
+there before adding them to this interface; `catalog validate` rejects unknown
+keys.
+When invoked with only `--help`, run `.ai-evo/bin/ai-evo-skills catalog describe cmd <namespace>-cmd-<skill-name> --format markdown`
+and return its stdout without planning or executing the command.
+
 ```yaml ai-evo-interface
 execution-policy:
   workspace: read-write
