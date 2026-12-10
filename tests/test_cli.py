@@ -424,11 +424,119 @@ class CliIntegrationTest(unittest.TestCase):
             self.assertTrue((root / ".ai-evo-prj/skills/config/effort-profiles/abc-default.yaml").is_file())
             self.assertTrue((root / ".ai-evo-prj/skills/catalog/recipes/_steps").is_dir())
             self.assertTrue((root / ".ai-evo-prj/skills/catalog/recipes/_iterations").is_dir())
+            glossary = root / ".ai-evo-prj/skills/catalog/recipe-input-glossary.yaml"
+            self.assertEqual({"version": "1.0", "inputs": {}}, yaml.safe_load(glossary.read_text()))
             self.assertIn("!AGENTS.md", (root / ".gitignore").read_text())
             self.assertTrue((root / ".ai-evo-work").is_dir())
             self.assertEqual(0o700, (root / ".ai-evo-work").stat().st_mode & 0o777)
             self.assertIn(".ai-evo-work", (root / ".gitignore").read_text())
             self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
+
+    def test_catalog_validate_rejects_malformed_recipe_input_glossary(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "codex")
+            glossary = root / ".ai-evo-prj/skills/catalog/recipe-input-glossary.yaml"
+            glossary.write_text('version: "1.0"\ninputs:\n  mode:\n    type: boolean\n    description: Mode\n    choices: [yes, no]\n', encoding="utf-8")
+            result = self.run_cli(root, "catalog", "validate")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("recipe-input-glossary.yaml", result.stderr)
+            self.assertIn("string", result.stderr)
+            glossary.unlink()
+            self.assertEqual(0, self.run_cli(root, "catalog", "validate").returncode)
+
+    def test_catalog_validate_requires_recipe_input_keys_in_glossary(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "codex")
+            self.add_command(root)
+            recipe = root / ".ai-evo-prj/skills/catalog/recipes/abc-recipe-flow"
+            recipe.mkdir()
+            (recipe / "SKILL.md").write_text(VALID_FLOW_SKILL)
+            (recipe / "recipe.yaml").write_text(yaml.safe_dump({
+                "version": "1.0", "name": "abc-recipe-flow",
+                "inputs": {"mode": {"default": "", "description": "Execution mode."}},
+                "steps": [{"id": "inspect", "uses": "abc-inspect"}],
+                "outputs": {"result": {"value": "${{ steps.inspect.output }}"}},
+            }))
+            rejected = self.run_cli(root, "catalog", "validate")
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertIn("input 'mode' is not defined", rejected.stderr)
+            plan = self.run_cli(root, "runtime", "recipe", "plan", "abc-recipe-flow", "--adapter", "codex")
+            self.assertNotEqual(0, plan.returncode)
+            self.assertIn("input 'mode' is not defined", plan.stderr)
+            glossary = root / ".ai-evo-prj/skills/catalog/recipe-input-glossary.yaml"
+            glossary.write_text('version: "1.0"\ninputs:\n  mode:\n    type: string\n    description: Execution mode.\n', encoding="utf-8")
+            accepted = self.run_cli(root, "catalog", "validate")
+            self.assertEqual(0, accepted.returncode, accepted.stderr)
+            created = self.run_cli(root, "catalog", "create", "recipe", "draft", "--catalog")
+            self.assertEqual(0, created.returncode, created.stderr)
+            draft = root / ".ai-evo-prj/skills/catalog/recipes/abc-recipe-draft"
+            self.assertIn("recipe-input-glossary.yaml", (draft / "recipe.yaml").read_text())
+            self.assertIn("catalog validate", (draft / "SKILL.md").read_text())
+
+    def test_catalog_validate_requires_command_input_keys_in_glossary(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "codex")
+            self.add_command(root)
+            skill = root / ".ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md"
+            skill.write_text(VALID_COMMAND.replace(
+                "inputs: {}", "inputs:\n  target: { default: current, description: Ref to inspect. }"))
+            rejected = self.run_cli(root, "catalog", "validate")
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertIn("input 'target' is not defined", rejected.stderr)
+            plan = self.run_cli(root, "runtime", "command", "plan", "abc-inspect", "--adapter", "codex")
+            self.assertNotEqual(0, plan.returncode)
+            self.assertIn("input 'target' is not defined", plan.stderr)
+            glossary = root / ".ai-evo-prj/skills/catalog/recipe-input-glossary.yaml"
+            glossary.write_text('version: "1.0"\ninputs:\n  target:\n    type: string\n    description: Ref to inspect.\n', encoding="utf-8")
+            accepted = self.run_cli(root, "catalog", "validate")
+            self.assertEqual(0, accepted.returncode, accepted.stderr)
+
+    def test_catalog_describe_renders_recipe_and_command_without_execution(self):
+        temporary, root = self.repository()
+        with temporary:
+            self.initialize(root, "codex")
+            self.add_command(root)
+            command = root / ".ai-evo-prj/skills/catalog/commands/abc-inspect/SKILL.md"
+            command.write_text(VALID_COMMAND.replace(
+                "inputs: {}", "inputs:\n  target: { default: current, description: Ref to inspect. }"))
+            recipe = root / ".ai-evo-prj/skills/catalog/recipes/abc-recipe-flow"
+            recipe.mkdir()
+            (recipe / "SKILL.md").write_text(VALID_FLOW_SKILL)
+            (recipe / "recipe.yaml").write_text(yaml.safe_dump({
+                "version": "1.0", "name": "abc-recipe-flow",
+                "inputs": {"mode": {"required": True, "description": "Execution mode."}},
+                "steps": [{"id": "inspect", "uses": "abc-inspect"}],
+                "outputs": {"result": {"value": "${{ steps.inspect.output }}"}},
+            }))
+            glossary = root / ".ai-evo-prj/skills/catalog/recipe-input-glossary.yaml"
+            glossary.write_text('version: "1.0"\ninputs:\n  mode:\n    type: string\n'
+                                '    description: Execution mode.\n    choices: [fast, full]\n'
+                                '  target:\n    type: string\n    description: Ref to inspect.\n', encoding="utf-8")
+            work_before = {path.relative_to(root) for path in (root / ".ai-evo-work").rglob("*")}
+            markdown = self.run_cli(root, "catalog", "describe", "recipe", "abc-recipe-flow")
+            self.assertEqual(0, markdown.returncode, markdown.stderr)
+            for expected in ("# abc-recipe-flow", "Coordinates an example command", "mode=\"<mode>\"",
+                             "| mode | string | yes | — | fast, full | Execution mode. |"):
+                self.assertIn(expected, markdown.stdout)
+            plain = self.run_cli(root, "catalog", "describe", "cmd", "abc-inspect", "--format", "text")
+            self.assertEqual(0, plain.returncode, plain.stderr)
+            self.assertIn("- target (string; default: 'current'): Ref to inspect.", plain.stdout)
+            self.assertNotIn("|---|", plain.stdout)
+            discord = self.run_cli(root, "catalog", "describe", "recipe", "abc-recipe-flow",
+                                   "--format", "discord")
+            self.assertEqual(0, discord.returncode, discord.stderr)
+            self.assertIn('Uso: `!abc-recipe-flow mode="<mode>"`', discord.stdout)
+            self.assertIn("`mode` — obbligatorio · string · scelte: fast, full: Execution mode.",
+                          discord.stdout)
+            self.assertNotIn("|---|", discord.stdout)
+            unknown = self.run_cli(root, "catalog", "describe", "cmd", "abc-recipe-flow")
+            self.assertNotEqual(0, unknown.returncode)
+            self.assertIn("unknown cmd", unknown.stderr)
+            self.assertEqual(work_before, {path.relative_to(root) for path in
+                                           (root / ".ai-evo-work").rglob("*")})
 
     def test_init_is_idempotent_for_matching_namespace_adapters_and_configuration(self):
         temporary, root = self.repository()

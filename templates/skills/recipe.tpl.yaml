@@ -1,6 +1,9 @@
 version: "1.0"
 name: <namespace>-recipe-<skill-name>
 
+# Choose each input key from skills/catalog/recipe-input-glossary.yaml.
+# Define a new key there first, including its type, description and any finite choices.
+# Keep required/default and recipe-specific descriptions here.
 inputs: {}
 
 steps:

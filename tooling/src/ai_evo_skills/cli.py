@@ -27,6 +27,7 @@ from .autopilot import (
     set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
 )
 from .yaml_loading import load_strict_yaml
+from .catalog_description import render_description
 from .catalog_model_routing import (CatalogModelRoutingError, command_choice,
                                     load_catalog_model_routing, requires_current_mode)
 from .process_tree import ProcessTreeError
@@ -403,9 +404,23 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
         elif any(custom_commands.iterdir()):
             errors.append(f"{custom_commands}: personal commands are not allowed; add commands to the shared catalog")
     catalog = skills / "catalog"
+    glossary_path = catalog / "recipe-input-glossary.yaml"
+    glossary_inputs: dict[str, Any] | None = None
+    if os.path.lexists(glossary_path):
+        if glossary_path.is_symlink() or not glossary_path.is_file():
+            errors.append(f"{glossary_path}: expected a regular project file")
+        else:
+            try:
+                glossary = load_yaml(glossary_path)
+                glossary_errors = schema_errors(glossary, engine / "schemas/recipe-input-glossary.schema.json", glossary_path)
+                errors += glossary_errors
+                if not glossary_errors:
+                    glossary_inputs = glossary["inputs"]
+            except EvoError as exc:
+                errors.append(str(exc))
     if catalog.exists() and catalog.is_dir() and not catalog.is_symlink():
         for collection in sorted(catalog.iterdir()):
-            if collection.name not in {"commands", "recipes"}:
+            if collection.name not in {"commands", "recipes", "recipe-input-glossary.yaml"}:
                 errors.append(
                     f"{collection}: unsupported catalog collection; commands belong in catalog/commands, "
                     "steps in catalog/recipes/_steps, and recipes in catalog/recipes or "
@@ -578,6 +593,9 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 except (EvoError, ExecutionError, yaml.YAMLError) as exc:
                     errors.append(str(exc))
                 errors += validate_inputs(inputs, f"{path}:inputs")
+                if expected_kind == "command" and glossary_inputs is not None and isinstance(inputs, dict):
+                    for input_name in sorted(set(inputs) - set(glossary_inputs)):
+                        errors.append(f"{path}: input {input_name!r} is not defined in {glossary_path}")
             else:
                 recipe_path = path.parent / "recipe.yaml"
                 if not recipe_path.exists():
@@ -596,6 +614,9 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                         errors += recipe_validation
                         if not recipe_validation and isinstance(recipe, dict):
                             inputs = recipe.get("inputs", {})
+                            if glossary_inputs is not None:
+                                for input_name in sorted(set(inputs) - set(glossary_inputs)):
+                                    errors.append(f"{recipe_path}: input {input_name!r} is not defined in {glossary_path}")
                             if recipe.get("name") != name:
                                 errors.append(f"{recipe_path}: name must equal SKILL name")
                         if recipe_validation:
@@ -1243,6 +1264,19 @@ def cmd_validate(_: argparse.Namespace) -> None:
     print(f"Valid: {len(context.registry)} skills, {len(context.profiles)} effort profiles, {len(context.config['targets'])} targets.")
 
 
+def cmd_catalog_describe(args: argparse.Namespace) -> None:
+    context = validated_context()
+    skill = context.registry.get(args.name)
+    expected_kind = "command" if args.kind == "cmd" else "recipe"
+    if skill is None or skill.kind != expected_kind or skill.internal:
+        raise EvoError(f"unknown {args.kind} {args.name}")
+    frontmatter, _ = parse_frontmatter(skill.path)
+    glossary_path = context.skills / "catalog/recipe-input-glossary.yaml"
+    glossary = load_yaml(glossary_path)["inputs"] if glossary_path.is_file() else {}
+    print(render_description(skill.name, frontmatter["description"], skill.inputs,
+                             glossary, format=args.format, prefix="!" if args.format == "discord" else ""))
+
+
 def managed_link(path: Path, source_roots: list[Path]) -> bool:
     if not path.is_symlink():
         return False
@@ -1704,6 +1738,9 @@ def _cmd_init_project(args: argparse.Namespace) -> None:
         (project / "setup.yaml", engine / "templates/project/setup.tpl.yaml"),
         (project / "directives/README.md", engine / "templates/directives/README.tpl.md"),
     ]
+    if not already_initialized:
+        generated.append((skills / "catalog/recipe-input-glossary.yaml",
+                          engine / "templates/project/recipe-input-glossary.tpl.yaml"))
     profile_template = engine / "templates/skills/effort-profile.tpl.yaml"
     missing_templates = [str(template) for _, template in generated if not template.is_file()]
     if not profile_template.is_file():
@@ -3111,6 +3148,15 @@ def parser() -> argparse.ArgumentParser:
         description="Check the project catalog, adapters, profiles and publication targets for errors without writing files. No arguments required.",
     )
     validate.set_defaults(func=cmd_validate)
+    describe = catalog_sub.add_parser(
+        "describe", help="render a recipe or command interface as Markdown, plain text, or Discord text",
+        description="Read the validated project catalog and render one recipe or command without executing it.",
+    )
+    describe.add_argument("kind", choices=("recipe", "cmd"), help="kind of catalog skill to describe")
+    describe.add_argument("name", help="exact namespaced skill name")
+    describe.add_argument("--format", choices=("markdown", "text", "discord"), default="markdown",
+                          help="output format (default: markdown)")
+    describe.set_defaults(func=cmd_catalog_describe)
     create = catalog_sub.add_parser(
         "create", help="create a catalog artifact from the canonical template",
         description="Create a new command, recipe-only step, recipe or effort profile from a core template.",

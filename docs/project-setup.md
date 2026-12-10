@@ -90,6 +90,12 @@ directly in `skills/catalog/commands`, `skills/catalog/recipes`, `skills/custom/
 collections, for example under `skills/` or at the project root, and keep per-skill material in that skill's
 `references/` directory.
 
+`workspace init` creates `skills/catalog/recipe-input-glossary.yaml` with an empty `inputs` mapping.
+`catalog validate` checks its version, input names, types, descriptions and optional finite choices.
+The file is optional for projects initialized before this template was added. When present,
+`catalog validate` rejects command and recipe input keys absent from the glossary. It does not yet validate
+values passed to `recipe plan` against logical types or choices.
+
 Project scripts are optional, authored separately from `workspace init`, and called by command procedures when allowed
 by their execution policies. See [commands that use scripts](command-scripts.md) for placement and contracts.
 
