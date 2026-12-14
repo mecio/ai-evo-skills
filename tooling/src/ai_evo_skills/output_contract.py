@@ -127,6 +127,10 @@ def decode_contract(raw, contract):
                 return value
             value = compile_output(contract['presentation'], resolve)
         return value
+    if contract['schema'].get('x-ai-evo-output-format') == 'text':
+        if contract['script_output']['template'] != {'$value': '${{ steps.script.output }}'}:
+            raise ExecutionError('text script output requires an identity template without decoding')
+        return decode_result(raw, contract['schema'])
     from .recipe_output import compile_output
     value = strict_json(raw.decode('utf-8'))
     def resolve(reference):

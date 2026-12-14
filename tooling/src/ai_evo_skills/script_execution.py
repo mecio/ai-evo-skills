@@ -78,6 +78,9 @@ def _load_execution(skill_path, interface):
     output = load_contract(skill_path.parent, {
         'template': spec['output-template'], 'schema': interface['output-schema'],
         'presentations': {'markdown': spec['output-markdown']}}, {}, {'script'})
+    if (output['schema'].get('x-ai-evo-output-format') == 'text'
+            and output['template'] != {'$value': '${{ steps.script.output }}'}):
+        raise ExecutionError('text script output requires an identity template without decoding')
     return {**spec, 'input_schema': schema, 'output': output}
 
 
@@ -120,7 +123,7 @@ def execute(context, step, *, timeout, artifacts_dir=None):
     expected = snapshot(context, skill)
     if (app['script_execution'] != expected or app['execution_policy'] != skill.execution_policy
             or Path(app['working_directory']).resolve() != context.repo.resolve()
-            or app['output_contract'] != {'format': 'json-' + skill.output_schema['type'], 'schema': skill.output_schema,
+            or app['output_contract'] != {'format': 'text' if skill.output_schema.get('x-ai-evo-output-format') == 'text' else 'json-' + skill.output_schema['type'], 'schema': skill.output_schema,
                                         'script_output': expected['output']}):
         raise ExecutionError('script execution snapshot changed; replan before executing')
     profile = context.profiles.get(app['profile']['profile'])

@@ -51,6 +51,38 @@ class ScriptExecutionTest(unittest.TestCase):
         if timeout: args+=['--timeout',str(timeout)]
         return subprocess.run(fixtures.COMMAND+args,cwd=root,env=fixtures.CLI_ENV,input=json.dumps(plan),text=True,capture_output=True)
 
+    def test_text_script_preserves_bytes_and_rejects_bad_tokens_and_templates(self):
+        temporary,root=self.repository()
+        with temporary:
+            skill,script=self.prepare(root)
+            refs=skill.parent/'references'
+            schema={'type':'string','x-ai-evo-output-format':'text','pattern':r'^ready\r?\n?$'}
+            (refs/'output.schema.json').write_text(json.dumps(schema))
+            (refs/'output.tpl.json').write_text(json.dumps({'$value':'${{ steps.script.output }}'}))
+            (refs/'output.md.tpl').write_text('# Token\n{{ markdown }}')
+            for index,(raw,exit_code) in enumerate([(b'ready\r\n',0),(b'ready',0),(b'guess\n',0),(b'ready\n',2)]):
+                script.write_text('#!/usr/bin/env python3\nimport sys\nsys.stdout.buffer.write('+repr(raw)+');sys.exit('+str(exit_code)+')\n')
+                plan=self.plan(root)
+                self.assertEqual('text',plan['application']['output_contract']['format'])
+                plan['application']['command']=['/does/not/exist']
+                artifacts=root/str(index)
+                result=subprocess.run(fixtures.COMMAND+['runtime','command','execute','--artifacts-dir',str(artifacts)],
+                    cwd=root,env=fixtures.CLI_ENV,input=json.dumps(plan).encode(),capture_output=True)
+                if index<2:
+                    self.assertEqual(0,result.returncode,result.stderr)
+                    self.assertEqual(raw,result.stdout)
+                    self.assertEqual(raw.decode(),json.loads((artifacts/'output.json').read_text()))
+                    self.assertIn('ready',(artifacts/'output.discord.md').read_text())
+                    (artifacts/'diagnostic.json').write_text(json.dumps({'code':'output-delivery-failed','native_exit_code':0,'exit_code':1}))
+                    self.assertEqual(raw.decode(),recover_failed_delivery(artifacts,schema,contract=plan['application']['output_contract']))
+                else:
+                    self.assertNotEqual(0,result.returncode)
+                    self.assertFalse((artifacts/'output.json').exists())
+                self.assertEqual(raw,(artifacts/'native.stdout').read_bytes())
+            (refs/'output.tpl.json').write_text(json.dumps({'$value':'${{ steps.script.output }}','decode':'json'}))
+            with self.assertRaisesRegex(ExecutionError,'identity template'):
+                load_execution(skill,self.interface)
+
     def test_direct_execution_both_adapters_preserves_data_and_renders(self):
         temp,root=self.repository()
         with temp:

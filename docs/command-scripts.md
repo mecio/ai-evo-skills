@@ -210,3 +210,16 @@ New commands use [single-source command input schemas](command-inputs.md), inclu
 
 New declarations use the [general execution contract](command-execution.md). Legacy
 `script-execution` declarations and script files without `kind` remain supported.
+
+
+## Text-producing scripts
+
+A script may return exact UTF-8 text when the output schema declares
+`"type": "string"` and `"x-ai-evo-output-format": "text"`. Use an identity JSON
+template `{"$value": "${{ steps.script.output }}"}` without `decode` or pointers.
+The loader and runtime reject other transformations for this protocol.
+The schema validates the native text; stdout retains every byte, including LF or
+CRLF. `output.json` contains the derived JSON string and Markdown/Discord use the
+same presentation renderer. Existing JSON scripts and snapshots remain unchanged.
+Keep recipe token comparisons compatible (for example an explicit `normalize: trim`)
+and test the real helper, invalid tokens, nonzero exits and delivery recovery.
