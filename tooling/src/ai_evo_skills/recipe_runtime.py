@@ -241,8 +241,7 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
                     activity_coordinates[0], activity_coordinates[1], plan['recipe'],
                     prepared['id'], prepared['uses'],
                 )
-            if prepared['application']['mode'] == 'delegated':
-                validate_plan(prepared)
+            validate_plan(prepared, allow_current=True)
             return {**transition, 'status': 'ready', 'step': prepared}
         result = results[cursor]
         if result['step'] != sid:
@@ -258,18 +257,17 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
                 raise ExecutionError('fail-fast forbids results after a failed step')
             return {**transition, 'status': 'failed', 'result': result}
         contract = step['application'].get('output_contract', {})
-        if result['status'] == 'succeeded' and 'presentation' in contract:
-            from .output_contract import format_command_output, decode_contract
+        if result['status'] == 'succeeded' and contract and (
+                'execution' in step['application'] or 'presentation' in contract or 'script_output' in contract):
+            from .output_contract import prepare_result
             raw = result['output']
             raw = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
             try:
-                value = decode_contract(raw.encode('utf-8'), contract)
+                prepared_result = prepare_result(raw.encode('utf-8'), contract, compiled=True)
             except ValueError as exc:
                 raise ExecutionError('invalid command result: ' + str(exc)) from exc
-            if isinstance(value, dict) and value.get('status') in contract['schema'].get('x-ai-evo-stop-statuses', []):
+            if prepared_result['paused']:
                 raise ExecutionError('paused command output cannot be recorded as success')
-            format_command_output(contract, raw.encode('utf-8'), format='markdown')
-            format_command_output(contract, raw.encode('utf-8'), format='discord')
         outputs[sid] = result['output']
         cursor += 1
         return None

@@ -63,3 +63,5 @@ through a local registry. No schema download is needed.
 
 See [component map](component-map.md), [command inputs](command-inputs.md) and
 [command outputs](command-outputs.md). This contract does not authorize deployment.
+
+For current-AI execution, complete the task with [command finalize](command-outputs.md#finalize-current-ai-output). Delegated and script executors use the same result pipeline automatically.

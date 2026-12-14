@@ -19,10 +19,12 @@ class ExecutionTimeout(ExecutionError):
     pass
 
 
-def validate_plan(step: Any) -> None:
+def validate_plan(step: Any, *, allow_current: bool = False) -> None:
     if isinstance(step, dict) and 'when' in step:
         raise ExecutionError('when must be resolved by recipe advance before command execute')
     schema = json.loads(files('ai_evo_skills').joinpath('execution-plan.schema.json').read_text(encoding='utf-8'))
+    if allow_current:
+        schema['properties']['application']['properties']['mode'] = {'enum': ['current', 'delegated']}
     errors = list(Draft202012Validator(schema).iter_errors(step))
     if errors:
         details = '\n'.join(f"- {'.'.join(map(str, error.absolute_path)) or 'plan'}: {error.message}" for error in errors)

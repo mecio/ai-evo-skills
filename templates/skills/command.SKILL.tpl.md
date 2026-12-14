@@ -43,6 +43,10 @@ output-markdown: references/output.md.tpl
    standard input and never append it to the CLI arguments. For delegated execution, pass the complete
    resolved plan JSON to `.ai-evo/bin/ai-evo-skills runtime command execute` on stdin.
 5. TODO
+6. For `mode: current`, save the native result and finalize it using the resolved plan:
+   `.ai-evo/bin/ai-evo-skills runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+   Return its stdout only on exit 0; exit 3 is a pause. Preserve artifacts on failure and
+   correct the output without repeating effects. Delegated execution already finalizes its result.
 
 ## Expected output
 

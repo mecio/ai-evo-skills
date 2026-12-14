@@ -137,6 +137,65 @@ def decode_contract(raw, contract):
     return decode_result(json.dumps(compiled, ensure_ascii=False, allow_nan=False).encode(), contract['schema'])
 
 
+def prepare_result(raw, contract, *, compiled=False):
+    """Validate once, serialize and render fully before reporting any success.
+
+    Native output is compiled once. Journal output is already compiled and must
+    only be checked against the public schema, never transformed a second time.
+    """
+    value = decode_result(raw, contract['schema']) if compiled else decode_contract(raw, contract)
+    serialized = json.dumps(value, ensure_ascii=False, allow_nan=False) + '\n'
+    wire = value if contract['schema'].get('x-ai-evo-output-format') == 'text' else serialized
+    presentation = contract.get('script_output') or contract.get('presentation')
+    rendered = {}
+    if presentation:
+        from .recipe_output import present
+        for format in ('markdown', 'discord'):
+            text = present(presentation, value, format=format)
+            if text is not None:
+                rendered[format] = text
+    paused = isinstance(value, dict) and value.get('status') in contract['schema'].get('x-ai-evo-stop-statuses', [])
+    return {'value': value, 'json': serialized, 'wire': wire,
+            'presentations': rendered, 'paused': paused}
+
+
+def persist_result(artifacts, result):
+    """Persist only a fully prepared result; callers own the attempt directory."""
+    (artifacts / 'output.json').write_text(result['json'], encoding='utf-8')
+    for format, text in result['presentations'].items():
+        name = 'output.md' if format == 'markdown' else 'output.discord.md'
+        (artifacts / name).write_text(text, encoding='utf-8')
+    if result['paused']:
+        (artifacts / 'pause.json').write_text(result['json'], encoding='utf-8')
+
+
+def finalize_current(plan, raw, artifacts_dir):
+    """Finalize already produced current-AI output, without executing any task."""
+    from .execution import validate_plan
+    validate_plan(plan, allow_current=True)
+    app = plan['application']
+    if app['mode'] != 'current' or 'script_execution' in app:
+        raise ExecutionError('finalize requires a current-AI plan; use execute for delegated commands')
+    if 'output_contract' not in app:
+        raise ExecutionError('finalize requires an output contract')
+    artifacts = Path(artifacts_dir).absolute()
+    artifacts.mkdir(parents=True, exist_ok=False)
+    (artifacts / 'plan.json').write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
+    (artifacts / 'native.stdout').write_bytes(raw)
+    diagnostic = {'source': 'current-ai', 'exit_code': 1}
+    try:
+        result = prepare_result(raw, app['output_contract'])
+        persist_result(artifacts, result)
+        status = 3 if result['paused'] else 0
+        diagnostic.update(exit_code=status, code='command-paused' if status else 'completed')
+    except (ValueError, OSError) as exc:
+        diagnostic.update(code='invalid-output', message=str(exc))
+        raise ExecutionError('invalid current-AI output: ' + str(exc)) from exc
+    finally:
+        (artifacts / 'diagnostic.json').write_text(json.dumps(diagnostic) + '\n', encoding='utf-8')
+    return result, status
+
+
 def recover_failed_delivery(artifacts_dir, schema, *, contract=None):
     """Revalidate native output after a successful command lost its result pipe."""
     artifacts = Path(artifacts_dir)
@@ -151,10 +210,11 @@ def recover_failed_delivery(artifacts_dir, schema, *, contract=None):
         if (not isinstance(diagnostic, dict) or diagnostic.get("code") != "output-delivery-failed"
                 or diagnostic.get("native_exit_code") != 0 or diagnostic.get("exit_code") != 1):
             raise ExecutionError("output recovery requires a completed native command and failed delivery")
-        value = decode_contract(output_path.read_bytes(), contract or {"schema": schema})
+        prepared = prepare_result(output_path.read_bytes(), contract or {"schema": schema})
+        value = prepared["value"]
     except (OSError, UnicodeError, ValueError) as exc:
         raise ExecutionError(f"cannot recover delivered output: {exc}") from exc
-    if isinstance(value, dict) and value.get("status") in schema.get("x-ai-evo-stop-statuses", []):
+    if prepared["paused"]:
         raise ExecutionError("paused command output cannot be recovered as success")
     return value
 
@@ -178,23 +238,12 @@ def execute_structured(argv, *, contract, artifacts_dir=None, **kwargs):
             if native_status:
                 diagnostic = {"code": "native-execution-failed", "message": f"native CLI exited with {native_status}"}
             else:
-                value = decode_contract((artifacts / "native.stdout").read_bytes(), contract)
-                if 'script_output' in contract or 'presentation' in contract:
-                    from .recipe_output import present
-                    for format, name in [('markdown', 'output.md'), ('discord', 'output.discord.md')]:
-                        rendered = present(contract.get('script_output') or contract['presentation'], value, format=format)
-                        if rendered is not None:
-                            (artifacts / name).write_text(rendered, encoding='utf-8')
-                # Finish serialization before emitting any bytes or success.
-                payload = (json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
-                (artifacts / 'output.json').write_bytes(payload)
-                if contract['schema'].get('x-ai-evo-output-format') == 'text':
-                    payload = value.encode('utf-8')
-                stops = contract['schema'].get('x-ai-evo-stop-statuses', [])
-                if isinstance(value, dict) and value.get('status') in stops:
+                result = prepare_result((artifacts / "native.stdout").read_bytes(), contract)
+                persist_result(artifacts, result)
+                payload = result['wire'].encode('utf-8')
+                if result['paused']:
                     status = 3
-                    diagnostic = {'code': 'command-paused', 'message': value.get('reason', 'decision required')}
-                    (artifacts / 'pause.json').write_bytes(payload)
+                    diagnostic = {'code': 'command-paused', 'message': result['value'].get('reason', 'decision required')}
         except ExecutionTimeout as exc:
             status = 124
             diagnostic = {"code": "execution-timeout", "message": str(exc)}
@@ -250,15 +299,12 @@ def load_command_presentation(skill_path, interface):
 
 def format_command_output(contract, raw, *, format='markdown'):
     """Validate and compile before rendering; text wire protocols stay unchanged."""
-    value = decode_contract(raw, contract)
-    if format == 'json':
-        return json.dumps(value, ensure_ascii=False, allow_nan=False) + '\n'
-    if format == 'wire':
-        return value if contract['schema'].get('x-ai-evo-output-format') == 'text' else json.dumps(value, ensure_ascii=False, allow_nan=False) + '\n'
-    from .recipe_output import present
-    presentation = contract.get('presentation') or contract.get('script_output')
-    if presentation is None: raise ExecutionError('command has no presentation template')
-    return present(presentation, value, format=format)
+    result = prepare_result(raw, contract)
+    if format in ('json', 'wire'):
+        return result[format]
+    if format not in result['presentations']:
+        raise ExecutionError('command has no presentation for format: ' + format)
+    return result['presentations'][format]
 
 
 def main():

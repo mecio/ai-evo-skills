@@ -40,3 +40,44 @@ Supported formats are `json` (a JSON document), `wire` (the established transpor
 ## Maintenance
 
 Update schema, templates, instructions and affected consumers together. Keep token conditions and byte-sensitive recorders on their existing protocol unless explicitly migrated. The schema path declared in the interface is authoritative; filenames need not be standardized retroactively. Tests: `test_command_output_presentation`, `test_output_contract`, `test_script_execution`, plus affected catalog producer/consumer tests. Preserve failed-delivery recovery and pause invariants.
+
+
+## Finalize current-AI output
+
+Save the fully resolved command plan (or the ready recipe step) and the native
+output to files, then run:
+
+```bash
+.ai-evo/bin/ai-evo-skills runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01
+```
+
+This command validates resolved inputs, compiles native output exactly once,
+validates the public result and renders Markdown/Discord before reporting success.
+It does not run an AI, invoke a capability, replan, or repeat domain effects.
+It accepts only current-AI plans with output contracts. Use `command execute` for
+delegated/script plans, which already finalize their result.
+
+The new artifact directory contains `plan.json`, `native.stdout`, `output.json`,
+presentations when declared, and `diagnostic.json` with `source: current-ai`.
+No native process exit code is invented. Exit 0 means a validated result, exit 3
+means a declared pause (`pause.json`), and exit 1 means failure. Never record a
+pause or failed result as a successful recipe step. Failed output/rendering keeps
+native evidence; invalid inputs are rejected before creating the directory.
+
+Return the successful stdout unchanged to the recipe journal. Journal output is
+the **compiled public result**; it is validated and rendered but never passed
+through the JSON transformation again. This also applies to script output and to
+explicit execution contracts without presentation templates. Legacy schema-only
+recipe snapshots retain their earlier acceptance behavior.
+
+`prepare_result(raw, contract, compiled=False)` is the shared Python API used by
+runners, finalization, formatting and recovery. Pass `compiled=True` only for an
+already compiled public result. Its value, JSON, wire text, presentations and pause
+flag are prepared before persistence through `persist_result`.
+
+If delivery fails, preserve the attempt directory and use the existing formatter
+on its `native.stdout` to recover the result without repeating effects. For a
+current-AI attempt inspect its diagnostic and pause flag before recording success;
+process-only automatic recovery still requires native exit 0 and failed delivery.
+Use a new directory when correcting output; do not overwrite the original attempt.
+The contract proves shape and consistency, not that AI claims describe real effects.

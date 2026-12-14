@@ -2,8 +2,7 @@
 from pathlib import Path
 
 from .execution import ExecutionError, validate_plan
-from .output_contract import decode_contract, strict_json
-from .recipe_output import present
+from .output_contract import prepare_result, strict_json
 
 
 def command_presentations(directory: Path, *, format='discord') -> list[str]:
@@ -18,14 +17,16 @@ def command_presentations(directory: Path, *, format='discord') -> list[str]:
         plan, result, diagnostic = [strict_json(path.read_text(encoding='utf-8')) for path in paths[:3]]
         validate_plan(plan)
         contract = plan['application'].get('output_contract', {})
-        if ('script_execution' not in plan['application'] or 'script_output' not in contract
+        if (not ({'script_output', 'presentation'} & contract.keys())
                 or result.get('kind') != 'cmd' or result.get('name') != plan.get('command')
                 or diagnostic.get('native_exit_code') != 0 or diagnostic.get('exit_code') != 0):
             return []
-        value = decode_contract(paths[3].read_bytes(), contract)
-        if strict_json(result['output']) != value:
+        prepared = prepare_result(paths[3].read_bytes(), contract)
+        value = (result['output'] if contract['schema'].get('x-ai-evo-output-format') == 'text'
+                 else strict_json(result['output']))
+        if prepared['paused'] or value != prepared['value']:
             return []
-        text = present(contract['script_output'], value, format=format)
+        text = prepared['presentations'].get(format)
         return [text.strip()] if text and text.strip() else []
     except (OSError, ValueError, KeyError, TypeError, ExecutionError):
         return []

@@ -2031,6 +2031,25 @@ def read_only_broker_argv(command: list[str], options: list[str], argv: list[str
             "--skip-git-repo-check", *argv[len(prefix):]]
 
 
+def cmd_command_finalize(args: argparse.Namespace) -> None:
+    from .output_contract import finalize_current, strict_json
+    try:
+        plan = strict_json(args.plan.read_text(encoding='utf-8'))
+        result, status = finalize_current(plan, args.input.read_bytes(), args.artifacts_dir)
+    except ValueError as exc:
+        raise EvoError(str(exc)) from exc
+    try:
+        sys.stdout.buffer.write(result['wire'].encode('utf-8'))
+        sys.stdout.buffer.flush()
+    except OSError as exc:
+        diagnostic = args.artifacts_dir / 'diagnostic.json'
+        data = strict_json(diagnostic.read_text(encoding='utf-8'))
+        data.update(exit_code=1, code='output-delivery-failed', message=str(exc))
+        diagnostic.write_text(json.dumps(data) + '\n', encoding='utf-8')
+        raise EvoError('output delivery failed; recover the saved result without executing again') from exc
+    raise SystemExit(status)
+
+
 def cmd_command_execute(args: argparse.Namespace) -> None:
     """Consume a trusted local plan without reading or planning the catalog again."""
     try:
@@ -3359,7 +3378,7 @@ def parser() -> argparse.ArgumentParser:
     )
     runtime_sub = runtime.add_subparsers(dest="runtime_command", required=True)
     command_root = runtime_sub.add_parser(
-        "command", help="plan or execute one catalog command",
+        "command", help="plan, execute or finalize one catalog command",
         description="Resolve a command plan or execute a trusted delegated plan supplied on stdin.",
     )
     command_sub = command_root.add_subparsers(dest="command_command", required=True)
@@ -3400,6 +3419,12 @@ def parser() -> argparse.ArgumentParser:
     execute.add_argument("--conversation-origin", action="store_true",
                          help="sanitize transient native-session variables for a conversation turn")
     execute.set_defaults(func=cmd_command_execute)
+    finalize = command_sub.add_parser('finalize', help='validate and persist current-AI output without executing again')
+    finalize.add_argument('--plan', required=True, type=Path, help='resolved current-AI command or recipe-step plan')
+    finalize.add_argument('--input', required=True, type=Path, help='native output file, preserved byte for byte')
+    finalize.add_argument('--artifacts-dir', required=True, type=Path, help='new directory for validated result and presentations')
+    finalize.set_defaults(func=cmd_command_finalize)
+
     recipe_root = runtime_sub.add_parser(
         "recipe", help="plan, advance or recover a recipe runtime",
         description="Resolve recipe plans and deterministically advance or recover their runtime state.",
