@@ -50,7 +50,7 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
             value = recover_failed_delivery(directory / f"step-{index:03d}", contract["schema"], contract=contract)
         except ExecutionError:
             raise
-        output = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        output = value if contract['schema'].get('x-ai-evo-output-format') == 'text' else json.dumps(value, ensure_ascii=False, allow_nan=False)
     if len(output) > 512 * 1024:
         raise RuntimeError("skill output exceeds 512 KiB; inspect private conversation artifacts")
     return output

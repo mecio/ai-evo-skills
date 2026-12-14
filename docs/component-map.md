@@ -117,3 +117,13 @@ following [AGENTS.md](../AGENTS.md).
 | Derive direct-script codecs | `script_execution.py::load_execution` | Read property codecs; reject conflicting execution declarations |
 | Scaffold a command | `templates/skills/command.SKILL.tpl.md`, `command.input.schema.tpl.json` | Create one external input source |
 | Author and maintain commands | [Command input schemas](command-inputs.md) | Format, lifecycle, compatibility and focused tests |
+
+### Command result presentation
+
+| Need | Component | Responsibility |
+| --- | --- | --- |
+| Load non-script output templates | `output_contract.py::load_command_presentation` | Safe files and references independent of executor |
+| Validate, compile and render a saved result | `format_command_output`, `python -m ai_evo_skills.output_contract` | JSON, wire, Markdown and Discord without rerunning effects |
+| Preserve scalar/text consumers | Explicit `x-ai-evo-output-format: text` schema, `decode_result` | Validate UTF-8 text without changing bytes |
+| Reject invalid current-AI recipe results | `recipe_runtime.py::advance_recipe` | Validate new presentation contracts before downstream consumers |
+| Maintain output contracts | [Command outputs](command-outputs.md) | Formats, compatibility, artifacts and checks |

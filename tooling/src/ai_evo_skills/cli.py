@@ -117,6 +117,7 @@ class Skill:
     recipe_coordinator: bool = False
     script_execution: dict[str, Any] | None = None
     input_contract: dict[str, Any] | None = None
+    output_presentation: dict[str, Any] | None = None
 
 
 @dataclass
@@ -251,7 +252,7 @@ def parse_command_interface(body: str, path: Path) -> tuple[dict[str, Any], dict
     if isinstance(data, dict) and "executor" in data:
         raise EvoError(f"{path}: commands always use the current AI; executor is only supported on recipe steps")
     if (not isinstance(data, dict) or "execution-policy" not in data or not {"inputs", "input-schema"} & set(data)
-            or set(data) - {"inputs", "execution-policy", "output-schema", "input-schema", "script-execution"}):
+            or set(data) - {"inputs", "execution-policy", "output-schema", "input-schema", "script-execution", "output-template", "output-markdown"}):
         raise EvoError(f"{path}: interface requires inputs or input-schema and execution-policy; optional contracts are output-schema and script-execution")
     policy = data.get("execution-policy")
     if ("inputs" in data and not isinstance(data["inputs"], dict)) or not isinstance(policy, dict):
@@ -583,6 +584,7 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
             output_schema = None
             script_execution = None
             input_contract = None
+            output_presentation = None
             inputs: dict[str, Any] = {}
             if expected_kind in {"command", "step"}:
                 extra = [
@@ -602,6 +604,8 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                     from .input_contract import load_command_inputs
                     inputs, input_contract = load_command_inputs(path, interface)
                     script_execution = load_execution(path, interface)
+                    from .output_contract import load_command_presentation
+                    output_presentation = load_command_presentation(path, interface)
                 except (EvoError, ExecutionError, yaml.YAMLError) as exc:
                     errors.append(str(exc))
                 errors += validate_inputs(inputs, f"{path}:inputs")
@@ -648,7 +652,7 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 errors += validate_references(path.parent, "recipe")
             registry[name] = Skill(
                 name, expected_kind, path, inputs, execution_policy, recipe, output_schema, internal,
-                metadata.get("ai-evo-recipe-coordinator") is True and expected_kind == "command", script_execution, input_contract,
+                metadata.get("ai-evo-recipe-coordinator") is True and expected_kind == "command", script_execution, input_contract, output_presentation,
             )
 
     profiles: dict[str, dict[str, Any]] = {}
@@ -1244,7 +1248,9 @@ def command_application(
     restrictive_policy = policy.get("workspace") == "read-only" or policy.get("network") == "disabled"
     output_contract = None
     if skill.output_schema is not None:
-        output_contract = {"format": "json-" + skill.output_schema["type"], "schema": skill.output_schema}
+        output_contract = {"format": "text" if skill.output_schema.get("x-ai-evo-output-format") == "text" else "json-" + skill.output_schema["type"], "schema": skill.output_schema}
+        if skill.output_presentation:
+            output_contract["presentation"] = skill.output_presentation
     script_snapshot = None
     if skill.script_execution is not None:
         from .script_execution import snapshot
@@ -1495,7 +1501,10 @@ def cmd_create(args: argparse.Namespace) -> None:
     if args.create_kind == "command":
         destination = context.skills / "catalog/commands" / name
         files = [(context.engine / "templates/skills/command.SKILL.tpl.md", destination / "SKILL.md"),
-                 (context.engine / "templates/skills/command.input.schema.tpl.json", destination / "references/input.schema.json")]
+                 (context.engine / "templates/skills/command.input.schema.tpl.json", destination / "references/input.schema.json"),
+                 (context.engine / "templates/skills/command.output.schema.tpl.json", destination / "references/output.schema.json"),
+                 (context.engine / "templates/skills/command.output.tpl.json", destination / "references/output.tpl.json"),
+                 (context.engine / "templates/skills/command.output.md.tpl", destination / "references/output.md.tpl")]
     elif args.create_kind == "step":
         destination = context.skills / "catalog/recipes/_steps" / name
         files = [(context.engine / "templates/skills/step.SKILL.tpl.md", destination / "SKILL.md")]

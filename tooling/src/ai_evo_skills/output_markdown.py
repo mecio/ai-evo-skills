@@ -53,7 +53,7 @@ def parse(template):
         else:
             parts = token.split(' ', 1)
             kind = parts[0] if parts[0] in ('list', 'fields', 'table', 'markdown') else 'value'
-            argument = parts[1].strip() if kind != 'value' and len(parts) == 2 else token
+            argument = (parts[1].strip() if len(parts) == 2 else '') if kind != 'value' else token
             columns = []
             if kind == 'table':
                 fields = [part.strip() for part in argument.split('|')]

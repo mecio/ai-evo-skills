@@ -26,6 +26,9 @@ execution-policy:
   workspace: read-write
   network: auto
 input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
 ```
 
 ## Procedure

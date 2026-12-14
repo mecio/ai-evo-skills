@@ -34,8 +34,10 @@ def check_schema(schema):
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
         raise ExecutionError(f"invalid output schema: {exc.message}") from exc
-    if not isinstance(schema, dict) or schema.get("type") not in ("object", "array"):
-        raise ExecutionError("output schema must describe an object or array")
+    if (not isinstance(schema, dict) or schema.get("type") not in ("object", "array", "string")
+            or (schema.get("type") == "string" and schema.get("x-ai-evo-output-format") != "text")
+            or (schema.get("type") != "string" and "x-ai-evo-output-format" in schema)):
+        raise ExecutionError("output schema must describe an object or array, or an explicitly declared text string")
     stops = schema.get('x-ai-evo-stop-statuses', [])
     if (not isinstance(stops, list) or any(not isinstance(status, str) or not status for status in stops)
             or len(set(stops)) != len(stops)):
@@ -79,6 +81,10 @@ def load_output_schema(skill_path, relative):
 
 def decode_result(raw, schema):
     text = raw.decode("utf-8")
+    if schema.get('x-ai-evo-output-format') == 'text':
+        error = next(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(text), None)
+        if error: raise ValueError('text output schema violation: ' + error.message)
+        return text
     try:
         value = strict_json(text)
     except ValueError:
@@ -112,7 +118,15 @@ def decode_result(raw, schema):
 
 def decode_contract(raw, contract):
     if 'script_output' not in contract:
-        return decode_result(raw, contract['schema'])
+        value = decode_result(raw, contract['schema'])
+        if 'presentation' in contract:
+            from .recipe_output import compile_output
+            def resolve(reference):
+                if reference != '${{ steps.command.output }}':
+                    raise ExecutionError('unknown command output reference')
+                return value
+            value = compile_output(contract['presentation'], resolve)
+        return value
     from .recipe_output import compile_output
     value = strict_json(raw.decode('utf-8'))
     def resolve(reference):
@@ -165,15 +179,17 @@ def execute_structured(argv, *, contract, artifacts_dir=None, **kwargs):
                 diagnostic = {"code": "native-execution-failed", "message": f"native CLI exited with {native_status}"}
             else:
                 value = decode_contract((artifacts / "native.stdout").read_bytes(), contract)
-                if 'script_output' in contract:
+                if 'script_output' in contract or 'presentation' in contract:
                     from .recipe_output import present
                     for format, name in [('markdown', 'output.md'), ('discord', 'output.discord.md')]:
-                        rendered = present(contract['script_output'], value, format=format)
+                        rendered = present(contract.get('script_output') or contract['presentation'], value, format=format)
                         if rendered is not None:
                             (artifacts / name).write_text(rendered, encoding='utf-8')
                 # Finish serialization before emitting any bytes or success.
                 payload = (json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
                 (artifacts / 'output.json').write_bytes(payload)
+                if contract['schema'].get('x-ai-evo-output-format') == 'text':
+                    payload = value.encode('utf-8')
                 stops = contract['schema'].get('x-ai-evo-stop-statuses', [])
                 if isinstance(value, dict) and value.get('status') in stops:
                     status = 3
@@ -211,3 +227,54 @@ def execute_structured(argv, *, contract, artifacts_dir=None, **kwargs):
         except OSError:
             pass  # The durable diagnostic remains available if stderr is closed.
     return status
+
+
+def load_command_presentation(skill_path, interface):
+    """Load optional command templates, independently of the executor."""
+    keys = {'output-template', 'output-markdown'}
+    if not keys & interface.keys():
+        return None
+    if not keys <= interface.keys() or 'output-schema' not in interface:
+        raise ExecutionError('command presentation requires output-schema, output-template and output-markdown')
+    if 'script-execution' in interface:
+        raise ExecutionError('direct scripts declare output templates in execution.json only')
+    for key in (*keys, 'output-schema'):
+        if not isinstance(interface[key], str) or not interface[key].startswith('references/'):
+            raise ExecutionError('command output files must be under references/')
+    from .recipe_output import load_contract
+    return load_contract(skill_path.parent, {'template':interface['output-template'],
+        'schema':interface['output-schema'], 'presentations':{'markdown':interface['output-markdown']}}, {}, {'command'})
+
+
+def format_command_output(contract, raw, *, format='markdown'):
+    """Validate and compile before rendering; text wire protocols stay unchanged."""
+    value = decode_contract(raw, contract)
+    if format == 'json':
+        return json.dumps(value, ensure_ascii=False, allow_nan=False) + '\n'
+    if format == 'wire':
+        return value if contract['schema'].get('x-ai-evo-output-format') == 'text' else json.dumps(value, ensure_ascii=False, allow_nan=False) + '\n'
+    from .recipe_output import present
+    presentation = contract.get('presentation') or contract.get('script_output')
+    if presentation is None: raise ExecutionError('command has no presentation template')
+    return present(presentation, value, format=format)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description='Validate and format one command result from its resolved plan')
+    parser.add_argument('--plan', required=True, type=Path)
+    parser.add_argument('--input', required=True, type=Path)
+    parser.add_argument('--format', choices=['json','wire','markdown','discord'], default='markdown')
+    args = parser.parse_args()
+    try:
+        plan = strict_json(args.plan.read_text(encoding='utf-8'))
+        contract = plan['application']['output_contract']
+        check_schema(contract['schema'])
+        rendered = format_command_output(contract, args.input.read_bytes(), format=args.format)
+        sys.stdout.write(rendered)
+    except (ValueError, KeyError, OSError) as exc:
+        parser.exit(1, 'error: ' + str(exc) + '\n')
+
+
+if __name__ == '__main__':
+    main()

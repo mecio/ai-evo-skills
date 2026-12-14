@@ -424,3 +424,5 @@ CLI arguments, template syntax and helper imports remain compatible.
 Declare `input-schema` and `script-execution` next to `output-schema` to execute a project capability without invoking an AI. The complete file layout, typed codecs, argument grammar, trust boundary and migration checklist are in [Deterministic command scripts](command-scripts.md). Commands without that declaration keep their existing execution path.
 
 New commands use [external input schemas](command-inputs.md) as their single source of metadata, defaults and codecs, whether executed by an AI or script. Existing inline interfaces remain supported.
+
+Command output schemas and templates work independently of the executor; see [command output contracts](command-outputs.md), including explicitly preserved text protocols.

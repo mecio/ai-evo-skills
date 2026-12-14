@@ -208,13 +208,32 @@
             "format": {
               "enum": [
                 "json-object",
-                "json-array"
+                "json-array",
+                "text"
               ]
             },
             "schema": {
               "type": "object"
             },
             "script_output": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "template",
+                "schema",
+                "markdown"
+              ],
+              "properties": {
+                "template": {},
+                "schema": {
+                  "type": "object"
+                },
+                "markdown": {
+                  "type": "string"
+                }
+              }
+            },
+            "presentation": {
               "type": "object",
               "additionalProperties": false,
               "required": [

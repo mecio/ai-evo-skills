@@ -257,6 +257,19 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
             if cursor != len(results) - 1:
                 raise ExecutionError('fail-fast forbids results after a failed step')
             return {**transition, 'status': 'failed', 'result': result}
+        contract = step['application'].get('output_contract', {})
+        if result['status'] == 'succeeded' and 'presentation' in contract:
+            from .output_contract import format_command_output, decode_contract
+            raw = result['output']
+            raw = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+            try:
+                value = decode_contract(raw.encode('utf-8'), contract)
+            except ValueError as exc:
+                raise ExecutionError('invalid command result: ' + str(exc)) from exc
+            if isinstance(value, dict) and value.get('status') in contract['schema'].get('x-ai-evo-stop-statuses', []):
+                raise ExecutionError('paused command output cannot be recorded as success')
+            format_command_output(contract, raw.encode('utf-8'), format='markdown')
+            format_command_output(contract, raw.encode('utf-8'), format='discord')
         outputs[sid] = result['output']
         cursor += 1
         return None
