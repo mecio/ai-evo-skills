@@ -47,31 +47,23 @@ remain valid. To rename one, update its directory, frontmatter, planning instruc
 
 ## Command contract
 
-Every command directory contains `SKILL.md` and may contain `references/` for documents and output schemas. It uses Agent Skills frontmatter plus one formal interface:
+Every command directory contains `SKILL.md` and `references/input.schema.json`. The formal interface links the input schema:
 
 ```yaml ai-evo-interface
+input-schema: references/input.schema.json
 execution-policy:
   workspace: read-only
   network: disabled
-inputs:
-  target:
-    description: Git branch, commit or diff to inspect.
-    required: true
-  focus:
-    description: Area that deserves particular attention.
-    default: general
 ```
 
-Every input must declare a non-empty description and exactly one of `required: true` or a string `default`.
-Unknown, duplicate and missing required inputs stop planning. Invocation uses `key=value`; quote values that
-contain spaces.
+The schema is the single source of names, descriptions, required inputs, typed defaults and explicit codecs. Each property has a description and is either required or has a default. See [command input schemas](command-inputs.md) for a complete example and legacy compatibility. Unknown, duplicate and missing required inputs stop planning. Invocation uses `key=value`; quote values that contain spaces. Inline `inputs` remain supported for existing commands and steps.
 
 Every command and step `SKILL.md` must contain exactly one H1 title, followed by these non-empty H2 sections
 once and in this order: `Purpose`, `Interface`, `Procedure`, `Expected output`, `Constraints`, `Success criteria`
 and `Examples`. Use the generated template as the starting point; do not add extra H2 sections or move these
 sections to suit an individual skill.
 
-Commands use the invoking AI unless they declare direct `script-execution`. Their interfaces contain `inputs`, `execution-policy` and optional input/output and script contracts;
+Commands use the invoking AI unless they declare direct `script-execution`. Their interfaces contain `input-schema`, `execution-policy` and optional output and script contracts;
 an `executor` field is invalid, including `executor: current`. Choose another executor only on a recipe
 step to reuse the same command with different AIs.
 
@@ -430,3 +422,5 @@ CLI arguments, template syntax and helper imports remain compatible.
 ### Direct mechanical commands
 
 Declare `input-schema` and `script-execution` next to `output-schema` to execute a project capability without invoking an AI. The complete file layout, typed codecs, argument grammar, trust boundary and migration checklist are in [Deterministic command scripts](command-scripts.md). Commands without that declaration keep their existing execution path.
+
+New commands use [external input schemas](command-inputs.md) as their single source of metadata, defaults and codecs, whether executed by an AI or script. Existing inline interfaces remain supported.

@@ -6,7 +6,6 @@
   "required": [
     "capability",
     "arguments",
-    "codecs",
     "output-template",
     "output-markdown"
   ],

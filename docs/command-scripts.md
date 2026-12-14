@@ -25,9 +25,9 @@ The runtime invokes the project capability directly, without starting an AI proc
 
 | File | Purpose | Owner |
 | --- | --- | --- |
-| `SKILL.md` | Public inputs, execution policy, links to contracts | Command author |
-| `references/execution.json` | Capability, argument mapping, codecs, JSON and Markdown template paths | Command author |
-| `references/input.schema.json` | Complete normalized input object; reject unknown keys | Command author |
+| `SKILL.md` | Execution policy and links to contracts | Command author |
+| `references/execution.json` | Capability, argument mapping, JSON and Markdown template paths | Command author |
+| `references/input.schema.json` | Descriptions, required fields, defaults, codecs and constraints; reject unknown keys | Command author |
 | `references/output.schema.json` | Complete final machine result, including variants and stop statuses | Command author |
 | `references/output.tpl.json` | Deterministic transformation of native JSON | Command author |
 | `references/output.md.tpl` | Human presentation; shared Markdown and Discord transformers | Command author |
@@ -47,9 +47,6 @@ execution-policy:
   workspace: read-write
   network: disabled
   capabilities: [acme.record]
-inputs:
-  issue: { required: true, description: "Positive issue number." }
-  report: { required: true, description: "Verified report JSON." }
 ```
 
 The matching project capability fixes the executable and operation:
@@ -69,7 +66,6 @@ capabilities:
 ```json
 {
   "capability": "acme.record",
-  "codecs": {"issue": "integer", "report": "json"},
   "arguments": ["--issue", {"input": "issue"}, "--report", "-"],
   "stdin": "report",
   "output-template": "references/output.tpl.json",
@@ -77,7 +73,7 @@ capabilities:
 }
 ```
 
-`references/input.schema.json` requires all resolved inputs, including inputs with defaults:
+`references/input.schema.json` defines required caller inputs and typed defaults for optional inputs:
 
 ```json
 {
@@ -86,8 +82,10 @@ capabilities:
   "additionalProperties": false,
   "required": ["issue", "report"],
   "properties": {
-    "issue": {"type": "integer", "minimum": 1},
+    "issue": {"type": "integer", "minimum": 1, "description": "Positive issue number", "x-ai-evo-codec": "integer"},
     "report": {
+      "description": "Verified report",
+      "x-ai-evo-codec": "json",
       "type": "object",
       "additionalProperties": false,
       "required": ["status", "summary"],
@@ -206,3 +204,5 @@ Existing commands without `script-execution` retain the AI route and existing ou
 ## Shared recipe input validation
 
 Command normalization is now implemented in `input_contract.py` and re-exported by `script_execution.py` for compatibility. Recipes use the same validator with a single external schema; see [recipe input schemas](recipe-inputs.md). Existing command interface files and codec declarations remain compatible.
+
+New commands use [single-source command input schemas](command-inputs.md), including AI commands. Legacy inline/script interfaces remain supported; new execution files derive codecs from the input schema.

@@ -137,7 +137,12 @@ def project_catalog_description(project: Path, kind: str, name: str, *, format: 
             interface = load_strict_yaml(blocks[0])
         except yaml.YAMLError as exc:
             raise CatalogDescriptionError(f"invalid command interface: {skill_path}: {exc}") from exc
-        inputs = interface.get("inputs", {}) if isinstance(interface, dict) else None
+        from .input_contract import load_command_inputs
+        from .execution import ExecutionError
+        try:
+            inputs, contract = load_command_inputs(skill_path, interface) if isinstance(interface, dict) else (None, None)
+        except ExecutionError as exc:
+            raise CatalogDescriptionError(str(exc)) from exc
     if not isinstance(inputs, dict):
         raise CatalogDescriptionError(f"invalid skill inputs: {skill_path}")
     if any(not isinstance(key, str) or not isinstance(spec, dict)

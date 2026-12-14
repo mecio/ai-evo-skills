@@ -233,6 +233,9 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
                                  for name, value in check['with'].items()}
             from .input_contract import validate_checks
             validate_checks(prepared.get('input_checks', []))
+            if 'input_contract' in prepared['application']:
+                from .input_contract import normalize_inputs
+                normalize_inputs(prepared['application']['input_contract'], prepared['with'])
             if activity_coordinates is not None:
                 prepared['activity'] = make_context(
                     activity_coordinates[0], activity_coordinates[1], plan['recipe'],

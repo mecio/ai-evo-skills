@@ -1,7 +1,6 @@
 """Shared input schema loading, explicit decoding and wire-compatible metadata."""
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -140,3 +139,16 @@ def input_glossary(contract):
         if 'enum' in definition:
             result[key]['choices'] = [str(value) for value in definition['enum']]
     return result
+
+
+def load_command_inputs(path, interface):
+    """New commands use one schema; legacy direct commands retain inline metadata."""
+    if 'inputs' in interface and 'input-schema' in interface:
+        if 'script-execution' not in interface:
+            raise ExecutionError('declare either inputs or input-schema, never both')
+        # Original direct-script format: execution.json owns codecs, inline inputs
+        # own defaults, and the schema validates the fully resolved values.
+        return interface['inputs'], None
+    if not {'inputs', 'input-schema'} & interface.keys():
+        raise ExecutionError('command requires inputs or input-schema')
+    return load_recipe_inputs(path, interface)

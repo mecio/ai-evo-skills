@@ -15,34 +15,43 @@ from .recipe_output import load_contract, schema_check, strict_json
 
 def _load_execution(skill_path, interface):
     if 'script-execution' not in interface:
-        if 'input-schema' in interface:
-            raise ExecutionError('input-schema currently requires script-execution')
         return None
     if not {'input-schema', 'output-schema'} <= interface.keys():
         raise ExecutionError('script-execution requires input-schema and output-schema')
+    from .input_contract import load_command_inputs
+    inputs, input_contract = load_command_inputs(skill_path, interface)
     spec = read_reference(skill_path, interface['script-execution'])
     contract_schema = strict_json(Path(__file__).with_name('script-execution.schema.json').read_text())
     error = next(Draft202012Validator(contract_schema).iter_errors(spec), None)
     if error: raise ExecutionError('invalid script execution contract: ' + error.message)
+    if input_contract is not None:
+        if 'codecs' in spec and spec['codecs'] != input_contract['codecs']:
+            raise ExecutionError('execution codecs conflict with the input schema')
+        spec = {**spec, 'codecs': input_contract['codecs']}
+    elif 'codecs' not in spec:
+        raise ExecutionError('legacy script-execution requires codecs')
     required = {'capability', 'arguments', 'codecs', 'output-template', 'output-markdown'}
     if not isinstance(spec, dict) or not required <= spec.keys() or spec.keys() - required - {'stdin'}:
         raise ExecutionError('invalid script-execution contract keys')
     schema = read_reference(skill_path, interface['input-schema'])
     schema_check(schema)
+    if input_contract is not None:
+        # Execution receives the complete values after defaults are resolved.
+        schema = {**schema, 'required': list(inputs)}
     if (not isinstance(schema, dict) or schema.get('type') != 'object' or schema.get('additionalProperties') is not False
-            or set(schema.get('properties', {})) != set(interface['inputs'])
-            or set(schema.get('required', [])) != set(interface['inputs'])):
+            or set(schema.get('properties', {})) != set(inputs)
+            or set(schema.get('required', [])) != set(inputs)):
         raise ExecutionError('input schema must require exactly the resolved interface inputs and reject extras')
     from .output_contract import check_schema
     check_schema(schema)
-    if not isinstance(spec['codecs'], dict) or set(spec['codecs']) - set(interface['inputs']):
+    if not isinstance(spec['codecs'], dict) or set(spec['codecs']) - set(inputs):
         raise ExecutionError('unknown script input codec')
     if any(codec not in ('json', 'integer', 'boolean') for codec in spec['codecs'].values()):
         raise ExecutionError('script input codecs are json, integer or boolean')
     if not isinstance(spec['arguments'], list):
         raise ExecutionError('script arguments must be a list')
     def source(name):
-        if not isinstance(name, str) or name not in interface['inputs']:
+        if not isinstance(name, str) or name not in inputs:
             raise ExecutionError('unknown script input reference')
     for arg in spec['arguments']:
         if isinstance(arg, str):

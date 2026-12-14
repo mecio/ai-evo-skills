@@ -250,11 +250,11 @@ def parse_command_interface(body: str, path: Path) -> tuple[dict[str, Any], dict
     data = load_strict_yaml(blocks[0])
     if isinstance(data, dict) and "executor" in data:
         raise EvoError(f"{path}: commands always use the current AI; executor is only supported on recipe steps")
-    if (not isinstance(data, dict) or not {"inputs", "execution-policy"} <= set(data)
+    if (not isinstance(data, dict) or "execution-policy" not in data or not {"inputs", "input-schema"} & set(data)
             or set(data) - {"inputs", "execution-policy", "output-schema", "input-schema", "script-execution"}):
-        raise EvoError(f"{path}: interface requires inputs and execution-policy; optional contracts are output-schema, input-schema and script-execution")
+        raise EvoError(f"{path}: interface requires inputs or input-schema and execution-policy; optional contracts are output-schema and script-execution")
     policy = data.get("execution-policy")
-    if not isinstance(data.get("inputs"), dict) or not isinstance(policy, dict):
+    if ("inputs" in data and not isinstance(data["inputs"], dict)) or not isinstance(policy, dict):
         raise EvoError(f"{path}: malformed command interface")
     if (
         not {"workspace", "network"} <= set(policy)
@@ -270,7 +270,9 @@ def parse_command_interface(body: str, path: Path) -> tuple[dict[str, Any], dict
                 or len(set(names)) != len(names)):
             raise EvoError(f"{path}: {key} must be a list of unique capability names")
     schema = load_output_schema(path, data["output-schema"]) if "output-schema" in data else None
-    return data["inputs"], policy, schema
+    from .input_contract import load_command_inputs
+    inputs, _ = load_command_inputs(path, data)
+    return inputs, policy, schema
 
 
 def validate_inputs(inputs: Any, label: str) -> list[str]:
@@ -596,7 +598,10 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 try:
                     inputs, execution_policy, output_schema = parse_command_interface(body, path)
                     from .script_execution import load_execution
-                    script_execution = load_execution(path, load_strict_yaml(re.search(r"```yaml ai-evo-interface\n(.*?)\n```", body, re.S)[1]))
+                    interface = load_strict_yaml(re.search(r"```yaml ai-evo-interface\n(.*?)\n```", body, re.S)[1])
+                    from .input_contract import load_command_inputs
+                    inputs, input_contract = load_command_inputs(path, interface)
+                    script_execution = load_execution(path, interface)
                 except (EvoError, ExecutionError, yaml.YAMLError) as exc:
                     errors.append(str(exc))
                 errors += validate_inputs(inputs, f"{path}:inputs")
@@ -1249,6 +1254,7 @@ def command_application(
     return {
         **({"output_contract": output_contract} if output_contract else {}),
         **({"script_execution": script_snapshot} if script_snapshot else {}),
+        **({"input_contract": skill.input_contract} if skill.input_contract else {}),
         "executor": adapter_id,
         "mode": "delegated" if delegated else "current",
         "command": command,
@@ -1488,7 +1494,8 @@ def cmd_create(args: argparse.Namespace) -> None:
     replacements = {"namespace": namespace, "skill-name": short, "profile-name": short}
     if args.create_kind == "command":
         destination = context.skills / "catalog/commands" / name
-        files = [(context.engine / "templates/skills/command.SKILL.tpl.md", destination / "SKILL.md")]
+        files = [(context.engine / "templates/skills/command.SKILL.tpl.md", destination / "SKILL.md"),
+                 (context.engine / "templates/skills/command.input.schema.tpl.json", destination / "references/input.schema.json")]
     elif args.create_kind == "step":
         destination = context.skills / "catalog/recipes/_steps" / name
         files = [(context.engine / "templates/skills/step.SKILL.tpl.md", destination / "SKILL.md")]
@@ -2361,6 +2368,9 @@ def cmd_command_plan(args: argparse.Namespace) -> None:
                                             model_escalation_reason=args.deep_reason),
         "handoff": resolved_handoff(skill, recipe=False),
     }
+    if skill.input_contract:
+        from .input_contract import normalize_inputs
+        normalize_inputs(skill.input_contract, payload['with'])
     if skill.script_execution is not None:
         from .script_execution import normalize_inputs
         normalize_inputs(skill.script_execution, payload['with'])

@@ -30,6 +30,9 @@ def validate_plan(step: Any) -> None:
     validate_step_consistency(step)
     from .input_contract import validate_checks
     validate_checks(step.get('input_checks', []))
+    if 'input_contract' in step['application']:
+        from .input_contract import normalize_inputs
+        normalize_inputs(step['application']['input_contract'], step['with'])
     if 'script_execution' in step['application']:
         from .script_execution import normalize_inputs
         normalize_inputs(step['application']['script_execution'], step['with'])

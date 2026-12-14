@@ -490,6 +490,29 @@
               "pattern": "^[a-f0-9]{64}$"
             }
           }
+        },
+        "input_contract": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "input_schema",
+            "codecs"
+          ],
+          "properties": {
+            "input_schema": {
+              "type": "object"
+            },
+            "codecs": {
+              "type": "object",
+              "additionalProperties": {
+                "enum": [
+                  "json",
+                  "integer",
+                  "boolean"
+                ]
+              }
+            }
+          }
         }
       },
       "allOf": [

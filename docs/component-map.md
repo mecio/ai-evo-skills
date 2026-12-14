@@ -107,3 +107,13 @@ following [AGENTS.md](../AGENTS.md).
 | Protect nested and iterative calls | `cli.py::cmd_recipe_plan`, `recipe_runtime.py`, `execution.py` | Bind, resolve and validate `input_checks` snapshots |
 | Create a recipe with an external input contract | `templates/skills/recipe.input.schema.tpl.json` and recipe scaffold | New schemas by default; old inline declarations remain supported |
 | Use and maintain the format | [Recipe input schemas](recipe-inputs.md) | Rules, examples, compatibility and focused checks |
+
+### Command input contracts
+
+| Need | Component | Responsibility |
+| --- | --- | --- |
+| Load command metadata | `input_contract.py::load_command_inputs` | Single external schema; compatibility with inline and legacy script interfaces |
+| Validate AI and script command input | `normalize_inputs`, `cli.py`, `execution.py`, `recipe_runtime.py` | Check defaults, planning and resolved recipe handoffs; snapshot the contract |
+| Derive direct-script codecs | `script_execution.py::load_execution` | Read property codecs; reject conflicting execution declarations |
+| Scaffold a command | `templates/skills/command.SKILL.tpl.md`, `command.input.schema.tpl.json` | Create one external input source |
+| Author and maintain commands | [Command input schemas](command-inputs.md) | Format, lifecycle, compatibility and focused tests |

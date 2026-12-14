@@ -25,7 +25,7 @@ and return its stdout without planning or executing the command.
 execution-policy:
   workspace: read-write
   network: auto
-inputs: {}
+input-schema: references/input.schema.json
 ```
 
 ## Procedure

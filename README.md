@@ -109,3 +109,5 @@ The CLI groups operations under `core`, `catalog`, `workspace`, `runtime` and `w
 Maintained by [Graziano Ugenti](https://github.com/mecio). Copyright 2026 Graziano Ugenti.
 
 AI Evo Skills is released under the [Apache License 2.0](LICENSE). Attribution notices are recorded in [NOTICE](NOTICE).
+
+Command authoring: [single-source input schemas](docs/command-inputs.md) for AI and script commands.
