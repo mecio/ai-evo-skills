@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ai-evo-skills:schema:command-execution:1.0",
+  "title": "Explicit command execution source",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ai"
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "urn:ai-evo-skills:schema:script-execution:1.0"
+        },
+        {
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ai": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "instructions",
+        "model",
+        "policy",
+        "output"
+      ],
+      "properties": {
+        "kind": {
+          "const": "ai"
+        },
+        "instructions": {
+          "const": "SKILL.md"
+        },
+        "model": {
+          "const": "catalog"
+        },
+        "policy": {
+          "const": "interface"
+        },
+        "output": {
+          "const": "contract"
+        }
+      }
+    }
+  }
+}

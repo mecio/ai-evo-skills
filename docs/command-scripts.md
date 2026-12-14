@@ -42,7 +42,7 @@ Helpers stay outside command directories. Paths to contract files must remain un
 ```yaml ai-evo-interface
 input-schema: references/input.schema.json
 output-schema: references/output.schema.json
-script-execution: references/execution.json
+execution: references/execution.json
 execution-policy:
   workspace: read-write
   network: disabled
@@ -65,6 +65,7 @@ capabilities:
 
 ```json
 {
+  "kind": "script",
   "capability": "acme.record",
   "arguments": ["--issue", {"input": "issue"}, "--report", "-"],
   "stdin": "report",
@@ -206,3 +207,6 @@ Existing commands without `script-execution` retain the AI route and existing ou
 Command normalization is now implemented in `input_contract.py` and re-exported by `script_execution.py` for compatibility. Recipes use the same validator with a single external schema; see [recipe input schemas](recipe-inputs.md). Existing command interface files and codec declarations remain compatible.
 
 New commands use [single-source command input schemas](command-inputs.md), including AI commands. Legacy inline/script interfaces remain supported; new execution files derive codecs from the input schema.
+
+New declarations use the [general execution contract](command-execution.md). Legacy
+`script-execution` declarations and script files without `kind` remain supported.

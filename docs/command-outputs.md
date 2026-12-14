@@ -33,7 +33,7 @@ PYTHONPATH=tooling/src .venv/bin/python -m ai_evo_skills.output_contract \
   --plan command-plan.json --input native.stdout --format discord
 ```
 
-Supported formats are `json` (a JSON document), `wire` (the established transport), `markdown` and `discord`. Rendering completes before stdout is written. `format_command_output` exposes the same operation to other Python callers. This does not introduce an AI variant of `execution.json` or change model/permission configuration.
+Supported formats are `json` (a JSON document), `wire` (the established transport), `markdown` and `discord`. Rendering completes before stdout is written. `format_command_output` exposes the same operation to other Python callers. The [general execution contract](command-execution.md) selects AI or script execution while reusing existing model and permission configuration.
 
 `catalog create command` creates input and output schemas plus JSON/Markdown templates. Replace the sample completed/summary result with the domain contract before publishing the command.
 

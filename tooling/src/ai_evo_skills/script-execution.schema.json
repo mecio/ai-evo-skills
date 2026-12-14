@@ -103,6 +103,10 @@
     "output-markdown": {
       "type": "string",
       "pattern": "^references/"
+    },
+    "kind": {
+      "const": "script"
     }
-  }
+  },
+  "$id": "urn:ai-evo-skills:schema:script-execution:1.0"
 }

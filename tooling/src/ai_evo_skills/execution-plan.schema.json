@@ -532,6 +532,50 @@
               }
             }
           }
+        },
+        "execution": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "instructions",
+                "model",
+                "policy",
+                "output"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "ai"
+                },
+                "instructions": {
+                  "const": "SKILL.md"
+                },
+                "model": {
+                  "const": "catalog"
+                },
+                "policy": {
+                  "const": "interface"
+                },
+                "output": {
+                  "const": "contract"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "script"
+                }
+              }
+            }
+          ]
         }
       },
       "allOf": [

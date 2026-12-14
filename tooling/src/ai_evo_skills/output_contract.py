@@ -231,6 +231,8 @@ def execute_structured(argv, *, contract, artifacts_dir=None, **kwargs):
 
 def load_command_presentation(skill_path, interface):
     """Load optional command templates, independently of the executor."""
+    from .command_execution import resolve_execution
+    interface, _ = resolve_execution(skill_path, interface)
     keys = {'output-template', 'output-markdown'}
     if not keys & interface.keys():
         return None

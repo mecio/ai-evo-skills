@@ -25,6 +25,7 @@ and return its stdout without planning or executing the command.
 execution-policy:
   workspace: read-write
   network: auto
+execution: references/execution.json
 input-schema: references/input.schema.json
 output-schema: references/output.schema.json
 output-template: references/output.tpl.json

@@ -49,6 +49,12 @@ def validate_step_consistency(step: dict[str, Any]) -> None:
         raise ExecutionError('inconsistent session capability or reuse policy')
     if app['profile']['adapter'] != app['executor']:
         raise ExecutionError('profile adapter must match the execution adapter')
+    if 'execution' in app:
+        scripted = app['execution']['kind'] == 'script'
+        if scripted != ('script_execution' in app):
+            raise ExecutionError('execution kind does not match the resolved executor')
+        if 'input_contract' not in app or 'output_contract' not in app:
+            raise ExecutionError('explicit execution requires resolved input and output contracts')
     if 'output_contract' in app:
         from .output_contract import check_schema
         check_schema(app['output_contract']['schema'])

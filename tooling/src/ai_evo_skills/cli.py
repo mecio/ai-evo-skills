@@ -118,6 +118,7 @@ class Skill:
     script_execution: dict[str, Any] | None = None
     input_contract: dict[str, Any] | None = None
     output_presentation: dict[str, Any] | None = None
+    execution_definition: dict[str, Any] | None = None
 
 
 @dataclass
@@ -252,8 +253,8 @@ def parse_command_interface(body: str, path: Path) -> tuple[dict[str, Any], dict
     if isinstance(data, dict) and "executor" in data:
         raise EvoError(f"{path}: commands always use the current AI; executor is only supported on recipe steps")
     if (not isinstance(data, dict) or "execution-policy" not in data or not {"inputs", "input-schema"} & set(data)
-            or set(data) - {"inputs", "execution-policy", "output-schema", "input-schema", "script-execution", "output-template", "output-markdown"}):
-        raise EvoError(f"{path}: interface requires inputs or input-schema and execution-policy; optional contracts are output-schema and script-execution")
+            or set(data) - {"inputs", "execution-policy", "output-schema", "input-schema", "script-execution", "output-template", "output-markdown", "execution"}):
+        raise EvoError(f"{path}: interface requires inputs or input-schema and execution-policy; optional contracts include output-schema, output-template, output-markdown and execution (legacy: script-execution)")
     policy = data.get("execution-policy")
     if ("inputs" in data and not isinstance(data["inputs"], dict)) or not isinstance(policy, dict):
         raise EvoError(f"{path}: malformed command interface")
@@ -585,6 +586,7 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
             script_execution = None
             input_contract = None
             output_presentation = None
+            execution_definition = None
             inputs: dict[str, Any] = {}
             if expected_kind in {"command", "step"}:
                 extra = [
@@ -602,6 +604,8 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                     from .script_execution import load_execution
                     interface = load_strict_yaml(re.search(r"```yaml ai-evo-interface\n(.*?)\n```", body, re.S)[1])
                     from .input_contract import load_command_inputs
+                    from .command_execution import resolve_execution
+                    _, execution_definition = resolve_execution(path, interface)
                     inputs, input_contract = load_command_inputs(path, interface)
                     script_execution = load_execution(path, interface)
                     from .output_contract import load_command_presentation
@@ -652,7 +656,7 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                 errors += validate_references(path.parent, "recipe")
             registry[name] = Skill(
                 name, expected_kind, path, inputs, execution_policy, recipe, output_schema, internal,
-                metadata.get("ai-evo-recipe-coordinator") is True and expected_kind == "command", script_execution, input_contract, output_presentation,
+                metadata.get("ai-evo-recipe-coordinator") is True and expected_kind == "command", script_execution, input_contract, output_presentation, execution_definition,
             )
 
     profiles: dict[str, dict[str, Any]] = {}
@@ -1080,6 +1084,10 @@ def command_application(
     *, executor: str = "current", conversation_origin: bool = False,
     model_escalation_reason: str | None = None,
 ) -> dict[str, Any]:
+    if skill.execution_definition is not None:
+        scripted = skill.execution_definition['kind'] == 'script'
+        if scripted != (skill.script_execution is not None):
+            raise EvoError('execution kind does not match the catalog executor')
     adapter_id = current_adapter if executor == "current" else executor
     try:
         routed_choice = (None if skill.script_execution is not None else
@@ -1261,6 +1269,7 @@ def command_application(
         **({"output_contract": output_contract} if output_contract else {}),
         **({"script_execution": script_snapshot} if script_snapshot else {}),
         **({"input_contract": skill.input_contract} if skill.input_contract else {}),
+        **({"execution": skill.execution_definition} if skill.execution_definition else {}),
         "executor": adapter_id,
         "mode": "delegated" if delegated else "current",
         "command": command,
@@ -1504,7 +1513,8 @@ def cmd_create(args: argparse.Namespace) -> None:
                  (context.engine / "templates/skills/command.input.schema.tpl.json", destination / "references/input.schema.json"),
                  (context.engine / "templates/skills/command.output.schema.tpl.json", destination / "references/output.schema.json"),
                  (context.engine / "templates/skills/command.output.tpl.json", destination / "references/output.tpl.json"),
-                 (context.engine / "templates/skills/command.output.md.tpl", destination / "references/output.md.tpl")]
+                 (context.engine / "templates/skills/command.output.md.tpl", destination / "references/output.md.tpl"),
+                 (context.engine / "templates/skills/command.execution.tpl.json", destination / "references/execution.json")]
     elif args.create_kind == "step":
         destination = context.skills / "catalog/recipes/_steps" / name
         files = [(context.engine / "templates/skills/step.SKILL.tpl.md", destination / "SKILL.md")]

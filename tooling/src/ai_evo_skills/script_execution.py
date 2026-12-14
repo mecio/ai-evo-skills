@@ -14,6 +14,8 @@ from .recipe_output import load_contract, schema_check, strict_json
 
 
 def _load_execution(skill_path, interface):
+    from .command_execution import resolve_execution
+    interface, _ = resolve_execution(skill_path, interface)
     if 'script-execution' not in interface:
         return None
     if not {'input-schema', 'output-schema'} <= interface.keys():
@@ -24,6 +26,7 @@ def _load_execution(skill_path, interface):
     contract_schema = strict_json(Path(__file__).with_name('script-execution.schema.json').read_text())
     error = next(Draft202012Validator(contract_schema).iter_errors(spec), None)
     if error: raise ExecutionError('invalid script execution contract: ' + error.message)
+    spec = {key:value for key,value in spec.items() if key != 'kind'}
     if input_contract is not None:
         if 'codecs' in spec and spec['codecs'] != input_contract['codecs']:
             raise ExecutionError('execution codecs conflict with the input schema')

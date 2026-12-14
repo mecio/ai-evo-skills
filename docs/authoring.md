@@ -63,7 +63,7 @@ once and in this order: `Purpose`, `Interface`, `Procedure`, `Expected output`, 
 and `Examples`. Use the generated template as the starting point; do not add extra H2 sections or move these
 sections to suit an individual skill.
 
-Commands use the invoking AI unless they declare direct `script-execution`. Their interfaces contain `input-schema`, `execution-policy` and optional output and script contracts;
+Commands declare `execution: references/execution.json` with `kind: ai` or `kind: script`. Their interfaces contain `input-schema`, `execution-policy` and output contracts;
 an `executor` field is invalid, including `executor: current`. Choose another executor only on a recipe
 step to reuse the same command with different AIs.
 
@@ -421,7 +421,7 @@ CLI arguments, template syntax and helper imports remain compatible.
 
 ### Direct mechanical commands
 
-Declare `input-schema` and `script-execution` next to `output-schema` to execute a project capability without invoking an AI. The complete file layout, typed codecs, argument grammar, trust boundary and migration checklist are in [Deterministic command scripts](command-scripts.md). Commands without that declaration keep their existing execution path.
+Declare `input-schema` and `execution` next to `output-schema`, and use `kind: script` in the execution file to execute a project capability without invoking an AI. The complete file layout, typed codecs, argument grammar, trust boundary and migration checklist are in [Deterministic command scripts](command-scripts.md). Legacy declarations keep their existing execution path. New commands use the [general execution contract](command-execution.md).
 
 New commands use [external input schemas](command-inputs.md) as their single source of metadata, defaults and codecs, whether executed by an AI or script. Existing inline interfaces remain supported.
 

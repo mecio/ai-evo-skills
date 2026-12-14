@@ -113,3 +113,5 @@ AI Evo Skills is released under the [Apache License 2.0](LICENSE). Attribution n
 Command authoring: [single-source input schemas](docs/command-inputs.md) for AI and script commands.
 
 Command results: [validated output templates and text compatibility](docs/command-outputs.md).
+
+Command authoring: [AI and script execution contracts](docs/command-execution.md).
