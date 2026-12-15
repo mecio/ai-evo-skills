@@ -2752,7 +2752,14 @@ def cmd_activity_bind_claude(args: argparse.Namespace) -> None:
 def cmd_human_input(args: argparse.Namespace) -> None:
     from .human_confirmation_mcp import serve
     from .human_confirmation_setup import install
-    if args.human_input_command == "request":
+    if args.human_input_command == "creation-authorization":
+        from .catalog_confirmation import creation_authorization
+        value = json.load(sys.stdin)
+        if not isinstance(value, dict) or set(value) != {'draft', 'repository'}:
+            raise EvoError('creation authorization requires draft and repository')
+        print(json.dumps(creation_authorization(Path.cwd(), value['draft'], value['repository'],
+                                               os.environ.get('AI_EVO_CONVERSATION_DRAFT_ID', ''))))
+    elif args.human_input_command == "request":
         from .catalog_confirmation import request
         value = json.load(sys.stdin)
         context = validated_context()
@@ -3406,6 +3413,7 @@ def parser() -> argparse.ArgumentParser:
     native.add_argument("--workspace", required=True)
     native.add_argument("--adapter", choices=["codex", "claude"], required=True)
     native.set_defaults(func=cmd_human_input)
+    human_sub.add_parser("creation-authorization", help="read an existing human-authorized creation dialogue").set_defaults(func=cmd_human_input)
     human_sub.add_parser("request", help="register or read a structured catalog question; cannot supply human answers").set_defaults(func=cmd_human_input)
     human_sub.add_parser("install", help="register native human input in local Codex/Claude MCP settings").set_defaults(func=cmd_human_input)
 

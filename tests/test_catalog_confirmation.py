@@ -88,3 +88,21 @@ class CatalogConfirmationTest(unittest.TestCase):
             self.assertEqual('command_result',f.handle('/confirm-catalog '+identity+' yes').kind)
             self.assertEqual('alice',answer.call_args.kwargs['actor'])
             self.assertEqual('thread-321',answer.call_args.kwargs['session'])
+
+    def test_draft_scope_and_existing_creation_consent_are_distinct(self):
+        semantic={**self.semantic,'issue':0,'snapshot':{'title':'Title','body':'Body'}}
+        value=c.request(self.root,semantic)
+        c.present(self.root,0,value['id'],adapter='cli',session='terminal',actor='human')
+        c.answer(self.root,0,value['id'],'yes',adapter='cli',session='terminal',actor='human')
+        self.assertEqual('yes',c.request(self.root,semantic)['choice'])
+        draft={'schema_version':1,'title':'Title','body':'Body','assignees':['alice'],'creation_authorized':True}
+        with self.assertRaises(ConversationError):c.creation_authorization(self.root,draft,'example/repo','a'*32)
+        directory=self.root/'.ai-evo-work/conversations/creation';directory.mkdir(parents=True,exist_ok=True)
+        state={'draft_id':'a'*32,'repository':'example/repo','actor':'alice','last_event':'human-event','status':'creating',
+               'context':{'stage':'ready','text_approved':True,**{k:draft[k] for k in ('title','body','assignees')}}}
+        path=directory/'dialogue.json';c._write_json(path,state)
+        self.assertTrue(c.creation_authorization(self.root,draft,'example/repo','a'*32)['authorized'])
+        with self.assertRaises(ConversationError):c.creation_authorization(self.root,{**draft,'body':'changed'},'example/repo','a'*32)
+        with self.assertRaises(ConversationError):c.creation_authorization(self.root,draft,'other/repo','a'*32)
+        state['status']='dialogue';c._write_json(path,state)
+        with self.assertRaises(ConversationError):c.creation_authorization(self.root,draft,'example/repo','a'*32)

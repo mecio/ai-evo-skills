@@ -170,3 +170,8 @@ the interactive command CLI own delivery and response collection. The catalog ca
 supply an answer through `human-input request`; it must re-read the same semantic
 request and revalidate evidence. Successful command output contracts remain separate
 from the additive `input-required` pause branch.
+
+For issue creation, `catalog_confirmation.creation_authorization` reads the existing
+human-validated `IssueCreationService` dialogue without accepting a new approval
+argument. Standalone native/CLI creation questions use the draft scope (`issue=0`)
+before GitHub assigns a number. This scope is not an issue worklog or an Assignee grant.

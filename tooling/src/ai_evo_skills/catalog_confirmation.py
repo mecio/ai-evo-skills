@@ -11,13 +11,24 @@ from .conversation_store import IssueConversationStore, _private_directory, _rea
 from .discord_publisher import resolve_worklog_root
 
 
+class DraftConfirmationStore(IssueConversationStore):
+    def __init__(self, worklog_root):
+        self.issue=0
+        self.worklog_root=worklog_root
+        self.issue_root=worklog_root
+        self.state_dir=worklog_root/'conversations/catalog-draft'
+        self.lock_dir=worklog_root/'conversations'
+        self.lock_path=self.lock_dir/'catalog-draft.lock'
+
+
 def store_for(workspace, issue):
-    return IssueConversationStore(resolve_worklog_root(Path(workspace)), issue)
+    root=resolve_worklog_root(Path(workspace))
+    return DraftConfirmationStore(root) if issue==0 else IssueConversationStore(root,issue)
 
 
 def validate(value):
     if (not isinstance(value, dict) or set(value) != {'command', 'issue', 'question', 'options', 'snapshot'}
-            or type(value['issue']) is not int or value['issue']<1
+            or type(value['issue']) is not int or value['issue']<0
             or not isinstance(value['command'], str) or not re.fullmatch(r'[a-z][a-z0-9-]+', value['command'])
             or not isinstance(value['question'], str) or not 1<=len(value['question'])<=16000
             or not isinstance(value['snapshot'], dict)
@@ -133,3 +144,24 @@ def terminal_answer(workspace, value):
     if selected not in {o['id'] for o in current['semantic']['options']}: return False
     answer(workspace,current['issue'],current['id'],selected,adapter='cli',session=session,actor=actor)
     return True
+
+
+def creation_authorization(workspace, draft, repository, draft_id):
+    """Read proof already validated by IssueCreationService; never infer consent."""
+    if not draft_id or not re.fullmatch(r'[0-9a-f]{32}',draft_id):
+        raise ConversationError('managed creation needs a core draft identity')
+    directory=resolve_worklog_root(Path(workspace))/'conversations/creation'
+    found=[]
+    for path in directory.glob('*.json'):
+        value=_read_json(path)
+        if not value or value.get('draft_id')!=draft_id: continue
+        context=value.get('context')
+        if (value.get('repository')!=repository or value.get('status') not in {'creating','created'}
+                or not value.get('actor') or not value.get('last_event')
+                or not isinstance(context,dict) or context.get('stage')!='ready' or context.get('text_approved') is not True
+                or not isinstance(draft,dict) or draft.get('creation_authorized') is not True
+                or any(context.get(k)!=draft.get(k) for k in ('title','body','assignees'))):
+            raise ConversationError('draft differs from the human-authorized creation dialogue')
+        found.append(value)
+    if len(found)!=1: raise ConversationError('human-authorized creation dialogue is missing or ambiguous')
+    return {'authorized':True,'draft_id':draft_id,'actor':found[0]['actor'],'repository':repository}
