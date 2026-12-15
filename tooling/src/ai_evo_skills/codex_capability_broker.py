@@ -43,6 +43,7 @@ class CodexCapabilityBroker:
         self.capability_roles = dict(capability_roles or {})
         self._decision: dict | None = None
         self._decision_recorded = False
+        self._prepared_receipts: set[tuple[str, int]] = set()
         self._temporary = tempfile.TemporaryDirectory(prefix="ai-evo-codex-cap-", dir="/tmp")
         self.directory = Path(self._temporary.name)
         (self.directory / "requests").mkdir(mode=0o700)
@@ -112,12 +113,14 @@ class CodexCapabilityBroker:
                     return self._error("capability issue differs from the active turn")
             guarded_suffixes = (".workflow-supervisor-decide", ".workflow-supervisor-record",
                                 ".workflow-supervisor-claim", ".workflow-supervisor-release",
+                                ".workflow-supervisor-prepare", ".workflow-supervisor-inspect-transition",
                                 ".issue-base-record", ".implementation-readiness-record")
             if name.endswith(guarded_suffixes) and name not in self.capability_roles.values():
                 return self._error(f"project capability role mapping is missing for {name}")
             workflow_roles = {self.capability_roles.get(role) for role in
                               ("workflow_supervisor_decide", "workflow_supervisor_record",
-                               "workflow_supervisor_claim", "workflow_supervisor_release")}
+                               "workflow_supervisor_claim", "workflow_supervisor_release",
+                               "workflow_supervisor_prepare", "workflow_supervisor_inspect_transition")}
             if name in workflow_roles and self.bound_issue is not None:
                 try:
                     if arguments[arguments.index("--issue") + 1] != self.bound_issue:
@@ -131,6 +134,17 @@ class CodexCapabilityBroker:
                                 return self._error("capability identity differs from the active turn")
                         except IndexError:
                             return self._error("invalid capability identity")
+            if name == self.capability_roles.get("workflow_supervisor_prepare"):
+                self._decision = None
+                self._decision_recorded = False
+                for option, expected in (("--issue", self.bound_issue), ("--profile", self.bound_profile),
+                                         ("--owner", self.bound_owner)):
+                    if (arguments.count(option) != 1 or arguments.index(option) + 1 >= len(arguments)
+                            or expected is not None and arguments[arguments.index(option) + 1] != expected):
+                        return self._error("prepared transition requires the bound identity")
+                if (arguments.count("--assignment-id") != 1
+                        or arguments.index("--assignment-id") + 1 >= len(arguments)):
+                    return self._error("prepared transition requires one assignment")
             program, operation, permits_arguments = self.allowed[name]
             if name in {self.capability_roles.get("issue_base_record"),
                         self.capability_roles.get("implementation_readiness_record")}:
@@ -166,6 +180,28 @@ class CodexCapabilityBroker:
             timeout = self.capability_timeouts.get(name, 150)
             result = subprocess.run([str(program), operation, *arguments], cwd=cwd,
                                     capture_output=True, text=True, timeout=timeout, check=False)
+            if result.returncode == 0 and name == self.capability_roles.get("workflow_supervisor_prepare"):
+                value = json.loads(result.stdout)
+                decision = value.get("decision") if isinstance(value, dict) else None
+                receipt = value.get("receipt") if isinstance(value, dict) else None
+                event = receipt.get("event") if isinstance(receipt, dict) else None
+                assignment = arguments[arguments.index("--assignment-id") + 1]
+                if (not isinstance(decision, dict) or not isinstance(receipt, dict)
+                        or receipt.get("schema_version") != 1 or type(receipt.get("sequence")) is not int
+                        or receipt["sequence"] < 1 or not isinstance(receipt.get("recorded_at"), str)
+                        or not isinstance(event, dict) or event.get("decision") != decision
+                        or event.get("assignment_id") != assignment
+                        or event.get("owner") != arguments[arguments.index("--owner") + 1]
+                        or str(decision.get("issue")) != self.bound_issue
+                        or decision.get("profile") != self.bound_profile):
+                    return self._error("prepared transition has no matching bound receipt")
+                key = (assignment, receipt["sequence"])
+                if key in self._prepared_receipts:
+                    return self._error("prepared transition receipt has already been consumed")
+                self._prepared_receipts.add(key)
+                self._decision = decision
+                self._decision_recorded = (decision.get("action") == "execute-recipe"
+                                           and value.get("result") is None)
             if result.returncode == 0 and name == self.capability_roles.get("workflow_supervisor_decide"):
                 value = json.loads(result.stdout)
                 self._decision = value if isinstance(value, dict) else None

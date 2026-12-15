@@ -200,3 +200,41 @@ class CodexCapabilityBrokerTest(unittest.TestCase):
                                            "arguments": ['{"issue":42}'], "cwd": str(root)})
             self.assertEqual(2, rejected["returncode"])
             self.assertEqual(0, accepted["returncode"])
+
+
+class PreparedSupervisorTransitionTest(unittest.TestCase):
+    def test_combined_receipt_is_bound_single_use_and_never_replayed_after_pause(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);program=root/'prepare';payload=root/'result.json'
+            decision={'action':'execute-recipe','issue':42,'profile':'local','recipe':'demo-recipe','inputs':{'issue':'42'}}
+            value={'schema_version':1,'decision':decision,'result':None,'receipt':{
+                'schema_version':1,'sequence':1,'recorded_at':'2026-12-15T12:00:00Z',
+                'event':{'decision':decision,'assignment_id':'run-001','owner':'owner'}}}
+            payload.write_text(json.dumps(value))
+            program.write_text('#!/usr/bin/env python3\nfrom pathlib import Path\nprint(Path('+repr(str(payload))+').read_text())\n');program.chmod(0o755)
+            calls=[]
+            with CodexCapabilityBroker(allowed={'demo.prepare':(program,'prepare',True)},roots=[root],
+                bound_issue='42',bound_profile='local',bound_owner='owner',
+                capability_roles={'workflow_supervisor_prepare':'demo.prepare'},
+                recipe_executor=lambda name,inputs:(calls.append(name) or '{"status":"paused","exit_code":3}')) as broker:
+                args=['--issue','42','--profile','local','--owner','owner','--assignment-id','run-001']
+                invoke=lambda name,arguments:broker._invoke({'capability':name,'arguments':arguments,'cwd':str(root)})
+                self.assertEqual(0,invoke('demo.prepare',args)['returncode'])
+                self.assertEqual(0,invoke('ai-evo.recipe-execute',[])['returncode'])
+                self.assertEqual(2,invoke('ai-evo.recipe-execute',[])['returncode'])
+                self.assertEqual(2,invoke('demo.prepare',args)['returncode'])
+                self.assertEqual(['demo-recipe'],calls)
+                value['receipt']['sequence']=2;value['receipt']['event']['owner']='foreign';payload.write_text(json.dumps(value))
+                self.assertEqual(2,invoke('demo.prepare',args)['returncode'])
+                self.assertEqual(2,invoke('ai-evo.recipe-execute',[])['returncode'])
+                self.assertEqual(2,invoke('demo.prepare',[*args,'--owner','owner'])['returncode'])
+
+    def test_host_exception_consumes_prepared_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            def fail(*args):raise RuntimeError('uncertain remote effect')
+            with CodexCapabilityBroker(allowed={},roots=[root],bound_issue='42',bound_profile='local',recipe_executor=fail) as broker:
+                broker._decision={'action':'execute-recipe','issue':42,'profile':'local','recipe':'demo-recipe','inputs':{}}
+                broker._decision_recorded=True
+                self.assertEqual(2,broker._recipe([],root)['returncode'])
+                self.assertIn('no matching record receipt',broker._recipe([],root)['stderr'])

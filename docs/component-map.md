@@ -181,3 +181,5 @@ commands. Their helper can separate a semantic proposal from deterministic apply
 `human-input request` still accepts no human answer. Existing adapter/session/actor
 binding, expiration and native/Discord/terminal answer transports remain unchanged.
 Unknown skills and recipes are rejected; names come from the validated catalog.
+
+| Prepared coordinator decision | `codex_capability_broker.py`, project capability role `workflow_supervisor_prepare` | Accept one combined decision/record receipt with bound issue, profile, owner and assignment; consume host authorization once, including pause/error outcomes. Project scripts own policy and semantic evidence; core owns recipe execution and adapter transport. |
