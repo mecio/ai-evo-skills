@@ -1,0 +1,6 @@
+{
+  "kind": "host",
+  "handler": "save_worklog_output",
+  "policy": "interface",
+  "output": "contract"
+}

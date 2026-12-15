@@ -1,27 +1,40 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-07-push-github-stack
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-07-push-github-stack" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Number or URL of the main issue or epic that owns the stack." }
-  verification_report: { required: true, description: "The `verified` report from recipe 05 or `accepted` report from recipe 06." }
-  publication_authorized: { required: true, description: "Must be literally true; confirms developer-requested remote publication." }
-  worklog_session_name: { required: true, description: "Canonical publication session path." }
-  worklog_session_input: { required: true, description: "Immutable JSON of publication inputs." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-07-push-github-stack
 steps:
-  - id: push_stack
-    uses: acme-cmd-push-git-stacked-stack
-    executor: "${{ inputs.command_executor }}"
-    with: { verification_report: "${{ inputs.verification_report }}", publication_authorized: "${{ inputs.publication_authorized }}" }
-  - id: configure_upstreams
-    uses: acme-cmd-configure-git-stack-upstreams
-    executor: "${{ inputs.command_executor }}"
-    with: { publication_report: "${{ steps.push_stack.output }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-07-push-github-stack, session_input: "${{ inputs.worklog_session_input }}", step_name: configure_upstreams, source_name: acme-cmd-configure-git-stack-upstreams, outcome: succeeded, output: "${{ steps.configure_upstreams.output }}", expected_output_sha256: "${{ steps.configure_upstreams.output_sha256 }}", error: "null", complete: "true" }
+- id: push_stack
+  uses: acme-cmd-push-git-stacked-stack
+  executor: ${{ inputs.command_executor }}
+  with:
+    verification_report: ${{ inputs.verification_report }}
+    publication_authorized: ${{ inputs.publication_authorized }}
+- id: configure_upstreams
+  uses: acme-cmd-configure-git-stack-upstreams
+  executor: ${{ inputs.command_executor }}
+  with:
+    publication_report: ${{ steps.push_stack.output }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-07-push-github-stack
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: configure_upstreams
+    source_name: acme-cmd-configure-git-stack-upstreams
+    outcome: succeeded
+    output: ${{ steps.configure_upstreams.output }}
+    expected_output_sha256: ${{ steps.configure_upstreams.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

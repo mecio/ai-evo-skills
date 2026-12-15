@@ -20,10 +20,12 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: disabled
-  capabilities: [acme.issue-breakdown-record]
-inputs:
-  session_name: { required: true, description: "Relative .ai-evo-work session path." }
-  breakdown: { required: true, description: "Map produced by acme-cmd-create-github-issue-breakdown." }
+  capabilities:
+  - acme.issue-breakdown-record
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -47,3 +49,10 @@ The breakdown map is persisted without alteration.
 ```text
 $acme-cmd-record-github-issue-breakdown
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

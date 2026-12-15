@@ -19,11 +19,11 @@ Verify a local stack against its specification, technical plan, and available ev
 execution-policy:
   workspace: read-only
   network: auto
-inputs:
-  issue_analysis: { required: true, description: "Approved technical issue analysis." }
-  technical_plan: { required: true, description: "Ready technical plan with work items in dependency order." }
-  base_branch: { required: true, description: "Stack base branch specified by the developer." }
-  verification_evidence: { default: "", description: "Reports of tests and checks already run on the layers." }
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -49,3 +49,10 @@ The report links requirements and work items to commits, diffs, and evidence, id
 ```text
 $acme-cmd-verify-github-issue-stack
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

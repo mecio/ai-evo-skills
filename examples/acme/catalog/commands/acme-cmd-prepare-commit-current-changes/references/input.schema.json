@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "work_specification": {
+      "type": "string",
+      "description": "Optional ready specification from which to derive the layer issue.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "issue": {
+      "type": "string",
+      "description": "Positive issue number with or without",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "allow_no_changes": {
+      "type": "string",
+      "description": "If true, produce a skipped plan for a clean worktree; use false for stacked layers.",
+      "default": "false"
+    }
+  },
+  "required": []
+}

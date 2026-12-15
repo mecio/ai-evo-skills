@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "string",
+  "x-ai-evo-output-format": "text",
+  "description": "Existing textual command protocol; preserve the complete report without wrapping or stripping."
+}

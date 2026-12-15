@@ -21,18 +21,16 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: auto
-  capabilities: [acme.git-inspect, acme.git-validate-message]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  work_specification:
-    description: Optional ready specification from which to derive the layer issue.
-    default: ""
-  issue:
-    description: Positive issue number with or without #; if empty, derive it from the branch only when unambiguous.
-    default: ""
-  allow_no_changes:
-    description: If true, produce a skipped plan for a clean worktree; use false for stacked layers.
-    default: "false"
+  capabilities:
+  - acme.git-inspect
+  - acme.git-validate-message
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -66,3 +64,10 @@ A self-contained JSON plan with `status: ready`, or `status: skipped` only when 
 ```text
 $acme-cmd-prepare-commit-current-changes issue="1234" allow_no_changes="false"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

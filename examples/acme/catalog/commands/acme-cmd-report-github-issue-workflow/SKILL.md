@@ -20,17 +20,10 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: disabled
-  capabilities: [acme.workflow-report]
-inputs:
-  issue: { required: true, description: "Issue number with or without #, or pending." }
-  issue_number: { default: "", description: "Actual issue number required when issue is pending." }
-  requested_recipe: { required: true, description: "Recipe being planned by the runtime." }
-  developer_instructions: { default: "", description: "Initial developer constraints to include in the first attempt worklog." }
-  workspace_mode: { default: "", description: "Workspace mode declared by the coordinator; current is the default in Acme supervisor profiles." }
-  correction_instructions: { default: "", description: "Explicit corrections for an unpublished phase 04 session." }
-  new_workflow_attempt: { default: "", description: "true lets recipes 01, 02, or 03 open a new attempt." }
-  supersede_published: { default: "", description: "true authorizes a new attempt 01 or 02 even when the current one published branches or PRs." }
-  reason: { default: "", description: "Required reason when new_workflow_attempt is true." }
+  capabilities:
+  - acme.workflow-report
+input-schema: references/input.schema.json
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -72,3 +65,8 @@ $acme-cmd-report-github-issue-workflow issue="12553" requested_recipe="acme-reci
 
 $acme-cmd-report-github-issue-workflow issue="pending" issue_number="12553" requested_recipe="acme-recipe-02-analyze-github-issue-code"
 ```
+
+### Direct execution
+
+The core executes the declared capability directly and validates its input/output.
+The procedure above documents the helper; no AI process is required.

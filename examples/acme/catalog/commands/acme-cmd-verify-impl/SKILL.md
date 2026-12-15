@@ -19,22 +19,11 @@ Check the executor's work against the original handoff, confirming claimed chang
 execution-policy:
   workspace: read-write
   network: auto
-inputs:
-  implementation_report:
-    description: Report from acme-cmd-implement-work without test results.
-    required: true
-  conversation_summary:
-    description: Additional context for generic invocations; may be empty with a self-contained specification.
-    default: ""
-  work_specification:
-    description: Operational specification assigned to the executor.
-    required: true
-  acceptance_criteria:
-    description: Additional criteria; may be empty when included in the specification.
-    default: ""
-  constraints:
-    description: Additional technical or operational constraints.
-    default: ""
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -73,3 +62,10 @@ A Markdown report tying results to the specification, confirming or challenging 
 ```text
 $acme-cmd-verify-impl implementation_report="..." work_specification="..."
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

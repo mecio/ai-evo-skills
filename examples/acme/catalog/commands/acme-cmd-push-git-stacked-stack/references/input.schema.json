@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "verification_report": {
+      "type": "string",
+      "description": "`verified` report from recipe 05 or `accepted` report from recipe 06 for the stack to publish."
+    },
+    "publication_authorized": {
+      "type": "string",
+      "description": "Must be literally true; confirms the developer-requested remote push."
+    }
+  },
+  "required": [
+    "verification_report",
+    "publication_authorized"
+  ]
+}

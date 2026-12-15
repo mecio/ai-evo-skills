@@ -1,25 +1,37 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-06-verify-github-epic-stack
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-06-verify-github-epic-stack" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Epic issue number or URL." }
-  epic_analysis: { required: true, description: "Ready technical analysis of the main issue." }
-  epic_breakdown: { required: true, description: "Epic and sub-issue map from recipe 02." }
-  base_branch: { required: true, description: "Stack base branch." }
-  verification_evidence: { required: true, description: "Review and layer verification evidence for sub-issues." }
-  worklog_session_name: { required: true, description: "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/06-verify-epic-attempt-<nn>." }
-  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-06-verify-github-epic-stack
 steps:
-  - id: verify_epic
-    uses: acme-cmd-verify-github-issue-stack
-    executor: "${{ inputs.command_executor }}"
-    with: { issue_analysis: "${{ inputs.epic_analysis }}", technical_plan: "${{ inputs.epic_breakdown }}", base_branch: "${{ inputs.base_branch }}", verification_evidence: "${{ inputs.verification_evidence }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-06-verify-github-epic-stack, session_input: "${{ inputs.worklog_session_input }}", step_name: verify_epic, source_name: acme-cmd-verify-github-issue-stack, outcome: succeeded, output: "${{ steps.verify_epic.output }}", expected_output_sha256: "${{ steps.verify_epic.output_sha256 }}", error: "null", complete: "true" }
+- id: verify_epic
+  uses: acme-cmd-verify-github-issue-stack
+  executor: ${{ inputs.command_executor }}
+  with:
+    issue_analysis: ${{ inputs.epic_analysis }}
+    technical_plan: ${{ inputs.epic_breakdown }}
+    base_branch: ${{ inputs.base_branch }}
+    verification_evidence: ${{ inputs.verification_evidence }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-06-verify-github-epic-stack
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: verify_epic
+    source_name: acme-cmd-verify-github-issue-stack
+    outcome: succeeded
+    output: ${{ steps.verify_epic.output }}
+    expected_output_sha256: ${{ steps.verify_epic.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

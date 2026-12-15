@@ -1,0 +1,4 @@
+{
+  "$value": "${{ steps.rebase_and_republish.output }}",
+  "decode": "json"
+}

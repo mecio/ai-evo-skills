@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "dry_run": {
+      "type": "string",
+      "description": "true checks and shows the plan without moving directories; false applies archival.",
+      "default": "true"
+    }
+  },
+  "required": []
+}

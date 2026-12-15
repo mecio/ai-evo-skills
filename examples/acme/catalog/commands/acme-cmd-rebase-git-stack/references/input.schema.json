@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue owning the published stack."
+    },
+    "publication_authorized": {
+      "type": "string",
+      "description": "Only true authorizes atomic push with leases and subsequent local alignment.",
+      "default": "false"
+    }
+  },
+  "required": [
+    "issue"
+  ]
+}

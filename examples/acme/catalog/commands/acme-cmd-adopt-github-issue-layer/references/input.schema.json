@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Main issue number."
+    },
+    "layer": {
+      "type": "string",
+      "description": "JSON of the stacked layer to adopt."
+    },
+    "branch": {
+      "type": "string",
+      "description": "Already implemented local branch."
+    }
+  },
+  "required": [
+    "issue",
+    "layer",
+    "branch"
+  ]
+}

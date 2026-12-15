@@ -22,13 +22,10 @@ output-schema: references/acme-github-issue-approach.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-inputs:
-  issue:
-    description: Issue number in the project's GitHub repository or full issue URL.
-    required: true
-  developer_instructions:
-    description: Explicit developer constraints and clarifications, including those from an earlier analysis.
-    default: ""
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -71,3 +68,10 @@ An initial JSON manifest with `schema_version: 1` and status `ready` or `user-de
 $acme-cmd-analyze-github-issue issue="123"
 $acme-cmd-analyze-github-issue issue="https://github.com/acme/acme/issues/123"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

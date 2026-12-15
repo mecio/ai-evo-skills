@@ -20,10 +20,12 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-only
   network: disabled
-  capabilities: [acme.workflow-summary]
-inputs:
-  issue: { required: true, description: "Issue number to summarize." }
-  profile: { default: "supervised-local", description: "Supervisor profile defining the final target." }
+  capabilities:
+  - acme.workflow-summary
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -47,3 +49,10 @@ The result distinguishes `completed-local`, `completed-draft-prs`, missing requi
 ```text
 $acme-cmd-report-github-issue-work-summary issue="1234" profile="supervised-local"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

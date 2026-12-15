@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number; the runtime passes a numeric string or integer."
+    },
+    "publication_authorized": {
+      "type": "string",
+      "description": "Accepts a boolean or literal true/false strings; true authorizes only recording an already completed manual republication.",
+      "default": "false"
+    }
+  },
+  "required": [
+    "issue"
+  ]
+}

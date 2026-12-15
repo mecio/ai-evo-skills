@@ -17,9 +17,12 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.github-issue-worklogs-archive]
-inputs:
-  dry_run: { default: "true", description: "true checks and shows the plan without moving directories; false applies archival." }
+  capabilities:
+  - acme.github-issue-worklogs-archive
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -53,3 +56,10 @@ Every top-level issue was checked. In apply mode, closed issues without open sub
 
 /acme-cmd-archive-closed-github-issue-worklogs dry_run="false"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

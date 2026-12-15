@@ -17,11 +17,15 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.git-stack-rebase-and-republish, git.remote-write]
-  deny-capabilities: [github.remote-write]
-inputs:
-  issue: { required: true, description: "Issue owning the published stack." }
-  publication_authorized: { required: true, description: "false simulates only; true authorizes push and 04r recording." }
+  capabilities:
+  - acme.git-stack-rebase-and-republish
+  - git.remote-write
+  deny-capabilities:
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -48,3 +52,10 @@ With false authorization, no branch or remote ref changes. With true authorizati
 $acme-cmd-rebase-and-republish-github-stack issue="12724" publication_authorized="false"
 $acme-cmd-rebase-and-republish-github-stack issue="12724" publication_authorized="true"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

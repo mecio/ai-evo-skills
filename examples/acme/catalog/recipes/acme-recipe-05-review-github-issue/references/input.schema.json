@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Implemented issue number or URL."
+    },
+    "base": {
+      "type": "string",
+      "description": "Explicit stacked parent; if empty, resolve the current branch parent.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "focus": {
+      "type": "string",
+      "description": "Review focus.",
+      "default": "general"
+    },
+    "branch": {
+      "type": "string",
+      "description": "Stacked branch already published and recorded by the implementation checkpoint."
+    },
+    "stack_layer": {
+      "type": "string",
+      "description": "Base, parent, branch, and sequence coordinates created by recipe 03."
+    },
+    "work_specification": {
+      "type": "string",
+      "description": "Stacked layer JSON for checking its objective and scope.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "implementation_instructions": {
+      "type": "string",
+      "description": "Instructions authorizing this implementation.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "previous_review": {
+      "type": "string",
+      "description": "Path to the passed review; if present, verify that open findings were resolved.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "review_artifact_name": {
+      "type": "string",
+      "description": "Name of the stable Markdown review artifact.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path; for a sub-issue the agent derives the path under issue-<epic>/attempt-<nn>/subissues/."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning."
+    }
+  },
+  "required": [
+    "issue",
+    "branch",
+    "stack_layer",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

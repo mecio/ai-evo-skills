@@ -20,13 +20,17 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.workflow-report, acme.workflow-supervisor-claim, acme.workflow-supervisor-release, acme.workflow-supervisor-decide, acme.workflow-supervisor-record, acme.workflow-summary]
-inputs:
-  issue: { required: true, description: "Issue number to bring to the profile target." }
-  profile: { default: "supervised-local", description: "Profile under skills/supervisors/profiles/; remote profiles require explicit selection." }
-  owner: { default: "current-ai", description: "AI name recorded in the assignment; not a unique execution identifier." }
-  developer_instructions: { default: "", description: "Initial constraints passed to reports and recipes." }
-  input_overrides: { default: "{}", description: "JSON object containing only inputs requested at an earlier pause." }
+  capabilities:
+  - acme.workflow-report
+  - acme.workflow-supervisor-claim
+  - acme.workflow-supervisor-release
+  - acme.workflow-supervisor-decide
+  - acme.workflow-supervisor-record
+  - acme.workflow-summary
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -87,3 +91,10 @@ The supervisor ends with the profile's outcome and a persisted summary, or a pau
 $acme-cmd-supervise-github-issue-workflow issue="1234" profile="supervised-local"
 $acme-cmd-supervise-github-issue-workflow issue="1234" profile="supervised-draft-prs"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

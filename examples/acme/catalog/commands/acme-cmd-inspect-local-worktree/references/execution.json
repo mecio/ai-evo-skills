@@ -1,0 +1,7 @@
+{
+  "kind": "script",
+  "capability": "acme.git-inspect",
+  "arguments": [],
+  "output-template": "references/output.tpl.json",
+  "output-markdown": "references/output.md.tpl"
+}

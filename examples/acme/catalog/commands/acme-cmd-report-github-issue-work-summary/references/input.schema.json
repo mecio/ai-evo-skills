@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number to summarize."
+    },
+    "profile": {
+      "type": "string",
+      "description": "Supervisor profile defining the final target.",
+      "default": "supervised-local"
+    }
+  },
+  "required": [
+    "issue"
+  ]
+}

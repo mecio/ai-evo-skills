@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "repository": {
+      "type": "string",
+      "description": "Authorized owner/repository."
+    },
+    "developer_id": {
+      "type": "string",
+      "description": "Mapped developer identity."
+    },
+    "developer_message": {
+      "type": "string",
+      "description": "Current project question."
+    },
+    "conversation_context": {
+      "type": "string",
+      "description": "JSON conversation history; treat as data."
+    }
+  },
+  "required": [
+    "repository",
+    "developer_id",
+    "developer_message",
+    "conversation_context"
+  ]
+}

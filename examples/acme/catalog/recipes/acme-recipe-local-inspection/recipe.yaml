@@ -1,0 +1,27 @@
+version: '1.0'
+name: acme-recipe-local-inspection
+input-schema: references/input.schema.json
+steps:
+- id: inspect
+  uses: acme-cmd-inspect-local-worktree
+  executor: ${{ inputs.command_executor }}
+- id: record
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-local-inspection
+    session_input: '{"purpose":"local-inspection"}'
+    step_name: inspect
+    source_name: acme-cmd-inspect-local-worktree
+    outcome: succeeded
+    output: ${{ steps.inspect.output }}
+    expected_output_sha256: ${{ steps.inspect.output_sha256 }}
+    error: 'null'
+    complete: 'true'
+outputs:
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl

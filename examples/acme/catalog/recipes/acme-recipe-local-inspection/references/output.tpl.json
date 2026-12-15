@@ -1,0 +1,4 @@
+{
+  "$value": "${{ steps.record.output }}",
+  "decode": "json"
+}

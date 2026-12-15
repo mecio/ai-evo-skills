@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Epic issue number or URL."
+    },
+    "epic_analysis": {
+      "type": "string",
+      "description": "Ready technical analysis of the main issue."
+    },
+    "epic_breakdown": {
+      "type": "string",
+      "description": "Epic and sub-issue map from recipe 02."
+    },
+    "base_branch": {
+      "type": "string",
+      "description": "Stack base branch."
+    },
+    "verification_evidence": {
+      "type": "string",
+      "description": "Review and layer verification evidence for sub-issues."
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/06-verify-epic-attempt-<nn>."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning."
+    }
+  },
+  "required": [
+    "issue",
+    "epic_analysis",
+    "epic_breakdown",
+    "base_branch",
+    "verification_evidence",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

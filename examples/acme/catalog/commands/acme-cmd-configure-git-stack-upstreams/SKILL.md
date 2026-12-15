@@ -19,8 +19,11 @@ Link each published local branch to its matching remote branch only after verify
 execution-policy:
   workspace: read-write
   network: enabled
-inputs:
-  publication_report: { required: true, description: "Successful acme-cmd-push-git-stacked-stack report." }
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -50,3 +53,10 @@ Each published stack branch tracks only its verified matching branch on the conf
 ```text
 $acme-cmd-configure-git-stack-upstreams publication_report="<successful push>"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

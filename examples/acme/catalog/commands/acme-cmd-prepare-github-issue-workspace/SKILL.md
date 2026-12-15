@@ -20,13 +20,15 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: disabled
-  capabilities: [acme.issue-workspace-prepare]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Issue number." }
-  base_branch: { required: true, description: "Local trunk where work starts." }
-  workspace_mode: { required: true, description: "current or isolated." }
-  worklog_session_name: { required: true, description: "Canonical session identifying the attempt." }
+  capabilities:
+  - acme.issue-workspace-prepare
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -52,3 +54,10 @@ The assigned directory is a valid Git root and contains only managed links to AI
 ```text
 $acme-cmd-prepare-github-issue-workspace issue="12637" base_branch="master" workspace_mode="isolated" worklog_session_name="issue-12637/attempt-01/04-implement-attempt-01"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "problem_description": {
+      "type": "string",
+      "description": "Initial free-form problem description from the developer."
+    }
+  },
+  "required": [
+    "problem_description"
+  ]
+}

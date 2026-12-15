@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "session_name": {
+      "type": "string",
+      "description": "Relative session path under .ai-evo-work."
+    },
+    "recipe_name": {
+      "type": "string",
+      "description": "Recipe producing the checkpoint."
+    },
+    "session_input": {
+      "type": "string",
+      "description": "Immutable JSON of session inputs."
+    },
+    "step_name": {
+      "type": "string",
+      "description": "Recorded step identifier."
+    },
+    "source_name": {
+      "type": "string",
+      "description": "Command that produced the result."
+    },
+    "outcome": {
+      "type": "string",
+      "description": "Source command outcome to record."
+    },
+    "output": {
+      "type": "string",
+      "description": "Full source command output to preserve.",
+      "x-ai-evo-allow-empty": true
+    },
+    "expected_output_sha256": {
+      "type": "string",
+      "description": "Output SHA-256 computed by the recipe runtime."
+    },
+    "error": {
+      "type": "string",
+      "description": "Source command error or null.",
+      "x-ai-evo-allow-empty": true
+    },
+    "artifact_name": {
+      "type": "string",
+      "description": "Optional name of a stable artifact to save in the session.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "complete": {
+      "type": "string",
+      "description": "Whether the checkpoint completes the session.",
+      "default": "false"
+    }
+  },
+  "required": [
+    "session_name",
+    "recipe_name",
+    "session_input",
+    "step_name",
+    "source_name",
+    "outcome",
+    "output",
+    "expected_output_sha256",
+    "error"
+  ]
+}

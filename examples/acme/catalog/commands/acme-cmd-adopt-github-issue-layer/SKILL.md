@@ -20,11 +20,13 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: disabled
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Main issue number." }
-  layer: { required: true, description: "JSON of the stacked layer to adopt." }
-  branch: { required: true, description: "Already implemented local branch." }
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -48,3 +50,10 @@ The branch, parent, trunk, and at least one issue commit are verified so the rec
 ```text
 $acme-cmd-adopt-github-issue-layer issue="12549" layer='<layer L0>' branch=".../00_countryresolution"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

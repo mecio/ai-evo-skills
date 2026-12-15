@@ -16,12 +16,16 @@ Preserve a new immutable `publish_branch` checkpoint after verified manual rebas
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.git-record-republication]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Issue owning the published stack." }
-  publication_authorized: { required: true, description: "Must be literally true; attests an already authorized manual push." }
-  allow_resolved_conflicts: { default: "false", description: "Allows differing patch IDs after manually resolved conflicts while retaining range-diff and evidence of changed commits." }
+  capabilities:
+  - acme.git-record-republication
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -50,3 +54,10 @@ Do not run `gh stack push`, `gh stack sync`, rebase, merge, or push. Without the
 $acme-cmd-republish-rebased-git-stack issue="12603" publication_authorized="true"
 $acme-cmd-republish-rebased-git-stack issue="12603" publication_authorized="true" allow_resolved_conflicts="true"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

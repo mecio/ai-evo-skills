@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "implementation_report": {
+      "type": "string",
+      "description": "Report from acme-cmd-implement-work without test results."
+    },
+    "conversation_summary": {
+      "type": "string",
+      "description": "Additional context for generic invocations; may be empty with a self-contained specification.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "work_specification": {
+      "type": "string",
+      "description": "Operational specification assigned to the executor."
+    },
+    "acceptance_criteria": {
+      "type": "string",
+      "description": "Additional criteria; may be empty when included in the specification.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "constraints": {
+      "type": "string",
+      "description": "Additional technical or operational constraints.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "implementation_report",
+    "work_specification"
+  ]
+}

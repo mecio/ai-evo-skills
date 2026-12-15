@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number."
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical session of the assigned attempt."
+    }
+  },
+  "required": [
+    "issue",
+    "worklog_session_name"
+  ]
+}

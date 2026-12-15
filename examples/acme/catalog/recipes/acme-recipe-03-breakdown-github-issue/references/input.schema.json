@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Main issue number or URL."
+    },
+    "issue_analysis": {
+      "type": "string",
+      "description": "Ready technical analysis of the main issue."
+    },
+    "new_workflow_attempt": {
+      "type": "string",
+      "description": "Use \"true\" to open a new breakdown attempt.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "reason": {
+      "type": "string",
+      "description": "Required reason when new_workflow_attempt is true.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/03-breakdown-attempt-<nn>."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning."
+    }
+  },
+  "required": [
+    "issue",
+    "issue_analysis",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

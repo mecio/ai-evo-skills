@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "technical_plan": {
+      "type": "string",
+      "description": "Ready technical plan with work items in dependency order."
+    },
+    "issue_number": {
+      "type": "string",
+      "description": "GitHub issue number associated with the stack."
+    },
+    "issue_title": {
+      "type": "string",
+      "description": "Issue title used for branch names."
+    },
+    "base_branch": {
+      "type": "string",
+      "description": "Stack base branch specified by the developer."
+    }
+  },
+  "required": [
+    "technical_plan",
+    "issue_number",
+    "issue_title",
+    "base_branch"
+  ]
+}

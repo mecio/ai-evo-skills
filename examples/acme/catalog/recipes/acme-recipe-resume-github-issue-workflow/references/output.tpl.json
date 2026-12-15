@@ -1,0 +1,3 @@
+{
+  "$value": "${{ steps.resume_workflow.output }}"
+}

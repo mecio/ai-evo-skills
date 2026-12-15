@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Number or URL of the existing issue."
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Refinement instructions and initial developer constraints or clarifications.",
+      "default": "Review the title and description with the developer; update the issue after approval and explicit authorization."
+    },
+    "new_workflow_attempt": {
+      "type": "string",
+      "description": "Use \"true\" to return to phase 01 in a new attempt after a plan change.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "supersede_published": {
+      "type": "string",
+      "description": "Use \"true\" with new_workflow_attempt to explicitly supersede published branches or pull requests.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "reason": {
+      "type": "string",
+      "description": "Required reason when new_workflow_attempt is true.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/01-refine-attempt-<nn>."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning."
+    }
+  },
+  "required": [
+    "issue",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

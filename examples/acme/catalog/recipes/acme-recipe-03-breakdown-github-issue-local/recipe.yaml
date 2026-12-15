@@ -1,29 +1,51 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-03-breakdown-github-issue-local
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Main issue number." }
-  issue_analysis: { required: true, description: "Ready technical analysis of the main issue." }
-  allowed_modes: { default: '["single","stacked"]', description: "Allowed local modes; epic is excluded because it requires remote effects." }
-  developer_instructions: { default: "", description: "Developer's selected breakdown to validate against the analysis." }
-  worklog_session_name: { required: true, description: "Canonical path for the phase 03 session." }
-  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs." }
 steps:
-  - id: breakdown_issue
-    uses: acme-cmd-breakdown-github-issue
-    executor: "${{ inputs.command_executor }}"
-    with: { issue_analysis: "${{ inputs.issue_analysis }}", allowed_modes: "${{ inputs.allowed_modes }}", developer_instructions: "${{ inputs.developer_instructions }}" }
-  - id: checkpoint_breakdown
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-03-breakdown-github-issue-local, session_input: "${{ inputs.worklog_session_input }}", step_name: breakdown_issue, source_name: acme-cmd-breakdown-github-issue, outcome: succeeded, output: "${{ steps.breakdown_issue.output }}", expected_output_sha256: "${{ steps.breakdown_issue.output_sha256 }}", error: "null", complete: "false" }
-  - id: record_breakdown
-    uses: acme-cmd-record-github-issue-breakdown
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", breakdown: "${{ steps.checkpoint_breakdown.output }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-03-breakdown-github-issue-local, session_input: "${{ inputs.worklog_session_input }}", step_name: record_breakdown, source_name: acme-cmd-record-github-issue-breakdown, outcome: succeeded, output: "${{ steps.record_breakdown.output }}", expected_output_sha256: "${{ steps.record_breakdown.output_sha256 }}", error: "null", complete: "true" }
+- id: breakdown_issue
+  uses: acme-cmd-breakdown-github-issue
+  executor: ${{ inputs.command_executor }}
+  with:
+    issue_analysis: ${{ inputs.issue_analysis }}
+    allowed_modes: ${{ inputs.allowed_modes }}
+    developer_instructions: ${{ inputs.developer_instructions }}
+- id: checkpoint_breakdown
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-03-breakdown-github-issue-local
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: breakdown_issue
+    source_name: acme-cmd-breakdown-github-issue
+    outcome: succeeded
+    output: ${{ steps.breakdown_issue.output }}
+    expected_output_sha256: ${{ steps.breakdown_issue.output_sha256 }}
+    error: 'null'
+    complete: 'false'
+- id: record_breakdown
+  uses: acme-cmd-record-github-issue-breakdown
+  executor: claude
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    breakdown: ${{ steps.checkpoint_breakdown.output }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-03-breakdown-github-issue-local
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: record_breakdown
+    source_name: acme-cmd-record-github-issue-breakdown
+    outcome: succeeded
+    output: ${{ steps.record_breakdown.output }}
+    expected_output_sha256: ${{ steps.record_breakdown.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

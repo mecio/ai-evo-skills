@@ -1,23 +1,36 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-04-adopt-github-issue-layer
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-04-adopt-github-issue-layer" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Main issue number." }
-  layer: { required: true, description: "JSON of the stacked layer to adopt." }
-  branch: { required: true, description: "Already implemented local branch." }
-  worklog_session_name: { required: true, description: "Canonical path for the layer phase 04 checkpoint." }
-  worklog_session_input: { required: true, description: "Immutable JSON with the layer lineage." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-04-adopt-github-issue-layer
 steps:
-  - id: adopt_layer
-    uses: acme-cmd-adopt-github-issue-layer
-    executor: "${{ inputs.command_executor }}"
-    with: { issue: "${{ inputs.issue }}", layer: "${{ inputs.layer }}", branch: "${{ inputs.branch }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-04-adopt-github-issue-layer, session_input: "${{ inputs.worklog_session_input }}", step_name: adopt_layer, source_name: acme-cmd-adopt-github-issue-layer, outcome: succeeded, output: "${{ steps.adopt_layer.output }}", expected_output_sha256: "${{ steps.adopt_layer.output_sha256 }}", error: "null", complete: "true" }
+- id: adopt_layer
+  uses: acme-cmd-adopt-github-issue-layer
+  executor: ${{ inputs.command_executor }}
+  with:
+    issue: ${{ inputs.issue }}
+    layer: ${{ inputs.layer }}
+    branch: ${{ inputs.branch }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-04-adopt-github-issue-layer
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: adopt_layer
+    source_name: acme-cmd-adopt-github-issue-layer
+    outcome: succeeded
+    output: ${{ steps.adopt_layer.output }}
+    expected_output_sha256: ${{ steps.adopt_layer.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

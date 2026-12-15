@@ -20,14 +20,19 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.git-prepare-branch, acme.git-commit, github.auth-status, github.repo-view, github.issue-view]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Main issue or executable sub-issue number or URL." }
-  base_branch: { required: true, description: "Stack trunk specified by the developer." }
-  layer: { default: "", description: "Optional stacked layer JSON with id, sequence, title, body, and dependencies." }
-  previous_review: { default: "", description: "Optional path to the verified review of the preceding layer." }
-  developer_instructions: { default: "", description: "Additional operational constraints." }
+  capabilities:
+  - acme.git-prepare-branch
+  - acme.git-commit
+  - github.auth-status
+  - github.repo-view
+  - github.issue-view
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -51,3 +56,10 @@ Pre-tests, changes, and consolidation have evidence and commits for the same iss
 ```text
 $acme-cmd-implement-github-issue
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

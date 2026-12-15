@@ -20,14 +20,14 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-only
   network: enabled
-  capabilities: [github.auth-status, github.repo-view, github.issue-view]
-inputs:
-  issue:
-    description: Number or URL of a GitHub issue in the current repository.
-    required: true
-  developer_instructions:
-    description: Additional developer constraints or clarifications.
-    default: ""
+  capabilities:
+  - github.auth-status
+  - github.repo-view
+  - github.issue-view
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -55,3 +55,10 @@ Every technical conclusion has evidence and blocking decisions are resolved.
 ```text
 $acme-cmd-analyze-github-issue-code
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

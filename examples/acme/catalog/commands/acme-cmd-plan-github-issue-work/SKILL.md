@@ -20,10 +20,10 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-only
   network: auto
-inputs:
-  issue_analysis: { required: true, description: "Approved technical issue analysis." }
-  base_branch: { required: true, description: "Stack base branch specified by the developer." }
-  developer_instructions: { default: "", description: "Additional developer constraints or clarifications." }
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -49,3 +49,10 @@ Each item has an explicit responsibility, dependencies, criteria, and tests; ope
 ```text
 $acme-cmd-plan-github-issue-work
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

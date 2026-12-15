@@ -19,10 +19,11 @@ Run the planned checks for an implemented work item and decide if it is ready fo
 execution-policy:
   workspace: read-write
   network: auto
-inputs:
-  work_specification: { required: true, description: "Ready work-item specification with test_plan and criteria." }
-  implementation_report: { required: true, description: "Report of application changes." }
-  consolidation_report: { required: true, description: "Report of consolidation tests." }
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -46,3 +47,10 @@ All checks in `test_plan` are run and compared with acceptance criteria.
 ```text
 $acme-cmd-verify-work-item
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "work_specification": {
+      "type": "string",
+      "description": "Ready work item for the sub-issue."
+    }
+  },
+  "required": [
+    "work_specification"
+  ]
+}

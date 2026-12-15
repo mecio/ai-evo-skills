@@ -16,10 +16,13 @@ Combine branch checkout and post-rebase republication recording in the resumptio
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.workflow-resume]
-inputs:
-  issue: { required: true, description: "Issue number; the runtime passes a numeric string or integer." }
-  publication_authorized: { default: "false", description: "Accepts a boolean or literal true/false strings; true authorizes only recording an already completed manual republication." }
+  capabilities:
+  - acme.workflow-resume
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -43,3 +46,10 @@ The developer invokes one bridge recipe and receives the workflow's actual next 
 ```text
 $acme-cmd-resume-github-issue-workflow issue="12603" publication_authorized="true"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

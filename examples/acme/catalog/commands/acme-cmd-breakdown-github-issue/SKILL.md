@@ -20,10 +20,10 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-only
   network: disabled
-inputs:
-  issue_analysis: { required: true, description: "Ready technical analysis of the main issue." }
-  allowed_modes: { default: '["single","epic","stacked"]', description: "JSON array of modes allowed by the coordinator." }
-  developer_instructions: { default: "", description: "Developer's selected breakdown, if any; compare it with the analysis." }
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -50,3 +50,10 @@ The approved breakdown distinguishes plan approval from remote authorization.
 ```text
 $acme-cmd-breakdown-github-issue
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

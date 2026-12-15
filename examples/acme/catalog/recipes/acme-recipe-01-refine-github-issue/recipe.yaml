@@ -1,25 +1,39 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-01-refine-github-issue
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-01-refine-github-issue", developer_instructions: "${{ inputs.developer_instructions }}", new_workflow_attempt: "${{ inputs.new_workflow_attempt }}", supersede_published: "${{ inputs.supersede_published }}", reason: "${{ inputs.reason }}" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Number or URL of the existing issue." }
-  developer_instructions: { default: "Review the title and description with the developer; update the issue after approval and explicit authorization.", description: "Refinement instructions and initial developer constraints or clarifications." }
-  new_workflow_attempt: { default: "", description: "Use \"true\" to return to phase 01 in a new attempt after a plan change." }
-  supersede_published: { default: "", description: "Use \"true\" with new_workflow_attempt to explicitly supersede published branches or pull requests." }
-  reason: { default: "", description: "Required reason when new_workflow_attempt is true." }
-  worklog_session_name: { required: true, description: "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/01-refine-attempt-<nn>." }
-  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-01-refine-github-issue
+    developer_instructions: ${{ inputs.developer_instructions }}
+    new_workflow_attempt: ${{ inputs.new_workflow_attempt }}
+    supersede_published: ${{ inputs.supersede_published }}
+    reason: ${{ inputs.reason }}
 steps:
-  - id: refine_issue
-    uses: acme-cmd-analyze-github-issue
-    executor: "${{ inputs.command_executor }}"
-    with: { issue: "${{ inputs.issue }}", developer_instructions: "${{ inputs.developer_instructions }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-01-refine-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: refine_issue, source_name: acme-cmd-analyze-github-issue, outcome: succeeded, output: "${{ steps.refine_issue.output }}", expected_output_sha256: "${{ steps.refine_issue.output_sha256 }}", error: "null", complete: "true" }
+- id: refine_issue
+  uses: acme-cmd-analyze-github-issue
+  executor: ${{ inputs.command_executor }}
+  with:
+    issue: ${{ inputs.issue }}
+    developer_instructions: ${{ inputs.developer_instructions }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-01-refine-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: refine_issue
+    source_name: acme-cmd-analyze-github-issue
+    outcome: succeeded
+    output: ${{ steps.refine_issue.output }}
+    expected_output_sha256: ${{ steps.refine_issue.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

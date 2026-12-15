@@ -17,11 +17,15 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.git-stack-rebase, git.remote-write]
-  deny-capabilities: [github.remote-write]
-inputs:
-  issue: { required: true, description: "Issue owning the published stack." }
-  publication_authorized: { default: "false", description: "Only true authorizes atomic push with leases and subsequent local alignment." }
+  capabilities:
+  - acme.git-stack-rebase
+  - git.remote-write
+  deny-capabilities:
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -56,3 +60,10 @@ Simulation changes no branch, worktree, or remote ref. Authorized execution atom
 $acme-cmd-rebase-git-stack issue="12724" publication_authorized="false"
 $acme-cmd-rebase-git-stack issue="12724" publication_authorized="true"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

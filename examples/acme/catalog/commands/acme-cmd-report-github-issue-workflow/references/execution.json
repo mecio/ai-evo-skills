@@ -1,0 +1,44 @@
+{
+  "kind": "script",
+  "capability": "acme.workflow-report",
+  "arguments": [
+    "--issue",
+    {
+      "input": "issue"
+    },
+    "--issue-number",
+    {
+      "input": "issue_number"
+    },
+    "--requested-recipe",
+    {
+      "input": "requested_recipe"
+    },
+    "--developer-instructions",
+    {
+      "input": "developer_instructions"
+    },
+    "--workspace-mode",
+    {
+      "input": "workspace_mode"
+    },
+    "--correction-instructions",
+    {
+      "input": "correction_instructions"
+    },
+    "--new-workflow-attempt",
+    {
+      "input": "new_workflow_attempt"
+    },
+    "--supersede-published",
+    {
+      "input": "supersede_published"
+    },
+    "--reason",
+    {
+      "input": "reason"
+    }
+  ],
+  "output-template": "references/output.tpl.json",
+  "output-markdown": "references/output.md.tpl"
+}

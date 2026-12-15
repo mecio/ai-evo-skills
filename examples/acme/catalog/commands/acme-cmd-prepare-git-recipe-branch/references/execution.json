@@ -1,0 +1,15 @@
+{
+  "kind": "script",
+  "capability": "acme.git-prepare-recipe-branch",
+  "arguments": [
+    {
+      "json": {
+        "issue": "issue",
+        "worklog_session": "worklog_session",
+        "branch": "branch"
+      }
+    }
+  ],
+  "output-template": "references/output.tpl.json",
+  "output-markdown": "references/output.md.tpl"
+}

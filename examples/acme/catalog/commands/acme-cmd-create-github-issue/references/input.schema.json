@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue_draft": {
+      "type": "string",
+      "description": "JSON produced by acme-cmd-design-github-issue with creation_authorized true."
+    }
+  },
+  "required": [
+    "issue_draft"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number with or without #, or pending."
+    },
+    "issue_number": {
+      "type": "string",
+      "description": "Actual issue number required when issue is pending.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "requested_recipe": {
+      "type": "string",
+      "description": "Recipe being planned by the runtime."
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Initial developer constraints to include in the first attempt worklog.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "workspace_mode": {
+      "type": "string",
+      "description": "Workspace mode declared by the coordinator; current is the default in Acme supervisor profiles.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "correction_instructions": {
+      "type": "string",
+      "description": "Explicit corrections for an unpublished phase 04 session.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "new_workflow_attempt": {
+      "type": "string",
+      "description": "true lets recipes 01, 02, or 03 open a new attempt.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "supersede_published": {
+      "type": "string",
+      "description": "true authorizes a new attempt 01 or 02 even when the current one published branches or PRs.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "reason": {
+      "type": "string",
+      "description": "Required reason when new_workflow_attempt is true.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "issue",
+    "requested_recipe"
+  ]
+}

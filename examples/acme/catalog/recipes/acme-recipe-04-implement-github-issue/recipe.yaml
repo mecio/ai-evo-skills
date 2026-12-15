@@ -1,40 +1,78 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-04-implement-github-issue
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-04-implement-github-issue", developer_instructions: "${{ inputs.developer_instructions }}" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Executable issue number or URL." }
-  base_branch: { required: true, description: "Base branch or stack parent." }
-  layer: { default: "", description: "Optional JSON of the stacked layer (id, sequence, title, body, dependencies)." }
-  previous_review: { default: "", description: "Optional path to the verified review of the preceding layer." }
-  developer_instructions: { default: "", description: "Additional constraints." }
-  publish_branch: { default: "true", description: "true publishes the branch; false completes the recipe without remote effects." }
-  worklog_session_name: { required: true, description: "Canonical path; for a sub-issue the agent derives the path under issue-<epic>/attempt-<nn>/subissues/." }
-  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-04-implement-github-issue
+    developer_instructions: ${{ inputs.developer_instructions }}
 steps:
-  - id: implement_issue
-    uses: acme-cmd-implement-github-issue
-    executor: claude
-    with: { issue: "${{ inputs.issue }}", base_branch: "${{ inputs.base_branch }}", layer: "${{ inputs.layer }}", previous_review: "${{ inputs.previous_review }}", developer_instructions: "${{ inputs.developer_instructions }}" }
-  - id: checkpoint_implementation
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-04-implement-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: implement_issue, source_name: acme-cmd-implement-github-issue, outcome: succeeded, output: "${{ steps.implement_issue.output }}", expected_output_sha256: "${{ steps.implement_issue.output_sha256 }}", error: "null", complete: "false" }
-  - id: publish_branch
-    uses: acme-cmd-push-git-stacked-branch
-    executor: "${{ inputs.command_executor }}"
-    when: { value: "${{ inputs.publish_branch }}", equals: "true" }
-    with: { implementation_report: "${{ steps.implement_issue.output }}" }
-  - id: checkpoint_publication
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    when: { value: "${{ inputs.publish_branch }}", equals: "true" }
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-04-implement-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: publish_branch, source_name: acme-cmd-push-git-stacked-branch, outcome: succeeded, output: "${{ steps.publish_branch.output }}", expected_output_sha256: "${{ steps.publish_branch.output_sha256 }}", error: "null", complete: "false" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-04-implement-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: implement_issue, source_name: acme-cmd-implement-github-issue, outcome: succeeded, output: "${{ steps.checkpoint_implementation.output }}", expected_output_sha256: "${{ steps.checkpoint_implementation.output_sha256 }}", error: "null", complete: "true" }
+- id: implement_issue
+  uses: acme-cmd-implement-github-issue
+  executor: claude
+  with:
+    issue: ${{ inputs.issue }}
+    base_branch: ${{ inputs.base_branch }}
+    layer: ${{ inputs.layer }}
+    previous_review: ${{ inputs.previous_review }}
+    developer_instructions: ${{ inputs.developer_instructions }}
+- id: checkpoint_implementation
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-04-implement-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: implement_issue
+    source_name: acme-cmd-implement-github-issue
+    outcome: succeeded
+    output: ${{ steps.implement_issue.output }}
+    expected_output_sha256: ${{ steps.implement_issue.output_sha256 }}
+    error: 'null'
+    complete: 'false'
+- id: publish_branch
+  uses: acme-cmd-push-git-stacked-branch
+  executor: ${{ inputs.command_executor }}
+  when:
+    value: ${{ inputs.publish_branch }}
+    equals: 'true'
+  with:
+    implementation_report: ${{ steps.implement_issue.output }}
+- id: checkpoint_publication
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  when:
+    value: ${{ inputs.publish_branch }}
+    equals: 'true'
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-04-implement-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: publish_branch
+    source_name: acme-cmd-push-git-stacked-branch
+    outcome: succeeded
+    output: ${{ steps.publish_branch.output }}
+    expected_output_sha256: ${{ steps.publish_branch.output_sha256 }}
+    error: 'null'
+    complete: 'false'
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-04-implement-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: implement_issue
+    source_name: acme-cmd-implement-github-issue
+    outcome: succeeded
+    output: ${{ steps.checkpoint_implementation.output }}
+    expected_output_sha256: ${{ steps.checkpoint_implementation.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

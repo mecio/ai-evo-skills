@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "GitHub issue number to analyze, or pending with issue_number set to link recipe 00."
+    },
+    "issue_number": {
+      "type": "string",
+      "description": "Actual issue number: required with issue=pending and always resolved by the analysis workflow.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Initial developer constraints and clarifications.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "new_workflow_attempt": {
+      "type": "string",
+      "description": "Use \"true\" to return directly to phase 02 in a new attempt.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "supersede_published": {
+      "type": "string",
+      "description": "Use \"true\" with new_workflow_attempt to explicitly supersede published branches or pull requests.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "reason": {
+      "type": "string",
+      "description": "Required reason when new_workflow_attempt is true.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/02-analyze-attempt-<nn>."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning."
+    }
+  },
+  "required": [
+    "issue",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue_analysis": {
+      "type": "string",
+      "description": "Approved technical issue analysis."
+    },
+    "technical_plan": {
+      "type": "string",
+      "description": "Ready technical plan with work items in dependency order."
+    },
+    "base_branch": {
+      "type": "string",
+      "description": "Stack base branch specified by the developer."
+    },
+    "verification_evidence": {
+      "type": "string",
+      "description": "Reports of tests and checks already run on the layers.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "issue_analysis",
+    "technical_plan",
+    "base_branch"
+  ]
+}

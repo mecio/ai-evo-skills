@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "session_name": {
+      "type": "string",
+      "description": "Relative .ai-evo-work session path."
+    },
+    "analysis": {
+      "type": "string",
+      "description": "Ready JSON analysis from acme-cmd-analyze-github-issue-code."
+    }
+  },
+  "required": [
+    "session_name",
+    "analysis"
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "$value": "${{ steps.command.output }}",
+  "decode": "json"
+}

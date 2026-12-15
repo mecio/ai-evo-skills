@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number or URL limiting the review; empty disables this filter.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "work_specification": {
+      "type": "string",
+      "description": "Optional ready specification supplying the layer parent and constraints.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "implementation_instructions": {
+      "type": "string",
+      "description": "Explicit instructions authorizing the implementation.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "previous_review": {
+      "type": "string",
+      "description": "Path to an earlier review; explicitly check closure of its open findings when present.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "target": {
+      "type": "string",
+      "description": "Review scope; current includes branch commits and local changes relative to the base.",
+      "default": "current"
+    },
+    "base": {
+      "type": "string",
+      "description": "Comparison base; when empty use the immediately underlying stacked branch, otherwise the normal Git base.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "focus": {
+      "type": "string",
+      "description": "Review scope; general selects relevant directives, full-directives considers all, and security deepens security analysis.",
+      "default": "general"
+    },
+    "constraints": {
+      "type": "string",
+      "description": "Additional developer constraints.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": []
+}

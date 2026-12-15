@@ -19,10 +19,14 @@ Establish which implementation steps completed before an interruption and resume
 execution-policy:
   workspace: read-write
   network: disabled
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Positive issue number for the interrupted attempt." }
-  worklog_session_name: { required: true, description: "Existing implementation session to recover." }
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -50,3 +54,10 @@ The next step follows the existing journal and verified checkpoint without repea
 ```text
 $acme-cmd-recover-interrupted-implementation issue="42" worklog_session_name="issue-42/attempt-01/04-implement-attempt-01"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

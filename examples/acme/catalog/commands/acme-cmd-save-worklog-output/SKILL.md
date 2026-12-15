@@ -19,19 +19,13 @@ Save a command's output unchanged in an `.ai-evo-work` session and return it to 
 execution-policy:
   workspace: read-write
   network: disabled
-  capabilities: [acme.worklog-record]
-inputs:
-  session_name: { required: true, description: "Relative session path under .ai-evo-work." }
-  recipe_name: { required: true, description: "Recipe producing the checkpoint." }
-  session_input: { required: true, description: "Immutable JSON of session inputs." }
-  step_name: { required: true, description: "Recorded step identifier." }
-  source_name: { required: true, description: "Command that produced the result." }
-  outcome: { required: true, description: "Source command outcome to record." }
-  output: { required: true, description: "Full source command output to preserve." }
-  expected_output_sha256: { required: true, description: "Output SHA-256 computed by the recipe runtime." }
-  error: { required: true, description: "Source command error or null." }
-  artifact_name: { default: "", description: "Optional name of a stable artifact to save in the session." }
-  complete: { default: "false", description: "Whether the checkpoint completes the session." }
+  capabilities:
+  - acme.worklog-record
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure

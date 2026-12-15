@@ -1,41 +1,72 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-05-review-github-issue
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-05-review-github-issue" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Implemented issue number or URL." }
-  base: { default: "", description: "Explicit stacked parent; if empty, resolve the current branch parent." }
-  focus: { default: "general", description: "Review focus." }
-  branch: { required: true, description: "Stacked branch already published and recorded by the implementation checkpoint." }
-  stack_layer: { required: true, description: "Base, parent, branch, and sequence coordinates created by recipe 03." }
-  work_specification: { default: "", description: "Stacked layer JSON for checking its objective and scope." }
-  implementation_instructions: { default: "", description: "Instructions authorizing this implementation." }
-  previous_review: { default: "", description: "Path to the passed review; if present, verify that open findings were resolved." }
-  review_artifact_name: { default: "", description: "Name of the stable Markdown review artifact." }
-  worklog_session_name: { required: true, description: "Canonical path; for a sub-issue the agent derives the path under issue-<epic>/attempt-<nn>/subissues/." }
-  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-05-review-github-issue
 steps:
-  - id: review_issue
-    uses: acme-cmd-review
-    executor: "${{ inputs.command_executor }}"
-    with: { target: current, base: "${{ inputs.base }}", focus: "${{ inputs.focus }}", issue: "${{ inputs.issue }}", work_specification: "${{ inputs.work_specification }}", implementation_instructions: "${{ inputs.implementation_instructions }}", previous_review: "${{ inputs.previous_review }}", constraints: "Review only the specified issue against its stacked parent." }
-  - id: verify_review
-    uses: acme-cmd-verify-review
-    executor: "${{ inputs.command_executor }}"
-    with: { review: "${{ steps.review_issue.output }}", target: current, base: "${{ inputs.base }}", focus: "${{ inputs.focus }}", work_specification: "${{ inputs.work_specification }}", implementation_instructions: "${{ inputs.implementation_instructions }}", previous_review: "${{ inputs.previous_review }}" }
-  - id: checkpoint_review
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-05-review-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: verify_review, source_name: acme-cmd-verify-review, outcome: succeeded, output: "${{ steps.verify_review.output }}", expected_output_sha256: "${{ steps.verify_review.output_sha256 }}", error: "null", artifact_name: "${{ inputs.review_artifact_name }}", complete: "false" }
-  - id: verify_layer
-    uses: acme-cmd-verify-git-stacked-branch
-    executor: claude
-    with: { work_specification: "${{ inputs.stack_layer }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-05-review-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: verify_layer, source_name: acme-cmd-verify-git-stacked-branch, outcome: succeeded, output: "${{ steps.verify_layer.output }}", expected_output_sha256: "${{ steps.verify_layer.output_sha256 }}", error: "null", complete: "true" }
+- id: review_issue
+  uses: acme-cmd-review
+  executor: ${{ inputs.command_executor }}
+  with:
+    target: current
+    base: ${{ inputs.base }}
+    focus: ${{ inputs.focus }}
+    issue: ${{ inputs.issue }}
+    work_specification: ${{ inputs.work_specification }}
+    implementation_instructions: ${{ inputs.implementation_instructions }}
+    previous_review: ${{ inputs.previous_review }}
+    constraints: Review only the specified issue against its stacked parent.
+- id: verify_review
+  uses: acme-cmd-verify-review
+  executor: ${{ inputs.command_executor }}
+  with:
+    review: ${{ steps.review_issue.output }}
+    target: current
+    base: ${{ inputs.base }}
+    focus: ${{ inputs.focus }}
+    work_specification: ${{ inputs.work_specification }}
+    implementation_instructions: ${{ inputs.implementation_instructions }}
+    previous_review: ${{ inputs.previous_review }}
+- id: checkpoint_review
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-05-review-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: verify_review
+    source_name: acme-cmd-verify-review
+    outcome: succeeded
+    output: ${{ steps.verify_review.output }}
+    expected_output_sha256: ${{ steps.verify_review.output_sha256 }}
+    error: 'null'
+    artifact_name: ${{ inputs.review_artifact_name }}
+    complete: 'false'
+- id: verify_layer
+  uses: acme-cmd-verify-git-stacked-branch
+  executor: claude
+  with:
+    work_specification: ${{ inputs.stack_layer }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-05-review-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: verify_layer
+    source_name: acme-cmd-verify-git-stacked-branch
+    outcome: succeeded
+    output: ${{ steps.verify_layer.output }}
+    expected_output_sha256: ${{ steps.verify_layer.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

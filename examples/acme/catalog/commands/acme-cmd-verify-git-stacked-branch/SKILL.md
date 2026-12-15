@@ -22,12 +22,15 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: auto
-  capabilities: [acme.git-verify-branch]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  work_specification:
-    description: Ready work-item specification with approved base, parent, branch, and sequence.
-    required: true
+  capabilities:
+  - acme.git-verify-branch
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -58,3 +61,10 @@ Branch, parent, sequence, commits, stack tip, and worktree match the inputs.
 ```text
 $acme-cmd-verify-git-stacked-branch work_specification="<ready with base, parent, branch, and sequence>"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

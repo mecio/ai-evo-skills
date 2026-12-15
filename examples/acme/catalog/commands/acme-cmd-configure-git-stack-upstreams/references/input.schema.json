@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "publication_report": {
+      "type": "string",
+      "description": "Successful acme-cmd-push-git-stacked-stack report."
+    }
+  },
+  "required": [
+    "publication_report"
+  ]
+}

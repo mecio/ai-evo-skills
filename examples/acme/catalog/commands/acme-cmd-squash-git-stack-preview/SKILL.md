@@ -20,14 +20,13 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: disabled
-  capabilities: [acme.git-squash-stack-preview]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Issue number associated with the branch or stack." }
-  working_directory: { default: "", description: "Git root; empty uses the worktree recorded in the issue worklog." }
-  branch: { default: "", description: "Source local branch; empty uses the latest tip recorded by workflow or worklog." }
-  preview_branch: { default: "", description: "Temporary local branch; empty uses tmp/<issue>-squash." }
-  replace_existing: { default: "false", description: "true replaces the branch only when it is already a preview of the same issue." }
+  capabilities:
+  - acme.git-squash-stack-preview
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -58,3 +57,8 @@ The temporary branch has exactly one commit above the merge base and the source 
 $acme-cmd-squash-git-stack-preview issue="12822"
 $acme-cmd-squash-git-stack-preview issue="12822" branch="feature/.../01_layer" preview_branch="tmp/12822-l1-squash"
 ```
+
+### Direct execution
+
+The core executes the declared capability directly and validates its input/output.
+The procedure above documents the helper; no AI process is required.

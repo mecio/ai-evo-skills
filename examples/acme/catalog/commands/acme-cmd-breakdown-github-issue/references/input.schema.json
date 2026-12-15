@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue_analysis": {
+      "type": "string",
+      "description": "Ready technical analysis of the main issue."
+    },
+    "allowed_modes": {
+      "type": "string",
+      "description": "JSON array of modes allowed by the coordinator.",
+      "default": "[\"single\",\"epic\",\"stacked\"]"
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Developer's selected breakdown, if any; compare it with the analysis.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "issue_analysis"
+  ]
+}

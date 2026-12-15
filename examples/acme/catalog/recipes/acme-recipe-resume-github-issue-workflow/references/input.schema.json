@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Number or URL of the issue whose workflow must be resumed."
+    },
+    "publication_authorized": {
+      "type": "string",
+      "description": "true records a republication already performed manually after the rebase.",
+      "default": "false"
+    }
+  },
+  "required": [
+    "issue"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "publication_report": {
+      "type": "string",
+      "description": "Successful recipe 07 report with published branches and configured upstreams."
+    },
+    "verification_report": {
+      "type": "string",
+      "description": "`verified` report from recipe 05 or `accepted` report from recipe 06."
+    },
+    "submit_authorized": {
+      "type": "string",
+      "description": "Must be literally true; confirms remote PR creation or update."
+    }
+  },
+  "required": [
+    "publication_report",
+    "verification_report",
+    "submit_authorized"
+  ]
+}

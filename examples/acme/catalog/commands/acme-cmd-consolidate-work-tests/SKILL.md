@@ -19,10 +19,11 @@ Complete and run tests for one implemented work item without creating commits.
 execution-policy:
   workspace: read-write
   network: auto
-inputs:
-  work_specification: { required: true, description: "Ready work item for the sub-issue." }
-  coverage_report: { required: true, description: "Pre-implementation coverage report." }
-  implementation_report: { required: true, description: "Application change report." }
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -46,3 +47,10 @@ Pre-implementation and consolidation tests are run, with any failures documented
 ```text
 $acme-cmd-consolidate-work-tests
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

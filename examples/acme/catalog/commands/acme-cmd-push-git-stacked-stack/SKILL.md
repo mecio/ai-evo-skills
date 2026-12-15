@@ -19,11 +19,15 @@ Publish branches of a verified local stack with `gh stack push` without creating
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [git.remote-write]
-  deny-capabilities: [github.remote-write]
-inputs:
-  verification_report: { required: true, description: "`verified` report from recipe 05 or `accepted` report from recipe 06 for the stack to publish." }
-  publication_authorized: { required: true, description: "Must be literally true; confirms the developer-requested remote push." }
+  capabilities:
+  - git.remote-write
+  deny-capabilities:
+  - github.remote-write
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -47,3 +51,10 @@ The verified stack is published without claiming nonexistent PRs.
 ```text
 $acme-cmd-push-git-stacked-stack
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

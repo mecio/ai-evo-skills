@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Main issue or executable sub-issue number or URL."
+    },
+    "base_branch": {
+      "type": "string",
+      "description": "Stack trunk specified by the developer."
+    },
+    "layer": {
+      "type": "string",
+      "description": "Optional stacked layer JSON with id, sequence, title, body, and dependencies.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "previous_review": {
+      "type": "string",
+      "description": "Optional path to the verified review of the preceding layer.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Additional operational constraints.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "issue",
+    "base_branch"
+  ]
+}

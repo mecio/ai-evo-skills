@@ -20,10 +20,12 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: disabled
-  capabilities: [acme.issue-analysis-record]
-inputs:
-  session_name: { required: true, description: "Relative .ai-evo-work session path." }
-  analysis: { required: true, description: "Ready JSON analysis from acme-cmd-analyze-github-issue-code." }
+  capabilities:
+  - acme.issue-analysis-record
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -47,3 +49,10 @@ The session file contains the received analysis and the script output is preserv
 ```text
 $acme-cmd-record-github-issue-analysis
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

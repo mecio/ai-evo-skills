@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Number or URL of the main issue or epic that owns the stack."
+    },
+    "verification_report": {
+      "type": "string",
+      "description": "The `verified` report from recipe 05 or `accepted` report from recipe 06."
+    },
+    "publication_authorized": {
+      "type": "string",
+      "description": "Must be literally true; confirms developer-requested remote publication."
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical publication session path."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of publication inputs."
+    }
+  },
+  "required": [
+    "issue",
+    "verification_report",
+    "publication_authorized",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

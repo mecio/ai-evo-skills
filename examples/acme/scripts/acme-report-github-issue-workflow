@@ -516,27 +516,12 @@ def next_session(issue: int, workflow_attempt: int, phase: str, action: str,
 
 
 def declared_recipe_inputs(recipe: str) -> set[str]:
-    """Read the compact recipe input block without adding a YAML runtime dependency."""
-    path = RECIPE_ROOT / recipe / "recipe.yaml"
+    """Read the declared external schema, retaining legacy inline compatibility."""
+    from lib.acme_recipe_inputs import recipe_input_names
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+        return recipe_input_names(RECIPE_ROOT / recipe / "recipe.yaml")
+    except (OSError, ValueError) as exc:
         fail(f"cannot read recipe input contract for {recipe}: {exc}")
-    inputs: set[str] = set()
-    inside = False
-    for line in lines:
-        if line == "inputs:":
-            inside = True
-            continue
-        if inside and line and not line.startswith(" "):
-            break
-        if inside:
-            match = re.fullmatch(r"  ([a-z][a-z0-9_]*):.*", line)
-            if match:
-                inputs.add(match.group(1))
-    if not inputs:
-        fail(f"recipe {recipe} has no readable inputs block")
-    return inputs
 
 
 def require_declared_recipe_inputs(recipe: str, inputs: dict[str, str]) -> None:

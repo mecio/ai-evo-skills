@@ -20,11 +20,15 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: disabled
-  capabilities: [acme.issue-workspace-cleanup]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Issue number." }
-  worklog_session_name: { required: true, description: "Canonical session of the attempt to clean up." }
+  capabilities:
+  - acme.issue-workspace-cleanup
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -48,3 +52,10 @@ The worktree is removed and the manifest retains its historical assignment.
 ```text
 $acme-cmd-cleanup-github-issue-workspace issue="12637" worklog_session_name="issue-12637/attempt-01/08-close-attempt-01"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

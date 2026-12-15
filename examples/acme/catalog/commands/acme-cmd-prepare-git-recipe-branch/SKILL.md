@@ -20,12 +20,13 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.git-prepare-recipe-branch]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Issue number whose latest attempt contains a publish_branch checkpoint." }
-  worklog_session: { default: "", description: "Worklog session to use instead of the latest attempt." }
-  branch: { default: "", description: "Optional check: when set, must match the published branch in the worklog." }
+  capabilities:
+  - acme.git-prepare-recipe-branch
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -55,3 +56,8 @@ JSON matching [references/output.schema.json](references/output.schema.json) wit
 $acme-cmd-prepare-git-recipe-branch issue="123"
 $acme-cmd-prepare-git-recipe-branch issue="123" branch="feature/0.0_#123_example/00_work_item"
 ```
+
+### Direct execution
+
+The core executes the declared capability directly and validates its input/output.
+The procedure above documents the helper; no AI process is required.

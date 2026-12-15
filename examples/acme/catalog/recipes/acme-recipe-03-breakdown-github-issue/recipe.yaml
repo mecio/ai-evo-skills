@@ -1,36 +1,61 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-03-breakdown-github-issue
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-03-breakdown-github-issue", new_workflow_attempt: "${{ inputs.new_workflow_attempt }}", reason: "${{ inputs.reason }}" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Main issue number or URL." }
-  issue_analysis: { required: true, description: "Ready technical analysis of the main issue." }
-  new_workflow_attempt: { default: "", description: "Use \"true\" to open a new breakdown attempt." }
-  reason: { default: "", description: "Required reason when new_workflow_attempt is true." }
-  worklog_session_name: { required: true, description: "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/03-breakdown-attempt-<nn>." }
-  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-03-breakdown-github-issue
+    new_workflow_attempt: ${{ inputs.new_workflow_attempt }}
+    reason: ${{ inputs.reason }}
 steps:
-  - id: breakdown_issue
-    uses: acme-cmd-breakdown-github-issue
-    executor: "${{ inputs.command_executor }}"
-    with: { issue_analysis: "${{ inputs.issue_analysis }}" }
-  - id: create_breakdown
-    uses: acme-cmd-create-github-issue-breakdown
-    executor: "${{ inputs.command_executor }}"
-    with: { breakdown: "${{ steps.breakdown_issue.output }}" }
-  - id: checkpoint_creation
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-03-breakdown-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: create_breakdown, source_name: acme-cmd-create-github-issue-breakdown, outcome: succeeded, output: "${{ steps.create_breakdown.output }}", expected_output_sha256: "${{ steps.create_breakdown.output_sha256 }}", error: "null", complete: "false" }
-  - id: record_breakdown
-    uses: acme-cmd-record-github-issue-breakdown
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", breakdown: "${{ steps.checkpoint_creation.output }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-03-breakdown-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: record_breakdown, source_name: acme-cmd-record-github-issue-breakdown, outcome: succeeded, output: "${{ steps.record_breakdown.output }}", expected_output_sha256: "${{ steps.record_breakdown.output_sha256 }}", error: "null", complete: "true" }
+- id: breakdown_issue
+  uses: acme-cmd-breakdown-github-issue
+  executor: ${{ inputs.command_executor }}
+  with:
+    issue_analysis: ${{ inputs.issue_analysis }}
+- id: create_breakdown
+  uses: acme-cmd-create-github-issue-breakdown
+  executor: ${{ inputs.command_executor }}
+  with:
+    breakdown: ${{ steps.breakdown_issue.output }}
+- id: checkpoint_creation
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-03-breakdown-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: create_breakdown
+    source_name: acme-cmd-create-github-issue-breakdown
+    outcome: succeeded
+    output: ${{ steps.create_breakdown.output }}
+    expected_output_sha256: ${{ steps.create_breakdown.output_sha256 }}
+    error: 'null'
+    complete: 'false'
+- id: record_breakdown
+  uses: acme-cmd-record-github-issue-breakdown
+  executor: claude
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    breakdown: ${{ steps.checkpoint_creation.output }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-03-breakdown-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: record_breakdown
+    source_name: acme-cmd-record-github-issue-breakdown
+    outcome: succeeded
+    output: ${{ steps.record_breakdown.output }}
+    expected_output_sha256: ${{ steps.record_breakdown.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

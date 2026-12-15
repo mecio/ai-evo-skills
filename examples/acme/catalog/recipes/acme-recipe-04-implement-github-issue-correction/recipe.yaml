@@ -1,42 +1,80 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-04-implement-github-issue-correction
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-04-implement-github-issue-correction", correction_instructions: "${{ inputs.correction_instructions }}" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Executable issue number or URL." }
-  branch: { required: true, description: "Already implemented branch." }
-  parent_branch: { required: true, description: "Parent recorded by the implementation." }
-  layer: { default: "", description: "Optional JSON of the stacked layer." }
-  correction_instructions: { required: true, description: "Explicit developer corrections." }
-  implementation_report: { required: true, description: "Recipe 04 report updated to the current branch history." }
-  developer_instructions: { default: "", description: "Original constraints." }
-  publish_branch: { default: "true", description: "true publishes the corrected branch; false completes without remote effects." }
-  worklog_session_name: { required: true, description: "Canonical path for the correction session." }
-  worklog_session_input: { required: true, description: "Immutable JSON with the source implementation, optional source_review, and corrections." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-04-implement-github-issue-correction
+    correction_instructions: ${{ inputs.correction_instructions }}
 steps:
-  - id: correct_implementation
-    uses: acme-cmd-implement-github-issue-correction
-    executor: claude
-    with: { issue: "${{ inputs.issue }}", branch: "${{ inputs.branch }}", parent_branch: "${{ inputs.parent_branch }}", layer: "${{ inputs.layer }}", correction_instructions: "${{ inputs.correction_instructions }}", implementation_report: "${{ inputs.implementation_report }}", developer_instructions: "${{ inputs.developer_instructions }}" }
-  - id: checkpoint_correction
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-04-implement-github-issue-correction, session_input: "${{ inputs.worklog_session_input }}", step_name: correct_implementation, source_name: acme-cmd-implement-github-issue-correction, outcome: succeeded, output: "${{ steps.correct_implementation.output }}", expected_output_sha256: "${{ steps.correct_implementation.output_sha256 }}", error: "null", complete: "false" }
-  - id: publish_branch
-    uses: acme-cmd-push-git-stacked-branch
-    executor: "${{ inputs.command_executor }}"
-    when: { value: "${{ inputs.publish_branch }}", equals: "true" }
-    with: { implementation_report: "${{ steps.correct_implementation.output }}" }
-  - id: checkpoint_publication
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    when: { value: "${{ inputs.publish_branch }}", equals: "true" }
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-04-implement-github-issue-correction, session_input: "${{ inputs.worklog_session_input }}", step_name: publish_branch, source_name: acme-cmd-push-git-stacked-branch, outcome: succeeded, output: "${{ steps.publish_branch.output }}", expected_output_sha256: "${{ steps.publish_branch.output_sha256 }}", error: "null", complete: "false" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-04-implement-github-issue-correction, session_input: "${{ inputs.worklog_session_input }}", step_name: correct_implementation, source_name: acme-cmd-implement-github-issue-correction, outcome: succeeded, output: "${{ steps.checkpoint_correction.output }}", expected_output_sha256: "${{ steps.checkpoint_correction.output_sha256 }}", error: "null", complete: "true" }
+- id: correct_implementation
+  uses: acme-cmd-implement-github-issue-correction
+  executor: claude
+  with:
+    issue: ${{ inputs.issue }}
+    branch: ${{ inputs.branch }}
+    parent_branch: ${{ inputs.parent_branch }}
+    layer: ${{ inputs.layer }}
+    correction_instructions: ${{ inputs.correction_instructions }}
+    implementation_report: ${{ inputs.implementation_report }}
+    developer_instructions: ${{ inputs.developer_instructions }}
+- id: checkpoint_correction
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-04-implement-github-issue-correction
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: correct_implementation
+    source_name: acme-cmd-implement-github-issue-correction
+    outcome: succeeded
+    output: ${{ steps.correct_implementation.output }}
+    expected_output_sha256: ${{ steps.correct_implementation.output_sha256 }}
+    error: 'null'
+    complete: 'false'
+- id: publish_branch
+  uses: acme-cmd-push-git-stacked-branch
+  executor: ${{ inputs.command_executor }}
+  when:
+    value: ${{ inputs.publish_branch }}
+    equals: 'true'
+  with:
+    implementation_report: ${{ steps.correct_implementation.output }}
+- id: checkpoint_publication
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  when:
+    value: ${{ inputs.publish_branch }}
+    equals: 'true'
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-04-implement-github-issue-correction
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: publish_branch
+    source_name: acme-cmd-push-git-stacked-branch
+    outcome: succeeded
+    output: ${{ steps.publish_branch.output }}
+    expected_output_sha256: ${{ steps.publish_branch.output_sha256 }}
+    error: 'null'
+    complete: 'false'
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-04-implement-github-issue-correction
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: correct_implementation
+    source_name: acme-cmd-implement-github-issue-correction
+    outcome: succeeded
+    output: ${{ steps.checkpoint_correction.output }}
+    expected_output_sha256: ${{ steps.checkpoint_correction.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

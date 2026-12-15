@@ -5,6 +5,7 @@ skill_roles:
   push_stacked_stack: acme-cmd-push-git-stacked-stack
   submit_stack_prs: acme-cmd-submit-github-stack-prs
   recover_interrupted_implementation: acme-cmd-recover-interrupted-implementation
+  save_worklog_output: acme-cmd-save-worklog-output
 script_roles:
   gated_github_effect: acme-gated-github-effect
 capability_roles:
@@ -14,134 +15,168 @@ capability_roles:
   workflow_supervisor_record: acme.workflow-supervisor-record
   workflow_supervisor_claim: acme.workflow-supervisor-claim
   workflow_supervisor_release: acme.workflow-supervisor-release
+  worklog_record: acme.worklog-record
 capabilities:
   acme.git-inspect:
     script: acme-git-local
     operation: inspect
     arguments: false
-    workspaces: [read-only, read-write]
+    workspaces:
+    - read-only
+    - read-write
   acme.git-validate-message:
     script: acme-git-local
     operation: validate-message
     arguments: true
-    workspaces: [read-only, read-write]
+    workspaces:
+    - read-only
+    - read-write
   acme.git-prepare-branch:
     script: acme-git-local
     operation: prepare-branch
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.git-commit:
     script: acme-git-local
     operation: commit
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.git-verify-branch:
     script: acme-git-local
     operation: verify-branch
     arguments: true
-    workspaces: [read-only, read-write]
+    workspaces:
+    - read-only
+    - read-write
   acme.git-prepare-recipe-branch:
     script: acme-git-recipe-branch
     operation: prepare
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.git-record-republication:
     script: acme-republish-rebased-git-stack
     operation: republish
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.git-stack-rebase:
     script: acme-rebase-git-stack
     operation: rebase
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.git-stack-rebase-and-republish:
     script: acme-rebase-and-republish-github-stack
     operation: run
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.git-squash-stack-preview:
     script: acme-squash-git-stack-preview
     operation: create
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.worklog-record:
     script: acme-operation-output-worklog
     operation: record
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.issue-analysis-record:
     script: acme-record-github-issue-analysis
     operation: record
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.issue-breakdown-record:
     script: acme-record-github-issue-breakdown
     operation: record
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.workflow-report:
     script: acme-report-github-issue-workflow
     operation: report
     arguments: true
-    workspaces: [read-only, read-write]
+    workspaces:
+    - read-only
+    - read-write
   acme.workflow-session-abandon:
     script: acme-abandon-github-issue-session
     operation: abandon
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.workflow-resume:
     script: acme-resume-github-issue-workflow
     operation: resume
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.github-issue-worklogs-archive:
     script: acme-archive-closed-github-issue-worklogs
     operation: archive
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.issue-workspace-prepare:
     script: acme-issue-workspace
     operation: prepare
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.issue-workspace-repair:
     script: acme-issue-workspace
     operation: repair
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.issue-workspace-cleanup:
     script: acme-issue-workspace
     operation: cleanup
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.workflow-supervisor-claim:
     script: acme-supervisor-github-issue-workflow
     operation: claim
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.workflow-supervisor-release:
     script: acme-supervisor-github-issue-workflow
     operation: release
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.workflow-supervisor-decide:
     script: acme-supervisor-github-issue-workflow
     operation: decide
     arguments: true
-    workspaces: [read-only, read-write]
+    workspaces:
+    - read-only
+    - read-write
   acme.workflow-supervisor-record:
     script: acme-supervisor-github-issue-workflow
     operation: record
     arguments: true
-    workspaces: [read-write]
+    workspaces:
+    - read-write
   acme.workflow-summary:
     script: acme-supervisor-github-issue-workflow
     operation: summarize
     arguments: true
-    workspaces: [read-only, read-write]
+    workspaces:
+    - read-only
+    - read-write
   acme.git-stack-plan:
     script: acme-git-stack-plan
     operation: plan
     arguments: true
-    workspaces: [read-only, read-write]
+    workspaces:
+    - read-only
+    - read-write

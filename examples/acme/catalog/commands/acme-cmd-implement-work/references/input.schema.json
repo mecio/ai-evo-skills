@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "conversation_summary": {
+      "type": "string",
+      "description": "Additional context for generic invocations; may be empty when the specification is self-contained.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "work_specification": {
+      "type": "string",
+      "description": "Concrete work to integrate or create, including scope, required behavior, and limits."
+    },
+    "acceptance_criteria": {
+      "type": "string",
+      "description": "Additional criteria; may be empty when already included in the specification.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "constraints": {
+      "type": "string",
+      "description": "Additional technical or operational constraints.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "authorization": {
+      "type": "string",
+      "description": "Additional operational constraints; does not authorize commits or remote operations.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "work_specification"
+  ]
+}

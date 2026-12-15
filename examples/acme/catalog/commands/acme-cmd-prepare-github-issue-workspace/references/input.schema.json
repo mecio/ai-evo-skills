@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number."
+    },
+    "base_branch": {
+      "type": "string",
+      "description": "Local trunk where work starts."
+    },
+    "workspace_mode": {
+      "type": "string",
+      "description": "current or isolated."
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical session identifying the attempt."
+    }
+  },
+  "required": [
+    "issue",
+    "base_branch",
+    "workspace_mode",
+    "worklog_session_name"
+  ]
+}

@@ -20,12 +20,12 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-only
   network: disabled
-  capabilities: [acme.git-stack-plan]
-inputs:
-  technical_plan: { required: true, description: "Ready technical plan with work items in dependency order." }
-  issue_number: { required: true, description: "GitHub issue number associated with the stack." }
-  issue_title: { required: true, description: "Issue title used for branch names." }
-  base_branch: { required: true, description: "Stack base branch specified by the developer." }
+  capabilities:
+  - acme.git-stack-plan
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -51,3 +51,10 @@ Every work item in the ready plan has exactly one layer with consistent dependen
 ```text
 $acme-cmd-prepare-github-issue-stack
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "problem_description": {
+      "type": "string",
+      "description": "Initial free-form problem description from the developer."
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path; if omitted, the agent derives issue-pending/attempt-<nn>/00-design-attempt-<nn>."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning."
+    }
+  },
+  "required": [
+    "problem_description",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

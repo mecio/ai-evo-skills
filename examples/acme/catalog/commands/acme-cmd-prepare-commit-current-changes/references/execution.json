@@ -1,0 +1,7 @@
+{
+  "kind": "ai",
+  "instructions": "SKILL.md",
+  "model": "catalog",
+  "policy": "interface",
+  "output": "contract"
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number whose latest attempt contains a publish_branch checkpoint."
+    },
+    "worklog_session": {
+      "type": "string",
+      "description": "Worklog session to use instead of the latest attempt.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "branch": {
+      "type": "string",
+      "description": "Optional check: when set, must match the published branch in the worklog.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "issue"
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Executable issue number or URL."
+    },
+    "branch": {
+      "type": "string",
+      "description": "Already implemented, unpublished local branch."
+    },
+    "parent_branch": {
+      "type": "string",
+      "description": "Immutable branch parent recorded by recipe 04."
+    },
+    "layer": {
+      "type": "string",
+      "description": "Optional stacked layer JSON.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "correction_instructions": {
+      "type": "string",
+      "description": "Explicit nonempty developer corrections."
+    },
+    "implementation_report": {
+      "type": "string",
+      "description": "Recorded output of recipe 04's implement_issue checkpoint."
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Original implementation constraints.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "issue",
+    "branch",
+    "parent_branch",
+    "correction_instructions",
+    "implementation_report"
+  ]
+}

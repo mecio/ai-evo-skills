@@ -1,24 +1,36 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-08-submit-github-stack
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", requested_recipe: "acme-recipe-08-submit-github-stack" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Number or URL of the main issue or epic that owns the stack." }
-  publication_report: { required: true, description: "Final report from recipe 07." }
-  verification_report: { required: true, description: "The `verified` report from recipe 05 or `accepted` report from recipe 06." }
-  submit_authorized: { required: true, description: "Must be literally true; confirms remote PR writes." }
-  worklog_session_name: { required: true, description: "Canonical submission session path." }
-  worklog_session_input: { required: true, description: "Immutable JSON of submission inputs." }
+  with:
+    issue: ${{ inputs.issue }}
+    requested_recipe: acme-recipe-08-submit-github-stack
 steps:
-  - id: submit_stack
-    uses: acme-cmd-submit-github-stack-prs
-    executor: "${{ inputs.command_executor }}"
-    with: { publication_report: "${{ inputs.publication_report }}", verification_report: "${{ inputs.verification_report }}", submit_authorized: "${{ inputs.submit_authorized }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-08-submit-github-stack, session_input: "${{ inputs.worklog_session_input }}", step_name: submit_stack, source_name: acme-cmd-submit-github-stack-prs, outcome: succeeded, output: "${{ steps.submit_stack.output }}", expected_output_sha256: "${{ steps.submit_stack.output_sha256 }}", error: "null", complete: "true" }
+- id: submit_stack
+  uses: acme-cmd-submit-github-stack-prs
+  executor: ${{ inputs.command_executor }}
+  with:
+    publication_report: ${{ inputs.publication_report }}
+    verification_report: ${{ inputs.verification_report }}
+    submit_authorized: ${{ inputs.submit_authorized }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-08-submit-github-stack
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: submit_stack
+    source_name: acme-cmd-submit-github-stack-prs
+    outcome: succeeded
+    output: ${{ steps.submit_stack.output }}
+    expected_output_sha256: ${{ steps.submit_stack.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

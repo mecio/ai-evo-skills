@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Number of the issue owning the session."
+    },
+    "session_name": {
+      "type": "string",
+      "description": "Full canonical path of the active session."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Nonempty reason for abandonment."
+    }
+  },
+  "required": [
+    "issue",
+    "session_name",
+    "reason"
+  ]
+}

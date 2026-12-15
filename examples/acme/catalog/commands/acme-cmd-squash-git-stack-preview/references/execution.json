@@ -1,0 +1,17 @@
+{
+  "kind": "script",
+  "capability": "acme.git-squash-stack-preview",
+  "arguments": [
+    {
+      "json": {
+        "issue": "issue",
+        "working_directory": "working_directory",
+        "branch": "branch",
+        "preview_branch": "preview_branch",
+        "replace_existing": "replace_existing"
+      }
+    }
+  ],
+  "output-template": "references/output.tpl.json",
+  "output-markdown": "references/output.md.tpl"
+}

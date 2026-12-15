@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Executable issue number or URL."
+    },
+    "base_branch": {
+      "type": "string",
+      "description": "Base branch or stack parent."
+    },
+    "layer": {
+      "type": "string",
+      "description": "Optional JSON of the stacked layer (id, sequence, title, body, dependencies).",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "previous_review": {
+      "type": "string",
+      "description": "Optional path to the verified review of the preceding layer.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Additional constraints.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "publish_branch": {
+      "type": "string",
+      "description": "true publishes the branch; false completes the recipe without remote effects.",
+      "default": "true"
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path; for a sub-issue the agent derives the path under issue-<epic>/attempt-<nn>/subissues/."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning."
+    }
+  },
+  "required": [
+    "issue",
+    "base_branch",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

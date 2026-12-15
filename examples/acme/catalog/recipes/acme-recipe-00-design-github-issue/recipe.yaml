@@ -1,26 +1,48 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-00-design-github-issue
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  problem_description: { required: true, description: "Initial free-form problem description from the developer." }
-  worklog_session_name: { required: true, description: "Canonical path; if omitted, the agent derives issue-pending/attempt-<nn>/00-design-attempt-<nn>." }
-  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
 steps:
-  - id: design_issue
-    uses: acme-cmd-design-github-issue
-    executor: "${{ inputs.command_executor }}"
-    with: { problem_description: "${{ inputs.problem_description }}" }
-  - id: create_issue
-    uses: acme-cmd-create-github-issue
-    executor: "${{ inputs.command_executor }}"
-    with: { issue_draft: "${{ steps.design_issue.output }}" }
-  - id: checkpoint_creation
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-00-design-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: create_issue, source_name: acme-cmd-create-github-issue, outcome: succeeded, output: "${{ steps.create_issue.output }}", expected_output_sha256: "${{ steps.create_issue.output_sha256 }}", error: "null", complete: "false" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-00-design-github-issue, session_input: "${{ inputs.worklog_session_input }}", step_name: create_issue, source_name: acme-cmd-create-github-issue, outcome: succeeded, output: "${{ steps.checkpoint_creation.output }}", expected_output_sha256: "${{ steps.checkpoint_creation.output_sha256 }}", error: "null", complete: "true" }
+- id: design_issue
+  uses: acme-cmd-design-github-issue
+  executor: ${{ inputs.command_executor }}
+  with:
+    problem_description: ${{ inputs.problem_description }}
+- id: create_issue
+  uses: acme-cmd-create-github-issue
+  executor: ${{ inputs.command_executor }}
+  with:
+    issue_draft: ${{ steps.design_issue.output }}
+- id: checkpoint_creation
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-00-design-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: create_issue
+    source_name: acme-cmd-create-github-issue
+    outcome: succeeded
+    output: ${{ steps.create_issue.output }}
+    expected_output_sha256: ${{ steps.create_issue.output_sha256 }}
+    error: 'null'
+    complete: 'false'
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-00-design-github-issue
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: create_issue
+    source_name: acme-cmd-create-github-issue
+    outcome: succeeded
+    output: ${{ steps.checkpoint_creation.output }}
+    expected_output_sha256: ${{ steps.checkpoint_creation.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

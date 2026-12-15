@@ -19,28 +19,11 @@ Critically evaluate a prior review, discard findings unsupported by code, and pr
 execution-policy:
   workspace: read-write
   network: auto
-inputs:
-  work_specification:
-    description: Optional ready specification; when present, supplies the verified layer's parent.
-    default: ""
-  implementation_instructions:
-    description: Explicit instructions authorizing the implementation.
-    default: ""
-  previous_review:
-    description: Path to an earlier review for checking closure of open findings.
-    default: ""
-  review:
-    description: Complete report from the preceding review.
-    required: true
-  target:
-    description: Review scope; current includes branch commits and local changes relative to the base.
-    default: "current"
-  base:
-    description: Comparison base; when empty use the immediately underlying stacked branch, otherwise the normal Git base.
-    default: ""
-  focus:
-    description: Review scope; general selects relevant directives, full-directives considers all, and security deepens security analysis.
-    default: "general"
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -78,3 +61,10 @@ A final Markdown code review identifying resolved target and base, with confirme
 ```text
 $acme-cmd-verify-review review="<prior report>"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

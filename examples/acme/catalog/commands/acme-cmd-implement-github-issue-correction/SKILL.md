@@ -20,16 +20,18 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [acme.git-commit, github.auth-status, github.repo-view, github.issue-view]
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Executable issue number or URL." }
-  branch: { required: true, description: "Already implemented, unpublished local branch." }
-  parent_branch: { required: true, description: "Immutable branch parent recorded by recipe 04." }
-  layer: { default: "", description: "Optional stacked layer JSON." }
-  correction_instructions: { required: true, description: "Explicit nonempty developer corrections." }
-  implementation_report: { required: true, description: "Recorded output of recipe 04's implement_issue checkpoint." }
-  developer_instructions: { default: "", description: "Original implementation constraints." }
+  capabilities:
+  - acme.git-commit
+  - github.auth-status
+  - github.repo-view
+  - github.issue-view
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -53,3 +55,10 @@ The worktree remains on the recorded branch, original commits are unchanged, onl
 ```text
 $acme-cmd-implement-github-issue-correction issue="12589" branch="feature/..." parent_branch="master" correction_instructions="Use JsonDb."
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

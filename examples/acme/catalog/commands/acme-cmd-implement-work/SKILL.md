@@ -20,22 +20,11 @@ Make the change specified by a self-contained specification after coverage tests
 execution-policy:
   workspace: read-write
   network: auto
-inputs:
-  conversation_summary:
-    description: Additional context for generic invocations; may be empty when the specification is self-contained.
-    default: ""
-  work_specification:
-    description: Concrete work to integrate or create, including scope, required behavior, and limits.
-    required: true
-  acceptance_criteria:
-    description: Additional criteria; may be empty when already included in the specification.
-    default: ""
-  constraints:
-    description: Additional technical or operational constraints.
-    default: ""
-  authorization:
-    description: Additional operational constraints; does not authorize commits or remote operations.
-    default: ""
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -76,3 +65,10 @@ A complete application change in the worktree and a report linking each file to 
 ```text
 /acme-cmd-implement-work work_specification="..."
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

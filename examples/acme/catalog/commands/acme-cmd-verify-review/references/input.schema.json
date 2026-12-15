@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "work_specification": {
+      "type": "string",
+      "description": "Optional ready specification; when present, supplies the verified layer's parent.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "implementation_instructions": {
+      "type": "string",
+      "description": "Explicit instructions authorizing the implementation.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "previous_review": {
+      "type": "string",
+      "description": "Path to an earlier review for checking closure of open findings.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "review": {
+      "type": "string",
+      "description": "Complete report from the preceding review."
+    },
+    "target": {
+      "type": "string",
+      "description": "Review scope; current includes branch commits and local changes relative to the base.",
+      "default": "current"
+    },
+    "base": {
+      "type": "string",
+      "description": "Comparison base; when empty use the immediately underlying stacked branch, otherwise the normal Git base.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "focus": {
+      "type": "string",
+      "description": "Review scope; general selects relevant directives, full-directives considers all, and security deepens security analysis.",
+      "default": "general"
+    }
+  },
+  "required": [
+    "review"
+  ]
+}

@@ -20,10 +20,14 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: enabled
-  capabilities: [git.remote-write]
-  deny-capabilities: [github.remote-write]
-inputs:
-  implementation_report: { required: true, description: "Successful acme-cmd-implement-github-issue output with layer branch and commits." }
+  capabilities:
+  - git.remote-write
+  deny-capabilities:
+  - github.remote-write
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -53,3 +57,10 @@ The newly implemented local branch has a matching ref with the same OID on the c
 ```text
 $acme-cmd-push-git-stacked-branch implementation_report="<successful implementation>"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

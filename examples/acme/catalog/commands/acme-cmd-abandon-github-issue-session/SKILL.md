@@ -20,11 +20,12 @@ output-schema: references/output.schema.json
 execution-policy:
   workspace: read-write
   network: disabled
-  capabilities: [acme.workflow-session-abandon]
-inputs:
-  issue: { required: true, description: "Number of the issue owning the session." }
-  session_name: { required: true, description: "Full canonical path of the active session." }
-  reason: { required: true, description: "Nonempty reason for abandonment." }
+  capabilities:
+  - acme.workflow-session-abandon
+input-schema: references/input.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -48,3 +49,10 @@ The session has `abandoned` status, a consistent reason and timestamp, and the w
 ```text
 $acme-cmd-abandon-github-issue-session issue="12553" session_name="issue-12553/attempt-01/04-implement-attempt-01" reason="Plan superseded"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

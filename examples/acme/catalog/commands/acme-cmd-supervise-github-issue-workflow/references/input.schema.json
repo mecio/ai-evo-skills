@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number to bring to the profile target."
+    },
+    "profile": {
+      "type": "string",
+      "description": "Profile under skills/supervisors/profiles/; remote profiles require explicit selection.",
+      "default": "supervised-local"
+    },
+    "owner": {
+      "type": "string",
+      "description": "AI name recorded in the assignment; not a unique execution identifier.",
+      "default": "current-ai"
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Initial constraints passed to reports and recipes.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "input_overrides": {
+      "type": "string",
+      "description": "JSON object containing only inputs requested at an earlier pause.",
+      "default": "{}"
+    }
+  },
+  "required": [
+    "issue"
+  ]
+}

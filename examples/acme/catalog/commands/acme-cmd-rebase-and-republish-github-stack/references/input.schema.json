@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue owning the published stack."
+    },
+    "publication_authorized": {
+      "type": "string",
+      "description": "false simulates only; true authorizes push and 04r recording."
+    }
+  },
+  "required": [
+    "issue",
+    "publication_authorized"
+  ]
+}

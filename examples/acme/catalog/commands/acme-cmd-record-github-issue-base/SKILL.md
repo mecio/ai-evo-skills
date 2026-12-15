@@ -19,10 +19,14 @@ Record an explicit, verified base branch for the active issue without selecting 
 execution-policy:
   workspace: read-write
   network: disabled
-  deny-capabilities: [git.remote-write, github.remote-write]
-inputs:
-  issue: { required: true, description: "Positive issue number for the active attempt." }
-  base_branch: { required: true, description: "Branch explicitly selected by the owning developer." }
+  deny-capabilities:
+  - git.remote-write
+  - github.remote-write
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
+execution: references/execution.json
 ```
 
 ## Procedure
@@ -50,3 +54,10 @@ The active attempt has a verified `issue-base.json` matching the developer's dec
 ```text
 $acme-cmd-record-github-issue-base issue="42" base_branch="main"
 ```
+
+### Validated completion
+
+For current-AI execution, finalize the resolved plan and native output with
+`runtime command finalize --plan plan.json --input native.stdout --artifacts-dir result-01`.
+Return stdout only on exit 0; exit 3 is a pause. Preserve artifacts and never repeat
+effects merely to correct formatting. Delegated execution finalizes automatically.

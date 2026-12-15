@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing the command; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Number of the issue that owns the stack."
+    },
+    "publication_authorized": {
+      "type": "string",
+      "description": "false simulates; only true authorizes the atomic push and 04r recording."
+    }
+  },
+  "required": [
+    "issue",
+    "publication_authorized"
+  ]
+}

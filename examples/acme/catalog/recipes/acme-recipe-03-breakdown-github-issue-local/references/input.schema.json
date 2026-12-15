@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Main issue number."
+    },
+    "issue_analysis": {
+      "type": "string",
+      "description": "Ready technical analysis of the main issue."
+    },
+    "allowed_modes": {
+      "type": "string",
+      "description": "Allowed local modes; epic is excluded because it requires remote effects.",
+      "default": "[\"single\",\"stacked\"]"
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Developer's selected breakdown to validate against the analysis.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path for the phase 03 session."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of functional inputs."
+    }
+  },
+  "required": [
+    "issue",
+    "issue_analysis",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "work_specification": {
+      "type": "string",
+      "description": "Ready work item for the sub-issue."
+    },
+    "coverage_report": {
+      "type": "string",
+      "description": "Pre-implementation coverage report."
+    },
+    "implementation_report": {
+      "type": "string",
+      "description": "Application change report."
+    }
+  },
+  "required": [
+    "work_specification",
+    "coverage_report",
+    "implementation_report"
+  ]
+}

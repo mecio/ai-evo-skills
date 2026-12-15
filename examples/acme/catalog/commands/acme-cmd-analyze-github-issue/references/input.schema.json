@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issue": {
+      "type": "string",
+      "description": "Issue number in the project's GitHub repository or full issue URL."
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Explicit developer constraints and clarifications, including those from an earlier analysis.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    }
+  },
+  "required": [
+    "issue"
+  ]
+}

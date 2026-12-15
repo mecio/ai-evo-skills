@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Number or URL of the main issue or epic that owns the stack."
+    },
+    "publication_report": {
+      "type": "string",
+      "description": "Final report from recipe 07."
+    },
+    "verification_report": {
+      "type": "string",
+      "description": "The `verified` report from recipe 05 or `accepted` report from recipe 06."
+    },
+    "submit_authorized": {
+      "type": "string",
+      "description": "Must be literally true; confirms remote PR writes."
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical submission session path."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON of submission inputs."
+    }
+  },
+  "required": [
+    "issue",
+    "publication_report",
+    "verification_report",
+    "submit_authorized",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

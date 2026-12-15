@@ -166,15 +166,16 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
         local_script_commands = {
             path.parent.name
             for path in (CATALOG / "commands").glob("*/SKILL.md")
-            if re.search(r"^  capabilities: \[acme\.", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+            if yaml.safe_load(path.read_text().split("```yaml ai-evo-interface\n")[1].split("```")[0]).get("execution-policy", {}).get("capabilities", [""])[0].startswith("acme.")
         }
         for path in (CATALOG / "recipes").glob("*/recipe.yaml"):
             recipe = yaml.safe_load(path.read_text(encoding="utf-8"))
             with self.subTest(recipe=path.parent.name):
-                self.assertEqual("current", recipe["inputs"]["command_executor"]["default"])
+                self.assertEqual("current", json.loads((path.parent / recipe["input-schema"]).read_text())["properties"]["command_executor"]["default"])
                 self.assertTrue(recipe["steps"])
                 for step in recipe["steps"]:
-                    expected = "claude" if step["uses"] in local_script_commands else "${{ inputs.command_executor }}"
+                    kind = json.loads((CATALOG / "commands" / step["uses"] / "references/execution.json").read_text())["kind"]
+                    expected = "claude" if step["uses"] in local_script_commands and kind == "ai" else "${{ inputs.command_executor }}"
                     self.assertEqual(expected, step["executor"], step["id"])
 
     def test_pending_worklog_roots_support_shared_worklog_symlinks(self) -> None:

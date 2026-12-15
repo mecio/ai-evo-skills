@@ -1,13 +1,16 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-rebase-and-republish-github-stack
-inputs:
-  command_executor: { default: "current", description: "AI executing the command; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "Number of the issue that owns the stack." }
-  publication_authorized: { required: true, description: "false simulates; only true authorizes the atomic push and 04r recording." }
 steps:
-  - id: rebase_and_republish
-    uses: acme-cmd-rebase-and-republish-github-stack
-    executor: claude
-    with: { issue: "${{ inputs.issue }}", publication_authorized: "${{ inputs.publication_authorized }}" }
+- id: rebase_and_republish
+  uses: acme-cmd-rebase-and-republish-github-stack
+  executor: claude
+  with:
+    issue: ${{ inputs.issue }}
+    publication_authorized: ${{ inputs.publication_authorized }}
 outputs:
-  result: { value: "${{ steps.rebase_and_republish.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

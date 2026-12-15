@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Executable issue number or URL."
+    },
+    "branch": {
+      "type": "string",
+      "description": "Already implemented branch."
+    },
+    "parent_branch": {
+      "type": "string",
+      "description": "Parent recorded by the implementation."
+    },
+    "layer": {
+      "type": "string",
+      "description": "Optional JSON of the stacked layer.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "correction_instructions": {
+      "type": "string",
+      "description": "Explicit developer corrections."
+    },
+    "implementation_report": {
+      "type": "string",
+      "description": "Recipe 04 report updated to the current branch history."
+    },
+    "developer_instructions": {
+      "type": "string",
+      "description": "Original constraints.",
+      "default": "",
+      "x-ai-evo-allow-empty": true
+    },
+    "publish_branch": {
+      "type": "string",
+      "description": "true publishes the corrected branch; false completes without remote effects.",
+      "default": "true"
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path for the correction session."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON with the source implementation, optional source_review, and corrections."
+    }
+  },
+  "required": [
+    "issue",
+    "branch",
+    "parent_branch",
+    "correction_instructions",
+    "implementation_report",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "work_specification": {
+      "type": "string",
+      "description": "Ready work-item specification with approved base, parent, branch, and sequence."
+    }
+  },
+  "required": [
+    "work_specification"
+  ]
+}

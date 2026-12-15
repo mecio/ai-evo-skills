@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "AI executing all recipe commands; current keeps the AI that started the recipe.",
+      "default": "current"
+    },
+    "issue": {
+      "type": "string",
+      "description": "Main issue number."
+    },
+    "layer": {
+      "type": "string",
+      "description": "JSON of the stacked layer to adopt."
+    },
+    "branch": {
+      "type": "string",
+      "description": "Already implemented local branch."
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Canonical path for the layer phase 04 checkpoint."
+    },
+    "worklog_session_input": {
+      "type": "string",
+      "description": "Immutable JSON with the layer lineage."
+    }
+  },
+  "required": [
+    "issue",
+    "layer",
+    "branch",
+    "worklog_session_name",
+    "worklog_session_input"
+  ]
+}

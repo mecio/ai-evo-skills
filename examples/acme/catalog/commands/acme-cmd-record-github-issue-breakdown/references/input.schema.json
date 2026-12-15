@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "session_name": {
+      "type": "string",
+      "description": "Relative .ai-evo-work session path."
+    },
+    "breakdown": {
+      "type": "string",
+      "description": "Map produced by acme-cmd-create-github-issue-breakdown."
+    }
+  },
+  "required": [
+    "session_name",
+    "breakdown"
+  ]
+}

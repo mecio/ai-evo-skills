@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_executor": {
+      "type": "string",
+      "description": "Invoking adapter; no model is started.",
+      "default": "current"
+    },
+    "worklog_session_name": {
+      "type": "string",
+      "description": "Private checkpoint session for this local acceptance run.",
+      "default": "issue-42/attempt-01/99-local-inspection-attempt-01"
+    }
+  },
+  "required": []
+}

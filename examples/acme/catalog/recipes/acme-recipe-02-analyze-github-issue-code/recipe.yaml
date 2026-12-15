@@ -1,30 +1,46 @@
-version: "1.0"
+version: '1.0'
 name: acme-recipe-02-analyze-github-issue-code
 input-resolver:
   uses: acme-cmd-report-github-issue-workflow
-  with: { issue: "${{ inputs.issue }}", issue_number: "${{ inputs.issue_number }}", requested_recipe: "acme-recipe-02-analyze-github-issue-code", developer_instructions: "${{ inputs.developer_instructions }}", new_workflow_attempt: "${{ inputs.new_workflow_attempt }}", supersede_published: "${{ inputs.supersede_published }}", reason: "${{ inputs.reason }}" }
-inputs:
-  command_executor: { default: "current", description: "AI executing all recipe commands; current keeps the AI that started the recipe." }
-  issue: { required: true, description: "GitHub issue number to analyze, or pending with issue_number set to link recipe 00." }
-  issue_number: { default: "", description: "Actual issue number: required with issue=pending and always resolved by the analysis workflow." }
-  developer_instructions: { default: "", description: "Initial developer constraints and clarifications." }
-  new_workflow_attempt: { default: "", description: "Use \"true\" to return directly to phase 02 in a new attempt." }
-  supersede_published: { default: "", description: "Use \"true\" with new_workflow_attempt to explicitly supersede published branches or pull requests." }
-  reason: { default: "", description: "Required reason when new_workflow_attempt is true." }
-  worklog_session_name: { required: true, description: "Canonical path; if omitted, the agent derives issue-<number>/attempt-<nn>/02-analyze-attempt-<nn>." }
-  worklog_session_input: { required: true, description: "Immutable JSON of functional inputs; if omitted, the agent constructs it before planning." }
+  with:
+    issue: ${{ inputs.issue }}
+    issue_number: ${{ inputs.issue_number }}
+    requested_recipe: acme-recipe-02-analyze-github-issue-code
+    developer_instructions: ${{ inputs.developer_instructions }}
+    new_workflow_attempt: ${{ inputs.new_workflow_attempt }}
+    supersede_published: ${{ inputs.supersede_published }}
+    reason: ${{ inputs.reason }}
 steps:
-  - id: analyze_issue
-    uses: acme-cmd-analyze-github-issue-code
-    executor: "${{ inputs.command_executor }}"
-    with: { issue: "${{ inputs.issue_number }}", developer_instructions: "${{ inputs.developer_instructions }}" }
-  - id: record_analysis
-    uses: acme-cmd-record-github-issue-analysis
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", analysis: "${{ steps.analyze_issue.output }}" }
-  - id: save_result
-    uses: acme-cmd-save-worklog-output
-    executor: claude
-    with: { session_name: "${{ inputs.worklog_session_name }}", recipe_name: acme-recipe-02-analyze-github-issue-code, session_input: "${{ inputs.worklog_session_input }}", step_name: record_analysis, source_name: acme-cmd-record-github-issue-analysis, outcome: succeeded, output: "${{ steps.record_analysis.output }}", expected_output_sha256: "${{ steps.record_analysis.output_sha256 }}", error: "null", complete: "true" }
+- id: analyze_issue
+  uses: acme-cmd-analyze-github-issue-code
+  executor: ${{ inputs.command_executor }}
+  with:
+    issue: ${{ inputs.issue_number }}
+    developer_instructions: ${{ inputs.developer_instructions }}
+- id: record_analysis
+  uses: acme-cmd-record-github-issue-analysis
+  executor: claude
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    analysis: ${{ steps.analyze_issue.output }}
+- id: save_result
+  uses: acme-cmd-save-worklog-output
+  executor: ${{ inputs.command_executor }}
+  with:
+    session_name: ${{ inputs.worklog_session_name }}
+    recipe_name: acme-recipe-02-analyze-github-issue-code
+    session_input: ${{ inputs.worklog_session_input }}
+    step_name: record_analysis
+    source_name: acme-cmd-record-github-issue-analysis
+    outcome: succeeded
+    output: ${{ steps.record_analysis.output }}
+    expected_output_sha256: ${{ steps.record_analysis.output_sha256 }}
+    error: 'null'
+    complete: 'true'
 outputs:
-  result: { value: "${{ steps.save_result.output }}" }
+  result:
+    template: references/output.tpl.json
+    schema: references/output.schema.json
+    presentations:
+      markdown: references/output.md.tpl
+input-schema: references/input.schema.json

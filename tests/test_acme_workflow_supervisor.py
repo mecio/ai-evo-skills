@@ -55,7 +55,7 @@ class AcmeWorkflowSupervisorTest(unittest.TestCase):
         recipe = yaml.safe_load((EXAMPLE / "catalog/recipes/acme-recipe-03-breakdown-github-issue-local/recipe.yaml")
                                 .read_text(encoding="utf-8"))
         step = next(item for item in recipe["steps"] if item["id"] == "breakdown_issue")
-        self.assertIn("developer_instructions", recipe["inputs"])
+        self.assertIn("developer_instructions", json.loads((EXAMPLE / "catalog/recipes/acme-recipe-03-breakdown-github-issue-local" / recipe["input-schema"]).read_text())["properties"])
         self.assertEqual("${{ inputs.developer_instructions }}", step["with"]["developer_instructions"])
 
     def test_supervisor_output_schema_accepts_guided_handoff(self) -> None:
