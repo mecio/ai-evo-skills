@@ -2587,7 +2587,11 @@ def cmd_conversation_cli(args: argparse.Namespace) -> None:
         watcher.join(timeout=2)
 
 
-def cmd_conversation_discord_run(_: argparse.Namespace) -> None:
+def cmd_conversation_discord_run(args: argparse.Namespace) -> None:
+    if getattr(args, "adapter", "discord") == "test":
+        from .test_conversation_adapter import run
+        run(resolve_worklog_root(repo_root()))
+        return
     project = repo_root()
     root = resolve_worklog_root(project)
     directory = root / "conversations"
@@ -2618,14 +2622,35 @@ def cmd_conversation_discord_run(_: argparse.Namespace) -> None:
         signal.signal(signal.SIGTERM, previous_term)
 
 
+def cmd_conversation_test_emit(_: argparse.Namespace) -> None:
+    from .test_conversation_adapter import TestConversationSink, decode
+    value = json.load(sys.stdin)
+    message = decode(value)
+    sink = TestConversationSink(resolve_worklog_root(repo_root()))
+    print(json.dumps({"status": "queued", "message_id": sink.enqueue(message)}))
+
+
 def cmd_conversation_lifecycle(args: argparse.Namespace) -> None:
     project = repo_root()
     root = resolve_worklog_root(project)
-    if args.conversation_command in {"status", "restart"}:
+    if getattr(args, "adapter", "discord") == "discord" and args.conversation_command in {"status", "restart"}:
         try:
             _repair_conversation_permissions(root)
         except ConversationSetupError as exc:
             raise EvoError(str(exc)) from exc
+    if getattr(args, "adapter", "discord") == "test":
+        from .test_conversation_adapter import TestConversationSink
+        TestConversationSink(root)
+        lifecycle = ConversationLifecycle(root, adapter="test")
+        action = args.conversation_command
+        if action in {"stop", "restart"}:
+            value = lifecycle.stop()
+        if action in {"start", "restart"}:
+            value = lifecycle.start((sys.executable, "-m", "ai_evo_skills.cli"), project)
+        elif action == "status":
+            value = lifecycle.status()
+        print(json.dumps(value, sort_keys=True))
+        return
     lifecycle = ConversationLifecycle(root)
     if args.conversation_command in {"start", "restart"}:
         stopped = lifecycle.stop(refuse_active=True) if args.conversation_command == "restart" else None
@@ -3615,17 +3640,22 @@ def parser() -> argparse.ArgumentParser:
     conversation_setup.add_argument("--override", action="store_true",
                                     help="update the AI adapter and optionally your Discord identity; stop the bridge first")
     conversation_setup.set_defaults(func=cmd_conversation_setup)
-    conversation_run = conversations_sub.add_parser("run", help="run the Discord conversation bridge in foreground")
-    conversation_run.add_argument("--adapter", choices=("discord",), default="discord")
+    conversation_run = conversations_sub.add_parser("run", help="run the selected conversation adapter in foreground")
+    conversation_run.add_argument("--adapter", choices=("discord", "test"), default="discord",
+                                      help="discord (default) or local outbound test collector")
     conversation_run.set_defaults(func=cmd_conversation_discord_run)
     for action in ("start", "status", "stop", "restart"):
         summary = ("complete first-run setup and start the detached Discord conversation bridge"
                    if action == "start" else
                    "stop and start the detached Discord conversation bridge" if action == "restart" else
-                   f"{action} the detached Discord conversation bridge")
+                   f"{action} the detached conversation adapter")
         item = conversations_sub.add_parser(action, help=summary)
-        item.add_argument("--adapter", choices=("discord",), default="discord")
+        item.add_argument("--adapter", choices=("discord", "test"), default="discord",
+                                      help="discord (default) or local outbound test collector")
         item.set_defaults(func=cmd_conversation_lifecycle)
+    emit = conversations_sub.add_parser("emit", help="queue a structured outbound JSON message for the local test adapter")
+    emit.add_argument("--adapter", choices=("test",), required=True)
+    emit.set_defaults(func=cmd_conversation_test_emit)
     conversation_recover = conversations_sub.add_parser("recover", help="reconcile one interrupted issue turn")
     conversation_recover.add_argument("--issue", type=int, required=True)
     conversation_recover.add_argument("--process-tree-verified-dead", action="store_true",

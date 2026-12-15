@@ -406,3 +406,9 @@ The model cannot supply consent as a tool argument. Unsupported request kinds or
 clients without form elicitation stop without authorizing. Conversation adapters
 retain the compatible supervisor decision contract and bind replies to their
 current actor, session and request. No mandatory extra human command is introduced.
+
+## Offline output capture
+
+For local workflow acceptance, use the [test output adapter](test-conversation-adapter.md)
+with `work conversations start/run/status/stop/restart --adapter test`. This captures
+structured outbound messages and does not simulate inbound chat or human consent.

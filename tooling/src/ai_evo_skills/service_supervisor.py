@@ -29,13 +29,16 @@ def _start_ticks(pid: int) -> int | None:
 
 
 class ConversationLifecycle:
-    def __init__(self, worklog_root: Path):
+    def __init__(self, worklog_root: Path, *, adapter: str = "discord"):
+        if adapter not in {"discord", "test"}:
+            raise ConversationError("unsupported conversation adapter")
+        self.adapter = adapter
         self.worklog_root = worklog_root
         self.directory = worklog_root / "conversations" / "runtime"
-        self.pid_path = self.directory / "discord.pid"
-        self.lifecycle_lock = self.directory / "discord.lifecycle.lock"
-        self.runner_lock = self.directory / "discord.runner.lock"
-        self.stop_marker = self.directory / "discord.stop"
+        self.pid_path = self.directory / f"{self.adapter}.pid"
+        self.lifecycle_lock = self.directory / f"{self.adapter}.lifecycle.lock"
+        self.runner_lock = self.directory / f"{self.adapter}.runner.lock"
+        self.stop_marker = self.directory / f"{self.adapter}.stop"
         self._child: subprocess.Popen | None = None
 
     @contextmanager
@@ -51,7 +54,7 @@ class ConversationLifecycle:
             try:
                 fcntl.flock(fd, mode)
             except BlockingIOError as exc:
-                raise ConversationError("Discord bridge is already running") from exc
+                raise ConversationError(f"{self.adapter} bridge is already running") from exc
             yield fd
         finally:
             try:
@@ -76,6 +79,9 @@ class ConversationLifecycle:
                 "recovery_issues": self._recovery_issues(repair_permissions=repair_permissions)}
 
     def _recovery_issues(self, *, repair_permissions: bool = False) -> list[int]:
+        # The test adapter transports outbound envelopes; it never owns agent turns.
+        if self.adapter == "test":
+            return []
         issues: list[int] = []
         for worklog in discover_issue_worklogs(self.worklog_root):
             if not worklog.active:
@@ -102,14 +108,14 @@ class ConversationLifecycle:
     def start(self, executable: tuple[str, ...], project_root: Path) -> dict:
         with self._locked(self.lifecycle_lock):
             if self._live(self._record()):
-                raise ConversationError("Discord bridge is already running")
+                raise ConversationError(f"{self.adapter} bridge is already running")
             if any(not self._deferred_resume_allowed(issue) for issue in self._recovery_issues()):
                 raise ConversationError("unfinished issue turns require recovery before bridge startup")
             self.stop_marker.unlink(missing_ok=True)
-            log_path = self.directory / "discord.log"
+            log_path = self.directory / f"{self.adapter}.log"
             log_fd = os.open(log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
-                process = subprocess.Popen([*executable, "work", "conversations", "run", "--adapter", "discord"],
+                process = subprocess.Popen([*executable, "work", "conversations", "run", "--adapter", self.adapter],
                                            cwd=project_root, stdin=subprocess.DEVNULL,
                                            stdout=log_fd, stderr=log_fd, start_new_session=True)
                 self._child = process
@@ -117,11 +123,11 @@ class ConversationLifecycle:
                 os.close(log_fd)
             ticks = _start_ticks(process.pid)
             if ticks is None:
-                raise ConversationError("Discord bridge exited before startup")
+                raise ConversationError(f"{self.adapter} bridge exited before startup")
             _write_json(self.pid_path, {"schema_version": 1, "pid": process.pid, "start_ticks": ticks})
         time.sleep(0.2)
         if process.poll() is not None:
-            raise ConversationError("Discord bridge exited during startup; inspect conversations/runtime/discord.log")
+            raise ConversationError(f"{self.adapter} bridge exited during startup; inspect conversations/runtime/{self.adapter}.log")
         return self.status()
 
     @contextmanager
@@ -130,7 +136,7 @@ class ConversationLifecycle:
             with self._locked(self.lifecycle_lock):
                 record = self._record()
                 if self._live(record) and record["pid"] != os.getpid():
-                    raise ConversationError("Discord bridge is already running")
+                    raise ConversationError(f"{self.adapter} bridge is already running")
                 ticks = _start_ticks(os.getpid())
                 if ticks is None:
                     raise ConversationError("cannot identify current bridge process")

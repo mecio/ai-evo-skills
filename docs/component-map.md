@@ -189,3 +189,10 @@ Unknown skills and recipes are rejected; names come from the validated catalog.
 | Prepared coordinator decision | `codex_capability_broker.py`, project capability role `workflow_supervisor_prepare` | Accept one combined decision/record receipt with bound issue, profile, owner and assignment; consume host authorization once, including pause/error outcomes. Project scripts own policy and semantic evidence; core owns recipe execution and adapter transport. |
 | Host supervisor lifecycle | `supervisor_runtime.py`, mapped project lifecycle script | Run the durable coordinator loop for all AI adapters. AI handles read-only semantic assessment; core owns recipes, uncertain-result handling, closure and nonblocking daily reports. |
 | Declare a core-owned command without an AI executor | `command_execution.validate_host_binding`, `kind: host` | Fixed recorder/supervisor handlers bound to catalog skill roles; preserves legacy plans and public outputs. |
+
+## Local workflow output acceptance
+
+Use `test_conversation_adapter.TestConversationSink` to capture `OutboundMessage`
+through the common sink port without Discord. `work conversations` with
+`--adapter test` manages its local collector; `emit` queues a workflow output.
+See [local test adapter](test-conversation-adapter.md). Lifecycle files are adapter-specific.
