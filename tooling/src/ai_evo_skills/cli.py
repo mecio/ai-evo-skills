@@ -2062,7 +2062,18 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         if args.resume_session or args.correction:
             raise EvoError('script commands do not support AI session resume or correction')
         from .script_execution import execute
-        raise SystemExit(execute(validated_context(), step, timeout=args.timeout, artifacts_dir=args.artifacts_dir))
+        context = validated_context()
+        artifacts = args.artifacts_dir
+        if artifacts is None and sys.stderr.isatty():
+            import tempfile
+            artifacts = Path(tempfile.mkdtemp(prefix='ai-evo-command-'))
+        status = execute(context, step, timeout=args.timeout, artifacts_dir=artifacts)
+        if status == 3 and artifacts is not None and sys.stderr.isatty():
+            from .catalog_confirmation import terminal_answer
+            output = Path(artifacts) / 'output.json'
+            if output.is_file() and terminal_answer(context.repo, json.loads(output.read_text())):
+                status = execute(context, step, timeout=args.timeout, artifacts_dir=Path(str(artifacts)+'-answered'))
+        raise SystemExit(status)
     if args.conversation_origin and step.get("uses") == (validated_context().skill_roles or {}).get("save_worklog_output"):
         from .conversation_skill_runner import _record_worklog_transition
         print(_record_worklog_transition({"status": "ready", "step": step}, args.timeout))
@@ -2741,7 +2752,15 @@ def cmd_activity_bind_claude(args: argparse.Namespace) -> None:
 def cmd_human_input(args: argparse.Namespace) -> None:
     from .human_confirmation_mcp import serve
     from .human_confirmation_setup import install
-    if args.human_input_command == "serve":
+    if args.human_input_command == "request":
+        from .catalog_confirmation import request
+        value = json.load(sys.stdin)
+        context = validated_context()
+        skill = context.registry.get(value.get('command')) if isinstance(value, dict) else None
+        if skill is None or skill.script_execution is None:
+            raise EvoError('human request must identify a direct catalog command')
+        print(json.dumps(request(Path.cwd(), value), ensure_ascii=False))
+    elif args.human_input_command == "serve":
         serve(Path(args.workspace), args.adapter)
     else:
         print(json.dumps({"updated": install(Path.cwd())}))
@@ -3387,6 +3406,7 @@ def parser() -> argparse.ArgumentParser:
     native.add_argument("--workspace", required=True)
     native.add_argument("--adapter", choices=["codex", "claude"], required=True)
     native.set_defaults(func=cmd_human_input)
+    human_sub.add_parser("request", help="register or read a structured catalog question; cannot supply human answers").set_defaults(func=cmd_human_input)
     human_sub.add_parser("install", help="register native human input in local Codex/Claude MCP settings").set_defaults(func=cmd_human_input)
 
     runtime = areas.add_parser(

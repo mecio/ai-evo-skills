@@ -52,7 +52,7 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
         return None
     command = custom_id[len("ai-evo:command:"):]
     if not (re.fullmatch(
-            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|approve [0-9a-f]{24}|approve-plan [0-9a-f]{64}|confirm-wip [0-9a-f]{32} (?:yes|no)|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
+            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|approve [0-9a-f]{24}|approve-plan [0-9a-f]{64}|confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}|confirm-wip [0-9a-f]{32} (?:yes|no)|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
             command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id
             or command in ISSUE_TOOLBAR_COMMANDS and str(channel.id) != project_thread_id):
         return None
@@ -550,6 +550,17 @@ class DiscordGatewayBridge:
                           "La richiesta di cambio è stata annullata: l'attore non è più autorizzato.")
                 self.sink.send(OutboundMessage(channel, "handoff_result", translate(result, language), key, key))
                 self._announced.add(key)
+            from .catalog_confirmation import pending as catalog_pending, present as catalog_present, text as catalog_text
+            catalog_request = catalog_pending(self.worklog_root.parent, worklog.issue)
+            if catalog_request and catalog_request.get('delivery_adapter') == 'discord' and state.get('owner_channel') == channel.channel_key:
+                key = f"catalog-question:{worklog.issue}:{catalog_request['id']}"
+                if key not in self._announced:
+                    catalog_request = catalog_present(self.worklog_root.parent, worklog.issue, catalog_request['id'],
+                                                      adapter='discord', session=channel.conversation_id)
+                    self.sink.send(OutboundMessage(channel, 'input_request', catalog_text(catalog_request), key, key,
+                        actions=tuple({'label': option['label'], 'command': f"!confirm-catalog {catalog_request['id']} {option['id']}"}
+                                      for option in catalog_request['semantic']['options'])))
+                    self._announced.add(key)
             pending = RemoteEffectGate(self.worklog_root.parent, self.worklog_root, worklog.issue).pending()
             if pending and pending["status"] == "pending":
                 key = f"approval:{worklog.issue}:{pending['request_id']}"

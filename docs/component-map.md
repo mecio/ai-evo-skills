@@ -160,3 +160,13 @@ owns operation semantics, schemas and templates; it does not select or call UI t
 Only supported structured request kinds can trigger a human interaction. Unknown
 kinds stop explicitly. Existing AI-command and recipe runners remain responsible
 for their execution; the native direct-command wrapper does not replace them.
+
+## Structured catalog choices
+
+`catalog_confirmation.py` stores semantic requests and origin-bound human answers.
+Use it for deterministic catalog operations requiring a choice or consent on an exact
+snapshot. `human_confirmation_mcp.py`, the conversation service/Discord gateway and
+the interactive command CLI own delivery and response collection. The catalog cannot
+supply an answer through `human-input request`; it must re-read the same semantic
+request and revalidate evidence. Successful command output contracts remain separate
+from the additive `input-required` pause branch.

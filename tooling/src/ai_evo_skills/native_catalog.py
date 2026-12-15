@@ -1,5 +1,6 @@
 """Core wrapper for direct catalog commands and their structured human requests."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import uuid
@@ -21,7 +22,8 @@ def execute_command(workspace, adapter, session, name, inputs):
         raise ConversationError('native direct-command wrapper requires a script executor; use the core AI/recipe runner otherwise')
     artifacts = resolve_worklog_root(workspace) / 'integrations/human-input' / session / uuid.uuid4().hex
     result = subprocess.run([launcher, 'runtime', 'command', 'execute', '--artifacts-dir', str(artifacts)],
-                            input=plan.stdout, cwd=workspace, capture_output=True, text=True, timeout=300)
+                            input=plan.stdout, cwd=workspace, capture_output=True, text=True, timeout=300,
+                            env={**os.environ,'AI_EVO_HUMAN_ADAPTER':adapter})
     if result.returncode not in (0, 3):
         raise ConversationError('catalog execution failed: ' + result.stderr.strip()[:1000])
     output = artifacts / 'output.json'

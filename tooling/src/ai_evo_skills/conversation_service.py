@@ -1650,6 +1650,15 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name == 'confirm-catalog':
+            from .catalog_confirmation import answer as answer_catalog
+            identity, choice = command.argument.split(' ')
+            if store.cancel_request() is not None:
+                raise ConversationError('Resolve the pending stop before answering this question.')
+            answer_catalog(self.worklog_root.parent, binding.issue, identity, choice,
+                           adapter=message.channel.adapter, session=message.channel.conversation_id,
+                           actor=developer.developer_id, received_at=message.received_at)
+            return self._reply(message, 'command_result', 'Scelta registrata per le evidenze mostrate. Riprendi il comando o la recipe in pausa.')
         pending_human = store.human_confirmation()
         answer = message.text.strip().casefold().rstrip(".")
         yes = {"sì", "si", "yes", "confermo", "confirm", "adottarli", "adotta i file", "adopt them", "adopt the files"}

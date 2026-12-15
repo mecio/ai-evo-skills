@@ -79,6 +79,30 @@ class HumanInputServer:
                 self.error(message['id'], -32000, 'A human question is pending in this adapter')
             # Unrelated/late response IDs cannot authorize the pending request.
 
+    def ask_catalog(self, call_id, request):
+        from .catalog_confirmation import text
+        identity = 'human-' + request['id']
+        self.send({'id': identity, 'method': 'elicitation/create', 'params': {
+            'mode': 'form', 'message': text(request),
+            'requestedSchema': {'type': 'object', 'properties': {
+                'choice': {'type': 'string', 'enum': [o['id'] for o in request['semantic']['options']]}},
+                'required': ['choice']}}})
+        while True:
+            message = self.read()
+            if message is None: return None
+            if message.get('method') == 'notifications/cancelled' and message.get('params', {}).get('requestId') == call_id: return None
+            if message.get('method') == 'ping':
+                self.send({'id': message.get('id'), 'result': {}}); continue
+            if message.get('id') == identity and 'method' not in message:
+                value = message.get('result', {})
+                if (isinstance(value, dict) and value.get('action') == 'accept'
+                        and isinstance(value.get('content'), dict) and set(value['content']) == {'choice'}
+                        and value['content']['choice'] in [o['id'] for o in request['semantic']['options']]):
+                    return value['content']['choice']
+                return None
+            if 'method' in message and 'id' in message:
+                self.error(message['id'], -32000, 'A human question is pending in this adapter')
+
     def handle(self, message):
         method, identity = message.get('method'), message.get('id')
         params = message.get('params', {})
@@ -129,6 +153,21 @@ class HumanInputServer:
                     command_result, presentation = execute_command(self.workspace, self.adapter, self.session, args['command'], args['inputs'])
                     semantic = command_result.get('human_request') if isinstance(command_result, dict) else None
                     if semantic is None:
+                        result = self.result(identity, command_result, presentation=presentation)
+                        self.completed[identity] = (params, result)
+                        return
+                    if isinstance(semantic, dict) and semantic.get('kind') == 'catalog-choice':
+                        if not self.form_supported:
+                            raise ConversationError('This client does not support native form elicitation; no answer was recorded.')
+                        from .catalog_confirmation import pending, present, answer
+                        current = pending(self.workspace, semantic['issue'])
+                        if not current or current['id'] != semantic.get('id') or current['request_sha256'] != semantic.get('request_sha256'):
+                            raise ConversationError('catalog question changed')
+                        request = present(self.workspace, semantic['issue'], current['id'], adapter=self.adapter, session=self.session, actor=self.actor)
+                        choice = self.ask_catalog(identity, request)
+                        if choice is not None:
+                            answer(self.workspace, semantic['issue'], current['id'], choice, adapter=self.adapter, session=self.session, actor=self.actor)
+                            command_result, presentation = execute_command(self.workspace, self.adapter, self.session, args['command'], args['inputs'])
                         result = self.result(identity, command_result, presentation=presentation)
                         self.completed[identity] = (params, result)
                         return

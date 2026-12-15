@@ -115,3 +115,12 @@ Command authoring: [single-source input schemas](docs/command-inputs.md) for AI 
 Command results: [validated output templates and text compatibility](docs/command-outputs.md).
 
 Command authoring: [AI and script execution contracts](docs/command-execution.md).
+
+Catalog direct commands can register structured, snapshot-bound choices through
+`human-input request` (JSON stdin, no answer argument). The core delivers these
+questions through native Codex/Claude form elicitation, the active Discord thread
+buttons, or the interactive CLI terminal. Answers are bound to request, adapter,
+session and actor, expire after 30 minutes and are invalidated when evidence changes.
+The catalog receives only the recorded selection and rechecks evidence before acting.
+`tests/test_catalog_confirmation.py` covers this generic boundary; WIP confirmation
+keeps its existing specialized protocol.
