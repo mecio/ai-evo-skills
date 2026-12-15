@@ -196,3 +196,10 @@ Use `test_conversation_adapter.TestConversationSink` to capture `OutboundMessage
 through the common sink port without Discord. `work conversations` with
 `--adapter test` manages its local collector; `emit` queues a workflow output.
 See [local test adapter](test-conversation-adapter.md). Lifecycle files are adapter-specific.
+
+## Copyable deterministic workflow example
+
+Use `examples/acme/install` for fresh local ACME adoption, and `examples/acme/test-workflows`
+for selected offline acceptance. `acme-recipe-local-inspection` demonstrates direct script execution,
+host checkpoint recording and compiled output through the public runtime. The example supervisor
+remains an explicit AI procedure; adopting the durable host supervisor needs its project lifecycle protocol.

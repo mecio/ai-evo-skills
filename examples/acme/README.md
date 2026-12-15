@@ -2,40 +2,39 @@
 
 This is a copyable GitHub delivery workflow modeled on a production catalog. `acme` is a placeholder namespace;
 replace it consistently when adopting the catalog. Each recipe defaults to the invoking AI through
-`command_executor=current`; pass an installed adapter ID to select AI and GitHub steps. Local project scripts and
-their worklog checkpoints run through Claude, whose adapter grants their fixed command capabilities.
+`command_executor=current`; pass an installed adapter ID to select AI and GitHub steps. Explicit script commands run directly in the core; checkpoint recording uses its host handler.
+Legacy AI procedures that invoke other helpers still use their declared capability-scoped adapter.
 
 ## Install the catalog
 
 Run from the application repository root, with the engine checkout linked as `.ai-evo`.
 
 ```bash
-./.ai-evo/bin/ai-evo-skills workspace init --namespace acme --adapter codex --adapter claude
-cp -R .ai-evo/examples/acme/catalog/. .ai-evo-prj/skills/catalog/
-cp -R .ai-evo/examples/acme/scripts/. .ai-evo-prj/scripts/
-cp -R .ai-evo/examples/acme/config/. .ai-evo-prj/skills/config/
-cp -R .ai-evo/examples/acme/supervisors .ai-evo-prj/skills/
-cp .ai-evo/examples/acme/acme-recipes.md .ai-evo-prj/skills/acme-recipes.md
-cp .ai-evo/examples/acme/post-workflow-publishers.md .ai-evo-prj/skills/post-workflow-publishers.md
-./.ai-evo/bin/ai-evo-skills catalog validate
-./.ai-evo/bin/ai-evo-skills workspace publish --dry-run
-./.ai-evo/bin/ai-evo-skills workspace publish
+# The core environment must already be installed. No network or dependency installation is performed.
+.ai-evo/examples/acme/install --project-root "$PWD"
 ```
+
+The installer initializes both adapters, copies the example catalog/configuration and conversation
+mappings, validates, runs `workspace setup`, and publishes native links. Repeating it is a no-op;
+customized destination files are rejected before catalog copying. It is an installer for a fresh
+example, not an upgrade/merge tool for an adopted project. Existing user entrypoints are preserved
+by `workspace init`. To install without an existing `.ai-evo` link, invoke the script by its absolute path.
+
 
 Before running a recipe, replace every placeholder in `acme-worktrees.yaml` and `acme-git-branches.yaml` with the
 project's worktree roots, runtime and lint commands, branch strategy and stack tool. The helpers are copied as a starting
 implementation; validate their behavior against the repository before allowing commits, pushes or pull requests.
 The Codex broker maps remote publication to `acme-gated-github-effect`. This example helper rejects every
 remote effect until the adopting project implements and reviews its own guarded push and PR operations.
-The catalog requires the Claude adapter for the fixed, capability-scoped local scripts; Codex can run the AI and
-GitHub steps through the default executor or `command_executor=codex`.
+The complete legacy workflow still includes AI procedures with capability-scoped helpers on Claude.
+The direct script/host subset and local acceptance recipe work with either Codex or Claude without launching either client.
 For machine-specific worktree roots, copy `acme-worktrees.local.tpl.yaml` to
 `.ai-evo-prj/acme-worktrees.local.yaml`, add the destination to the application `.gitignore`, and set only the
 values that differ locally. `acme-worktree-context` merges this ignored file over the shared configuration.
 
 ## Workflow
 
-The catalog contains 49 direct commands and 14 recipes. Recipe steps call specific operations and record immutable
+The catalog contains 50 commands and 15 recipes. Recipe steps call specific operations and record immutable
 worklog checkpoints; there is no generic workflow-phase command.
 
 | Phase | Recipe | Outcome |
@@ -130,3 +129,46 @@ catalog and run `work conversations setup --no-start`. For later changes to a `c
 the bridge and use `work conversations setup --override --no-start` before restarting it.
 Changing only `handoffs.implementation_plan` does not require regenerating private
 configuration; the bridge reads it from the project index when invoked.
+
+## Deterministic execution and offline acceptance
+
+All commands declare external input/output contracts, execution metadata and presentation templates.
+All recipes use external input schemas and compiled output contracts. Existing Markdown/text protocols
+remain text; this does not assert semantic correctness of an AI report. Checkpoint source bytes and
+hashes remain unchanged. JSON reports use structured Markdown sections rather than JSON dumps.
+
+| Execution kind | Count | Examples |
+| --- | ---: | --- |
+| Script | 4 | Workflow resolver, recorded-branch preparation, squash preview, local Git inspection |
+| Host | 1 | Byte-preserving worklog recorder |
+| AI | 45 | Analysis, review and legacy multi-operation procedures |
+
+`acme-recipe-local-inspection` is the network-free reference path: inspect local Git, record the exact
+output through the host recorder, compile the typed result and render Markdown/Discord. No model is
+started, even when the invoking adapter is Codex or Claude. Its default checkpoint is an isolated
+phase-99 example; choose another session when intentionally recording a different inspection.
+
+```sh
+.ai-evo/examples/acme/test-workflows --list
+.ai-evo/examples/acme/test-workflows --scenario install
+.ai-evo/examples/acme/test-workflows --scenario local-workflow
+.ai-evo/examples/acme/test-workflows --all --output-dir /tmp/acme-acceptance-01
+```
+
+The permanent runner creates temporary Git projects without remotes. Linux seccomp blocks network
+syscalls in workers and descendants; missing isolation fails closed. It uses the installed core Python,
+explicit test IDs and the existing process-tree supervisor. Reports include core revision/dirty state,
+JSON and Markdown results, logs and isolation proof. Output directories must be new; default reports
+are retained under `/tmp`. No full test discovery is performed. The machine report contract is
+[`tests/acme_workflows/report.schema.json`](../../tests/acme_workflows/report.schema.json).
+
+The `local-workflow` scenario keeps `work conversations start --adapter test` active during recipe
+execution, verifies receipt files, restart and stop without duplicate output. This is not a live
+Discord/native-client test. `contracts` checks schemas and both adapter plans; `install` checks
+repeatability and refusal to overwrite a customized example. `recovery` checks additive correction
+lineage, and `guards` checks denied remote effects and byte-preserving recording.
+
+The GitHub workflow supervisor in this example is still an explicitly declared AI procedure. It is
+not a copy of specs-enabu's project-specific durable supervisor lifecycle. Do not label it `host`
+until the example implements that protocol and semantic assessment split. Remote effects remain
+blocked by the example gated helper; this update does not authorize or implement remote publication.

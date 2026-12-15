@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Install the bundled ACME example into a local Git project; never download or overwrite custom files."""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+EXAMPLE=Path(__file__).resolve().parent
+CORE=EXAMPLE.parents[1]
+
+def install(project):
+    project=project.resolve(strict=True)
+    actual=subprocess.check_output(['git','-C',str(project),'rev-parse','--show-toplevel'],text=True).strip()
+    if Path(actual)!=project: raise ValueError('project must be a Git worktree root')
+    if not (CORE/'.venv/bin/ai-evo-skills').is_file(): raise ValueError('install the core environment first; no downloads are performed')
+    engine=project/'.ai-evo'
+    if engine.is_symlink() or engine.exists():
+        if engine.resolve()!=CORE: raise ValueError('project points to another core')
+    else: engine.symlink_to(CORE,target_is_directory=True)
+    subprocess.run([str(CORE/'bin/ai-evo-skills'),'workspace','init','--namespace','acme','--adapter','codex','--adapter','claude'],cwd=project,check=True)
+    target=(project/'.ai-evo-prj').resolve(strict=True)
+    mapping=[]
+    for source,destination in [('catalog','skills/catalog'),('scripts','scripts'),('config','skills/config'),('supervisors','skills/supervisors')]:
+        for path in sorted((EXAMPLE/source).rglob('*')):
+            if path.is_file() and '__pycache__' not in path.parts and path.suffix!='.pyc':mapping.append((path,target/destination/path.relative_to(EXAMPLE/source)))
+    for source,destination in [('conversations.example.yaml','skills/config/conversations.yaml'),('progression.example.yaml','skills/config/progression.yaml'),('acme-recipes.md','skills/acme-recipes.md'),('post-workflow-publishers.md','skills/post-workflow-publishers.md')]:mapping.append((EXAMPLE/source,target/destination))
+    scaffolds={target/'skills/catalog/recipe-input-glossary.yaml':(CORE/'templates/project/recipe-input-glossary.tpl.yaml').read_bytes(),target/'skills/config/effort-profiles/acme-default.yaml':(CORE/'templates/skills/effort-profile.tpl.yaml').read_text().replace('<namespace>','acme').replace('<profile-name>','default').replace('description: "TODO: describe the resource and output policy."', 'description: Default resource-conscious profile for this project.').encode()}
+    for source,dest in mapping:
+        if dest.is_symlink() or not dest.resolve().is_relative_to(target):raise ValueError('unsafe destination: '+str(dest))
+        if dest.exists() and (not dest.is_file() or dest.read_bytes() not in (source.read_bytes(),scaffolds.get(dest))):raise ValueError('custom file would be replaced: '+str(dest))
+    changed=0
+    for source,dest in mapping:
+        if dest.exists() and dest.read_bytes()==source.read_bytes():continue
+        dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,dest);changed+=1
+    for args in [('catalog','validate'),('workspace','setup'),('workspace','publish')]:
+        subprocess.run([str(CORE/'bin/ai-evo-skills'),*args],cwd=project,check=True)
+    print(f'ACME ready: {changed} example files installed; no dependencies or remote repositories accessed.')
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--project-root',type=Path,required=True)
+    try:install(parser.parse_args().project_root)
+    except (OSError,ValueError,subprocess.CalledProcessError) as exc:print('error: '+str(exc),file=sys.stderr);raise SystemExit(1)

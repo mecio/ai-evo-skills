@@ -1,7 +1,7 @@
 # Examples
 
 Examples are opt-in; `workspace init` does not install them. Start with Acme, then choose the additional workflow
-you need. Native AI execution requires authenticated clients; the recovery demo runs without them.
+you need. Native AI execution requires authenticated clients; the recovery demo and ACME local acceptance run without them.
 
 | Example | What it demonstrates |
 |---|---|
@@ -15,3 +15,7 @@ public **recipe** connects them through declared inputs and outputs. A recipe un
 `catalog/recipes/_iterations` is an internal composition reached only through another recipe. **Recovery** is
 a runtime operation that reuses verified earlier results; it is not a new skill kind or automatic approval of
 previous work.
+
+ACME includes a repeatable local installer and selectable offline workflow acceptance with JSON/Markdown reports.
+The smaller recovery/runtime/runbook examples retain their focused compatibility protocols; they are not
+alternative full deterministic workflow catalogs.

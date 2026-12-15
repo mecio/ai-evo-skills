@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Run selected catalog workflow scenarios offline and produce JSON/Markdown reports."""
+import argparse
+from datetime import datetime, timezone
+import json
+import importlib.util
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = ROOT/'tests/acme_workflows/scenarios.json'
+
+
+def scenarios():
+    value = json.loads(MANIFEST.read_text())
+    result = value['scenarios']
+    ids = [s['id'] for s in result]
+    if value['schema_version'] != 1 or len(ids) != len(set(ids)):
+        raise ValueError('Invalid workflow scenario inventory')
+    for item in result:
+        if not re.fullmatch(r'[a-z][a-z0-9-]*', item['id']) or not item['tests']:
+            raise ValueError('Invalid scenario identifier or empty test list')
+        if not all(re.fullmatch(r'tests\.[A-Za-z0-9_.]+\.test_[A-Za-z0-9_]+', name) for name in item['tests']):
+            raise ValueError('Only explicit project test methods are permitted')
+    return result
+
+
+def environment(engine, private):
+    temporary = private/'tmp'; temporary.mkdir()
+    commands = private/'bin'; commands.mkdir()
+    for name in ('codex', 'claude', 'gh', 'curl', 'wget', 'ssh', 'scp'):
+        path = commands/name
+        path.write_text('#!/bin/sh\necho "Real external client disabled by offline workflow runner" >&2\nexit 97\n')
+        path.chmod(0o700)
+    config = private/'gitconfig'
+    hooks = private/'hooks'; hooks.mkdir()
+    config.write_text('[user]\n name = Workflow fixture\n email = workflow@example.invalid\n[commit]\n gpgSign = false\n[core]\n autocrlf = false\n hooksPath = '+str(hooks)+'\n')
+    return {
+        'PATH': str(commands)+os.pathsep+os.environ.get('PATH', os.defpath),
+        'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', 'TMPDIR': str(temporary),
+        'PYTHONPATH': os.pathsep.join(map(str, (ROOT, ROOT/'tests', engine/'tooling/src'))),
+        'PYTHONDONTWRITEBYTECODE': '1', 'AI_EVO_ENGINE': str(engine),
+        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': str(config),
+        'GIT_ALLOW_PROTOCOL': 'file', 'GIT_TERMINAL_PROMPT': '0',
+        'UV_OFFLINE': '1', 'PIP_NO_INDEX': '1',
+    }
+
+
+def revision(path):
+    result = subprocess.run(['git', '-C', str(path), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def dirty(path):
+    result = subprocess.run(['git', '-C', str(path), 'status', '--porcelain'], capture_output=True, text=True, timeout=10)
+    return bool(result.stdout) if result.returncode == 0 else None
+
+
+def supervision(engine):
+    # Reuse the core supervisor: it also reaps detached grandchildren by pidfd.
+    source = engine/'tooling/src/ai_evo_skills/process_tree.py'
+    spec = importlib.util.spec_from_file_location('workflow_process_tree', source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.ProcessTree()
+
+
+def run_one(scenario, engine, directory, timeout):
+    started = time.monotonic()
+    folder = directory/scenario['id']; folder.mkdir()
+    (folder/'scenario.json').write_text(json.dumps(scenario, ensure_ascii=False, indent=2)+'\n')
+    status = 'error'; error = ''; payload = {}; isolation = {'network': 'unverified'}
+    with tempfile.TemporaryDirectory(prefix='acme-workflow-') as name:
+        env = environment(engine, Path(name))
+        with (folder/'stdout.log').open('wb') as stdout, (folder/'stderr.log').open('wb') as stderr:
+            process = None; tree = None
+            try:
+                tree = supervision(engine)
+                process = subprocess.Popen([str(engine/'.venv/bin/python'), str(ROOT/'tests/acme_workflows/worker.py'),
+                    scenario['id'], str(folder/'result.json'), str(folder/'isolation.json'), str(folder/'scenario.json')],
+                    cwd=ROOT, env=env, stdout=stdout, stderr=stderr, start_new_session=True)
+                code = process.wait(timeout=timeout)
+                payload = json.loads((folder/'result.json').read_text()) if (folder/'result.json').is_file() else {}
+                status = payload.get('status', 'error')
+                if code != 0 and status == 'passed':
+                    status = 'error'
+                error = payload.get('error', '') or ('' if payload else f'Worker exited {code} without a result')
+            except subprocess.TimeoutExpired:
+                status = 'timeout'; error = f'Scenario exceeded {timeout} seconds'
+            except (OSError, ValueError, TypeError, RuntimeError) as exc:
+                status = 'error'; error = str(exc)
+            except KeyboardInterrupt:
+                status = 'interrupted'; error = 'Interrupted by operator'
+            finally:
+                try:
+                    if tree is not None and process is not None: tree.stop(process)
+                except RuntimeError as exc:
+                    status = 'error'; error = 'Process cleanup failed: '+str(exc)
+                finally:
+                    if tree is not None: tree.close()
+        if (folder/'isolation.json').is_file():
+            try:
+                isolation = json.loads((folder/'isolation.json').read_text())
+                if not isinstance(isolation, dict): raise ValueError('invalid isolation proof')
+            except (OSError, ValueError) as exc:
+                isolation = {'network': 'unverified'}
+                status = 'error'; error = str(exc)
+        if isolation.get('network') != 'denied' and status == 'passed':
+            status = 'error'; error = 'Network isolation was not verified'
+    return {'id': scenario['id'], 'description': scenario['description'], 'status': status,
+            'duration_seconds': round(time.monotonic()-started, 3), 'test_count': payload.get('test_count', 0),
+            'cases': payload.get('cases', []), 'error': error, 'isolation': isolation,
+            'logs': {'stdout': scenario['id']+'/stdout.log', 'stderr': scenario['id']+'/stderr.log'}}
+
+
+def markdown(report):
+    def cell(value):
+        return str(value).replace('|', '\\|').replace('\r', '').replace('\n', '<br>')
+    lines = ['# Local workflow test report', '', '**Result:** '+report['status'], '',
+        '- Catalog: `'+str(report['catalog_revision'])+'`', '- Core: `'+str(report['core_revision'])+'`',
+        '- Network policy: mandatory Linux seccomp; each scenario records its enforcement proof.',
+        '- AI/client and remote-service responses: fixtures; this is not a live adapter UI test.', '',
+        '| Scenario | Result | Tests | Seconds | Network | Logs |', '| --- | --- | ---: | ---: | --- | --- |']
+    for item in report['scenarios']:
+        lines.append('| '+ ' | '.join(map(cell, [item['id'], item['status'], item['test_count'], item['duration_seconds'], item['isolation']['network']]))+
+            ' | [stderr]('+item['logs']['stderr']+') |')
+    for item in report['scenarios']:
+        details = [c['id']+': '+c['status']+' — '+c['detail'] for c in item['cases'] if c['status'] != 'passed']
+        if item['error']: details.insert(0, item['error'])
+        if details:
+            lines += ['', '## '+item['id'], '']
+            lines += ['    '+line for line in '\n\n'.join(details).splitlines()]
+    return '\n'.join(lines)+'\n'
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    selector = parser.add_mutually_exclusive_group(required=True)
+    selector.add_argument('--list', action='store_true')
+    selector.add_argument('--all', action='store_true', help='run the workflow inventory only, not the full unittest suite')
+    selector.add_argument('--scenario', action='append', metavar='ID', help='select one scenario; repeat to select more')
+    parser.add_argument('--engine', type=Path, default=ROOT)
+    parser.add_argument('--output-dir', type=Path, help='new report directory; never overwrite existing reports')
+    parser.add_argument('--timeout', type=int, default=300, help='maximum seconds per scenario (1–3600)')
+    parser.add_argument('--format', choices=['text', 'json'], default='text', help='format for --list')
+    args = parser.parse_args(argv)
+    inventory = scenarios()
+    if args.list:
+        print(json.dumps(inventory, ensure_ascii=False, indent=2) if args.format == 'json' else
+              '\n'.join(s['id']+' — '+s['description'] for s in inventory))
+        return 0
+    wanted = args.scenario or [s['id'] for s in inventory]
+    unknown = set(wanted)-{s['id'] for s in inventory}
+    if unknown: parser.error('unknown scenarios: '+', '.join(sorted(unknown)))
+    if not 1 <= args.timeout <= 3600: parser.error('--timeout must be 1–3600')
+    engine = args.engine.resolve()
+    if engine != ROOT: parser.error('ACME acceptance uses its containing core checkout; --engine must name that checkout')
+    if not all((engine/p).is_file() for p in ('.venv/bin/python', '.venv/bin/ai-evo-skills', 'bin/ai-evo-skills', 'tooling/src/ai_evo_skills/process_tree.py')):
+        parser.error('core checkout and installed virtual environment required; no dependencies will be installed')
+    try:
+        directory = args.output_dir.absolute() if args.output_dir else Path(tempfile.mkdtemp(prefix='acme-workflow-reports-'))
+        if args.output_dir: directory.mkdir(parents=True, exist_ok=False)
+    except OSError as exc: parser.error(str(exc))
+    results = []
+    for scenario in inventory:
+        if scenario['id'] not in wanted: continue
+        print('Running '+scenario['id']+'...', flush=True)
+        results.append(run_one(scenario, engine, directory, args.timeout))
+        if results[-1]['status'] == 'interrupted': break
+    report = {'schema_version': 1, 'created_at': datetime.now(timezone.utc).isoformat(),
+        'status': 'passed' if len(results) == len(set(wanted)) and all(s['status'] == 'passed' for s in results) else 'failed',
+        'catalog_revision': revision(ROOT), 'core_revision': revision(engine),
+        'catalog_dirty': dirty(ROOT), 'core_dirty': dirty(engine), 'selected': list(dict.fromkeys(wanted)),
+        'scenarios': results}
+    (directory/'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
+    (directory/'report.md').write_text(markdown(report))
+    print(report['status'].upper()+': '+str(directory/'report.json')+'\n'+str(directory/'report.md'))
+    return 130 if any(s['status'] == 'interrupted' for s in results) else (0 if report['status'] == 'passed' else 1)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "id": "install",
+      "description": "Install, setup and publication; repeatability and custom-file collision",
+      "tests": [
+        "tests.test_acme_acceptance.AcmeAcceptanceTest.test_install_repeatability_and_custom_file_preservation"
+      ]
+    },
+    {
+      "id": "contracts",
+      "description": "External schemas, execution metadata and direct plans for both adapters",
+      "tests": [
+        "tests.test_acme_acceptance.AcmeAcceptanceTest.test_external_contracts_and_direct_planning",
+        "tests.test_acme_acceptance.AcmeAcceptanceTest.test_first_skill_walkthrough_uses_scaffold_contracts"
+      ]
+    },
+    {
+      "id": "local-workflow",
+      "description": "Direct script, host checkpoint, compiled recipe and active test adapter",
+      "tests": [
+        "tests.test_acme_acceptance.AcmeAcceptanceTest.test_script_host_recipe_and_active_output_adapter"
+      ]
+    },
+    {
+      "id": "recovery",
+      "description": "Completed review opens an additive correction without rewriting prior checkpoints",
+      "tests": [
+        "tests.test_acme_workflow_recovery.AcmeWorkflowRecoveryTest.test_completed_review_opens_additive_correction_with_lineage"
+      ]
+    },
+    {
+      "id": "guards",
+      "description": "Remote example effects fail closed and recorder preserves original transition bytes",
+      "tests": [
+        "tests.test_acme_workflow_catalog.AcmeWorkflowCatalogTest.test_codex_role_targets_exist_and_remote_example_fails_closed",
+        "tests.test_acme_workflow_catalog.AcmeWorkflowCatalogTest.test_ready_transition_is_recorded_without_rewriting_output"
+      ]
+    }
+  ]
+}

@@ -91,13 +91,11 @@ Find actionable regressions in tracked changes relative to a Git target, using t
 execution-policy:
   workspace: read-only
   network: disabled
-inputs:
-  target:
-    description: Local Git commit or ref to compare with the tracked working tree.
-    required: true
-  focus:
-    description: Review area to emphasize, such as correctness or security.
-    default: correctness
+input-schema: references/input.schema.json
+output-schema: references/output.schema.json
+execution: references/execution.json
+output-template: references/output.tpl.json
+output-markdown: references/output.md.tpl
 ```
 
 ## Procedure
@@ -116,7 +114,10 @@ inputs:
    policy instructions for all reads.
 6. Check the changed code and directly affected callers for regressions, emphasizing `focus`.
    Report only findings supported by concrete evidence. Mention untracked files as outside this review.
-7. Return the report below. State any verification limits; do not run checks that require writes or network.
+7. Produce the report below. State verification limits; do not run checks requiring writes or network.
+8. For current-AI execution, finalize the resolved plan and report with `runtime command finalize
+   --plan plan.json --input native.stdout --artifacts-dir result-01`; return stdout only on exit 0.
+   Delegated execution performs the same validation automatically. Never repeat effects to repair formatting.
 
 ## Expected output
 
@@ -141,6 +142,37 @@ $acme-cmd-review target=HEAD focus=security
 ```
 ````
 
+Keep the scaffolded `execution.json` with `kind: ai`. Replace the following generated reference files
+so they match the review protocol, and register `target` and `focus` in the input glossary.
+
+<!-- first-skill-file: references/input.schema.json -->
+`references/input.schema.json`:
+
+```json
+{"type":"object","additionalProperties":false,"properties":{"target":{"type":"string","minLength":1,"description":"Local Git commit or ref"},"focus":{"type":"string","description":"Review focus","default":"correctness"}},"required":["target"]}
+```
+
+<!-- first-skill-file: references/output.schema.json -->
+`references/output.schema.json`:
+
+```json
+{"type":"string","x-ai-evo-output-format":"text","minLength":1,"description":"Markdown review report; preserve the text protocol."}
+```
+
+<!-- first-skill-file: references/output.tpl.json -->
+`references/output.tpl.json`:
+
+```json
+{"$value":"${{ steps.command.output }}"}
+```
+
+<!-- first-skill-file: references/output.md.tpl -->
+`references/output.md.tpl`:
+
+```text
+{{ markdown }}
+```
+
 Validate the completed skill, preview publication, then synchronize it:
 
 ```bash
@@ -163,9 +195,8 @@ Update that source when the team's prompt improves, then validate and synchroniz
 ### Shorter invocations with fixed choices
 
 > [!TIP]
-> Put recurring choices in the skill or recipe so callers can omit them. In the command's interface or a
-> recipe's `inputs`, replace `target`'s `required: true` with `default: HEAD` and set `focus` to
-> `default: security`. With these defaults, `$acme-cmd-review` is enough; explicit inputs can still override them.
+> Put recurring choices in the skill or recipe input schema so callers can omit them. Remove `target`
+> from `required`, give its property `default: HEAD`, and set the `focus` property default to `security`. With these defaults, `$acme-cmd-review` is enough; explicit inputs can still override them.
 >
 > For a fixed specialization, a recipe can pass literal `target: HEAD` and `focus: security` in a step's
 > `with` mapping to a command or nested recipe that accepts those inputs, without exposing them as recipe
@@ -182,7 +213,7 @@ Update that source when the team's prompt improves, then validate and synchroniz
 > ```yaml
 > version: "1.0"
 > name: acme-recipe-review-security-head
-> inputs: {}
+> input-schema: references/input.schema.json
 > steps:
 >   - id: review
 >     uses: acme-cmd-review
@@ -194,6 +225,7 @@ Update that source when the team's prompt improves, then validate and synchroniz
 >     value: "${{ steps.review.output }}"
 > ```
 >
+> Set that recipe input schema to an object with empty `properties` and `additionalProperties: false`.
 > After `catalog validate` and `workspace publish`, invoke `$acme-recipe-review-security-head` in Codex or
 > `/acme-recipe-review-security-head` in Claude Code. Both choices are already stored in the recipe;
 > callers supply no parameters and the review prompt stays in the shared command.
@@ -225,15 +257,13 @@ assumes three completed shared commands:
 
 Author the verification and revision commands with those input contracts and instructions; recipe creation
 does not create them. Leave executor declarations out of command interfaces and enable both adapters.
-The recipe chooses the executor for each call.
+The recipe chooses the executor for each call. Define `target` in its external input schema as a
+required nonempty string, using the command schema above without `focus`.
 
 ```yaml
 version: "1.0"
 name: acme-recipe-reviewed-change
-inputs:
-  target:
-    description: Local Git commit or ref to compare with the tracked working tree.
-    required: true
+input-schema: references/input.schema.json
 steps:
   - id: review
     uses: acme-cmd-review
