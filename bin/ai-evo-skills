@@ -5,12 +5,13 @@ skills_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 core_usage() {
     cat <<'EOF'
-usage: ai-evo-skills core {install,update}
+usage: ai-evo-skills core {install,update,wizard}
 
 Manage the .ai-evo core checkout and its Python virtual environment.
-Choose one command; neither accepts additional arguments.
+Install/update accept no additional arguments. Wizard accepts --project-root.
 
 commands:
+  wizard   guide workspace installation, catalog choice and optional integrations
   install  create or repair the core virtual environment from uv.lock
   update   fast-forward the core Git checkout, then synchronize its environment
 EOF
@@ -41,6 +42,12 @@ EOF
 
 if [[ "${1:-}" == core ]]; then
     case "${2:-}" in
+        wizard)
+            shift 2
+            export PYTHONDONTWRITEBYTECODE=1
+            export AI_EVO_CORE_ROOT="${skills_root}"
+            exec python3 "${skills_root}/tooling/src/ai_evo_skills/setup_wizard.py" "$@"
+            ;;
         install|update)
             if [[ "${3:-}" == "--help" || "${3:-}" == "-h" ]]; then
                 core_command_usage "${2}"
@@ -64,7 +71,8 @@ if [[ "${1:-}" == core ]]; then
             if [[ "${2}" == install ]]; then
                 uv sync --frozen --project "${skills_root}"
                 cat <<'EOF'
-Core ready. Continue with the application bootstrap:
+Core ready. Run bin/ai-evo-skills core wizard for guided setup.
+Or continue with the manual application bootstrap:
   1. From this core checkout, run bin/ai-evo-skills workspace init.
      It asks for the application Git root, namespace, adapters and physical
      .ai-evo-prj/.ai-evo-work directories. The defaults are siblings of the core.

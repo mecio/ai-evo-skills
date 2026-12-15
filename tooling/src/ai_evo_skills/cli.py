@@ -3369,7 +3369,7 @@ def positive_timeout(value: str) -> float:
 
 
 def cmd_core_launcher_only(_: argparse.Namespace) -> None:
-    raise EvoError("core install and core update must be invoked through .ai-evo/bin/ai-evo-skills")
+    raise EvoError("core install, core update and core wizard must be invoked through .ai-evo/bin/ai-evo-skills")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -3394,6 +3394,13 @@ def parser() -> argparse.ArgumentParser:
         "update", help="fast-forward the core checkout and synchronize its environment",
         description="Update the AI Evo core with git pull --ff-only, then synchronize its Python environment. No arguments required.",
     ).set_defaults(func=cmd_core_launcher_only)
+
+    wizard = core_sub.add_parser(
+        "wizard", help="guide installation, catalog choice and optional integrations",
+        description="Interactive setup; rerun to configure previously skipped options.",
+    )
+    wizard.add_argument("--project-root", type=Path, help="existing application Git root")
+    wizard.set_defaults(func=cmd_core_launcher_only)
 
     catalog = areas.add_parser(
         "catalog", help="validate or author shared project knowledge in .ai-evo-prj",
@@ -3481,7 +3488,7 @@ def parser() -> argparse.ArgumentParser:
                       help="required namespace: pass it here or enter it at the terminal prompt; "
                            "in scripts, this option is required. Use 3-6 lowercase ASCII letters, e.g. acme")
     init.add_argument("--adapter", action="append", default=[],
-                      help="AI client adapter to enable (e.g. codex); repeat for multiple adapters or choose interactively")
+                      help="AI client adapter to enable (e.g. codex); repeat to enable multiple adapters or choose interactively")
     init.set_defaults(func=cmd_init)
     publish = workspace_sub.add_parser(
         "publish", help="publish catalog entrypoints to enabled AI client directories",

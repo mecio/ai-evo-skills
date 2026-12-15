@@ -9,7 +9,7 @@ import sys
 EXAMPLE=Path(__file__).resolve().parent
 CORE=EXAMPLE.parents[1]
 
-def install(project):
+def install(project, *, defer_setup=False):
     project=project.resolve(strict=True)
     actual=subprocess.check_output(['git','-C',str(project),'rev-parse','--show-toplevel'],text=True).strip()
     if Path(actual)!=project: raise ValueError('project must be a Git worktree root')
@@ -33,11 +33,16 @@ def install(project):
     for source,dest in mapping:
         if dest.exists() and dest.read_bytes()==source.read_bytes():continue
         dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,dest);changed+=1
-    for args in [('catalog','validate'),('workspace','setup'),('workspace','publish')]:
+    checks = [('catalog','validate')]
+    if not defer_setup: checks += [('workspace','setup'),('workspace','publish')]
+    for args in checks:
         subprocess.run([str(CORE/'bin/ai-evo-skills'),*args],cwd=project,check=True)
     print(f'ACME ready: {changed} example files installed; no dependencies or remote repositories accessed.')
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--project-root',type=Path,required=True)
-    try:install(parser.parse_args().project_root)
+    parser.add_argument('--defer-setup', action='store_true', help='leave workspace setup and publication to the caller')
+    try:
+        args=parser.parse_args()
+        install(args.project_root, defer_setup=args.defer_setup)
     except (OSError,ValueError,subprocess.CalledProcessError) as exc:print('error: '+str(exc),file=sys.stderr);raise SystemExit(1)

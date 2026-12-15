@@ -1,5 +1,10 @@
 # AI Evo Skills
 
+For guided installation, catalog selection and optional integrations, run
+`bin/ai-evo-skills core wizard`. See the [setup wizard guide](docs/setup-wizard.md);
+rerun it at any time to configure previously skipped options.
+
+
 **License:** Apache-2.0 · **Status:** public beta, Linux-first
 
 AI Evo Skills is a project-local system for turning recurring AI instructions into reusable skills and bounded workflows. A team keeps its prompts, project rules and workflow definitions in one catalog, then publishes skills to Codex and Claude Code. Developers supply task inputs instead of copying the same prompt into every conversation.

@@ -276,6 +276,7 @@ class CliIntegrationTest(unittest.TestCase):
 
     def test_help_explains_areas_commands_and_important_options(self):
         cases = (
+            (("core", "wizard"), ("previously skipped options", "--project-root")),
             ((), ("Manage the AI Evo core", "install or update", "developer work state")),
             (("workspace",), ("initialize, configure or publish", "publish", "setup")),
             (("workspace", "init"), (

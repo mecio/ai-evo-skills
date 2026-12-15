@@ -1,5 +1,10 @@
 # From a reusable prompt to your first skill
 
+For guided installation, catalog selection and optional integrations, run
+`bin/ai-evo-skills core wizard`. See the [setup wizard guide](setup-wizard.md);
+rerun it at any time to configure previously skipped options.
+
+
 [Back to the README](../README.md)
 
 This walkthrough installs the engine, publishes a complete review skill, and shows how to reuse it in recipes.
