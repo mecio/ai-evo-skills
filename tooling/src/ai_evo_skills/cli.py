@@ -2738,6 +2738,15 @@ def cmd_activity_bind_claude(args: argparse.Namespace) -> None:
     print("Claude activity bound to the selected issue context")
 
 
+def cmd_human_input(args: argparse.Namespace) -> None:
+    from .human_confirmation_mcp import serve
+    from .human_confirmation_setup import install
+    if args.human_input_command == "serve":
+        serve(Path(args.workspace), args.adapter)
+    else:
+        print(json.dumps({"updated": install(Path.cwd())}))
+
+
 def cmd_activity_install_claude_hooks(_: argparse.Namespace) -> None:
     from .claude_activity_hook import install
     try:
@@ -3371,6 +3380,14 @@ def parser() -> argparse.ArgumentParser:
     setup.add_argument("--skip", action="append", default=[], metavar="PROVIDER",
                        help="optional: skip a non-required provider for this run; repeat for multiple providers")
     setup.set_defaults(func=cmd_setup_sync)
+
+    human = areas.add_parser("human-input", help="native adapter human confirmation bridge")
+    human_sub = human.add_subparsers(dest="human_input_command", required=True)
+    native = human_sub.add_parser("serve", help="stdio MCP server launched by Codex or Claude")
+    native.add_argument("--workspace", required=True)
+    native.add_argument("--adapter", choices=["codex", "claude"], required=True)
+    native.set_defaults(func=cmd_human_input)
+    human_sub.add_parser("install", help="register native human input in local Codex/Claude MCP settings").set_defaults(func=cmd_human_input)
 
     runtime = areas.add_parser(
         "runtime", help="plan and execute commands or recipes",

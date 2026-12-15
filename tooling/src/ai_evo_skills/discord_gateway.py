@@ -52,7 +52,7 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
         return None
     command = custom_id[len("ai-evo:command:"):]
     if not (re.fullmatch(
-            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|approve [0-9a-f]{24}|approve-plan [0-9a-f]{64}|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
+            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|approve [0-9a-f]{24}|approve-plan [0-9a-f]{64}|confirm-wip [0-9a-f]{32} (?:yes|no)|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
             command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id
             or command in ISSUE_TOOLBAR_COMMANDS and str(channel.id) != project_thread_id):
         return None

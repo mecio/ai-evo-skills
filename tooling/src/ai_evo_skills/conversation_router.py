@@ -70,6 +70,18 @@ def parse_command(text: str) -> LocalCommand | None:
         if not REFERENCE.fullmatch(reference):
             raise ConversationError("invalid /approve reference")
         return LocalCommand("approve", reference)
+    if text.startswith("/confirm-wip"):
+        match = re.fullmatch(r"/confirm-wip ([0-9a-f]{32}) (yes|no)", text)
+        if not match:
+            raise ConversationError("invalid pending WIP confirmation")
+        return LocalCommand("confirm-wip", match[1] + " " + match[2])
+    if text == "/adopt-wip":
+        return LocalCommand("adopt-wip")
+    if text.startswith("/adopt-wip"):
+        digest = text[len("/adopt-wip "):] if text.startswith("/adopt-wip ") else ""
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ConversationError("use /adopt-wip [sha256]")
+        return LocalCommand("adopt-wip", digest)
     if text == "/approve-plan":
         return LocalCommand("approve-plan")
     if text.startswith("/approve-plan"):

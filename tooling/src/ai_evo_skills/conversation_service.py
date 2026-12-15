@@ -15,6 +15,8 @@ from typing import Any, Protocol
 
 from .conversation_binding import IssueBinding
 from .conversation_identity import IdentityDirectory, _unique_object, read_issue_assignees
+from .conversation_wip_adoption import wip_adoption
+from .human_confirmation import prepare_wip, question_text, resolve_wip
 from .conversation_models import ChannelRef, ConversationError, InboundMessage, OutboundMessage
 from .conversation_model_routing import ModelRouting
 from .conversation_router import (clear_work_request, explicit_opposition,
@@ -1250,6 +1252,10 @@ class ConversationService:
         if is_assignee and owner is None:
             store.initialize_owner(message.channel.channel_key)
             owner = message.channel.channel_key
+        if command and command.name == 'status' and is_assignee and owner == message.channel.channel_key:
+            human = store.human_confirmation()
+            if human and human.get('adapter') == message.channel.adapter and human.get('session_id') == message.channel.conversation_id:
+                return self._present_wip(message, human)
         if command is None and self.contexts is not None:
             evidence = self.contexts.evidence(binding.issue)
             if evidence["status"] == "conflict":
@@ -1644,6 +1650,25 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        pending_human = store.human_confirmation()
+        answer = message.text.strip().casefold().rstrip(".")
+        yes = {"sì", "si", "yes", "confermo", "confirm", "adottarli", "adotta i file", "adopt them", "adopt the files"}
+        no = {"no", "annulla", "cancel"}
+        if command and command.name == "confirm-wip":
+            identity, selection = command.argument.split(" ")
+            if pending_human is None or pending_human["id"] != identity:
+                raise ConversationError("Questa conferma non è più attiva.")
+            return self._answer_wip(store, binding, message, developer.developer_id,
+                                    pending_human, selection == "yes")
+        if pending_human is not None and answer in yes | no:
+            return self._answer_wip(store, binding, message, developer.developer_id, pending_human, answer in yes)
+        if ((command and command.name == "adopt-wip")
+                or answer in {"adottarli", "adotta i file", "adopt them", "adopt the files"}):
+            # This optional alias opens the same local question. A digest typed
+            # by a model/old client is not a substitute for its pending answer.
+            if command and command.argument:
+                raise ConversationError("Rispondi alla domanda corrente o richiedi un nuovo riepilogo del WIP.")
+            return self._ask_wip(store, binding, message, developer.developer_id)
         if command and command.name == "clarify":
             request = store.chat_clarification()
             question_id, option_id = command.argument.split(" ", 1)
@@ -2584,6 +2609,61 @@ class ConversationService:
         return self._reply(message, "input_request" if revision_paused else "workflow_result", output if inputs is not None and "expected_sha256" in inputs
                            else f"{name}:\n{output}", actions=actions if message.channel.adapter == "discord" else ())
 
+    def _wip_context(self, binding):
+        if self.contexts is None:
+            raise ConversationError("Il catalogo delle skill non è configurato.")
+        selected = self.contexts.bound_issue(binding.issue)
+        if selected is None:
+            raise ConversationError("Scegli il contesto della issue prima di adottare il WIP.")
+        return Path(selected["coordinator_root"])
+
+    def _ask_wip(self, store, binding, message, actor):
+        coordinator = self._wip_context(binding)
+        if store.cancel_request() is not None:
+            raise ConversationError("La richiesta di stop richiede recovery prima dell'adozione.")
+        turn = uuid.uuid4().hex
+        store.start_work(message.channel.channel_key, actor, turn)
+        try:
+            request = prepare_wip(self.contexts.project, coordinator, binding.issue, actor,
+                                  message.channel.adapter, message.channel.conversation_id)
+            store.set_human_confirmation(request)
+        finally:
+            store.finish_work(turn)
+        return self._present_wip(message, request)
+
+    def _present_wip(self, message, request):
+        actions = tuple({"label": label, "command": f"!confirm-wip {request['id']} {answer}"}
+                        for label, answer in (("Sì" if message.language == "it" else "Yes", "yes"),
+                                              ("No", "no"))) if message.channel.adapter == "discord" else ()
+        return self._reply(message, "input_request", question_text(request, message.language), actions=actions)
+
+    def _answer_wip(self, store, binding, message, actor, request, accepted):
+        coordinator = self._wip_context(binding)
+        if store.cancel_request() is not None:
+            raise ConversationError("La richiesta di stop richiede recovery prima dell'adozione.")
+        turn = uuid.uuid4().hex
+        store.start_work(message.channel.channel_key, actor, turn)
+        try:
+            result = resolve_wip(self.contexts.project, coordinator, request, actor=actor,
+                                 adapter=message.channel.adapter, session=message.channel.conversation_id,
+                                 request_id=request['id'], accepted=accepted, received_at=message.received_at)
+            store.set_human_confirmation(None)
+            if result['status'] == 'adopted':
+                store.set_pending(None)
+                store.set_supervisor_notice("", waiting=False)
+        except ConversationError:
+            if (request.get('actor') == actor and request.get('adapter') == message.channel.adapter
+                    and request.get('session_id') == message.channel.conversation_id):
+                store.set_human_confirmation(None)
+            raise
+        finally:
+            store.finish_work(turn)
+        if result['status'] == 'declined':
+            text = "Adozione annullata; WIP conservato." if message.language == 'it' else "Adoption cancelled; WIP preserved."
+        else:
+            text = "WIP adottato. Il resume resta esplicito." if message.language == 'it' else "WIP adopted. Resume remains explicit."
+        return self._reply(message, 'command_result', text)
+
     def _supervise(self, store: IssueConversationStore, binding: IssueBinding,
                    message: InboundMessage, actor: str, profile: str,
                    overrides: dict[str, str] | None = None,
@@ -2699,6 +2779,10 @@ class ConversationService:
                     raise ConversationError("invalid supervisor decision option")
                 ids.add(option["id"])
             decision = {**decision, "id": uuid.uuid4().hex[:16]}
+        if decision is not None and any(option["id"] == "adopt-wip" for option in decision["options"]):
+            # A structured project request selects the human confirmation flow;
+            # it can only show a question, never supply the answer.
+            return self._ask_wip(store, binding, message, actor)
         next_actions = value.get("next_actions")
         if next_actions is not None and (
                 status != "handoff-required" or decision is not None

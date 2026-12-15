@@ -128,6 +128,19 @@ def _prerequisites(workspace: Path) -> list[SetupResult]:
         actions.append("ignored .ai-evo-work in application .gitignore")
     results.append(SetupResult("work", "fixed" if actions else "ready",
                                "Developer work area is present and ignored", actions=actions))
+    if index.is_file() and (workspace / ".ai-evo/bin/ai-evo-skills").is_file():
+        try:
+            settings = load_strict_yaml(index.read_text())
+            if isinstance(settings, dict) and "wip_adoption" in settings.get("handoffs", {}):
+                from .human_confirmation_setup import install
+                targets = load_strict_yaml(config.read_text()).get("targets", [])
+                adapters = sorted({target.get("adapter") for target in targets
+                                   if target.get("enabled", True) and target.get("adapter") in {"codex", "claude"}})
+                changed = install(workspace, adapters)
+                results.append(SetupResult("human-input", "fixed" if changed else "ready",
+                                           "Native human confirmation MCP settings are registered", actions=changed))
+        except (ConversationError, OSError, ValueError, TypeError, yaml.YAMLError) as exc:
+            results.append(SetupResult("human-input", "invalid", str(exc)))
     return results
 
 

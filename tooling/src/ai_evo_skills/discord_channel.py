@@ -11,7 +11,7 @@ from .discord_client import DiscordRestClient
 from .conversation_help import COMMAND_HELP
 
 
-_COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "clarify", "discuss-choice"))
+_COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "clarify", "discuss-choice", "confirm-wip"))
 _COMMAND = re.compile(rf"^!\s*({_COMMAND_NAMES})(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
 PROJECT_TOOLBAR_COMMANDS = frozenset({
@@ -19,7 +19,7 @@ PROJECT_TOOLBAR_COMMANDS = frozenset({
     "!status", "!new-issue", "!help", "!language it", "!language en",
 })
 ISSUE_TOOLBAR_COMMANDS = (
-    "!status", "!progress", "!progressbar", "!plan-info", "!plan-progress", "!approve-plan", "!revise-plan",
+    "!status", "!progress", "!progressbar", "!plan-info", "!plan-progress", "!approve-plan", "!adopt-wip", "!revise-plan",
     "!context", "!run", "!resume", "!stop", "!take", "!oppose",
     "!autopilot status", "!autopilot enable", "!autopilot disable",
     "!switch-ai-catalog", "!switch-ai-catalog codex", "!switch-ai-catalog claude", "!skill recipe", "!skill cmd",
@@ -140,6 +140,7 @@ class DiscordConversationSink:
                                 command) or re.fullmatch(
                                 r"!revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?",
                                 command) or re.fullmatch(r"!approve-plan [0-9a-f]{64}", command)
+                                or re.fullmatch(r"!confirm-wip [0-9a-f]{32} (?:yes|no)", command)
                                 or re.fullmatch(r"!run supervised-(?:local|branch-only|draft-prs)", command)
                                 or command in PROJECT_TOOLBAR_COMMANDS or command in ISSUE_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")

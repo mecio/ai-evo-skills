@@ -744,6 +744,26 @@ class IssueConversationStore:
         with self.locked():
             return _read_json(self.state_dir / "pending.json")
 
+    def human_confirmation(self) -> dict[str, Any] | None:
+        with self.locked():
+            value = _read_json(self.state_dir / "human-confirmation.json")
+            if value is None:
+                return None
+            request = value.get("request")
+            if (value.get("schema_version") != 1 or value.get("issue") != self.issue
+                    or request is not None and (not isinstance(request, dict)
+                        or request.get("kind") != "wip-adoption" or request.get("issue") != self.issue
+                        or not isinstance(request.get("id"), str)
+                        or not re.fullmatch(r"[0-9a-f]{32}", request["id"]))):
+                raise ConversationError("invalid human confirmation state")
+            return request
+
+    def set_human_confirmation(self, request: dict[str, Any] | None) -> None:
+        with self.locked():
+            _private_directory(self.state_dir)
+            _write_json(self.state_dir / "human-confirmation.json", {
+                "schema_version": 1, "issue": self.issue, "request": request})
+
     def chat_clarification(self) -> dict[str, Any] | None:
         with self.locked():
             value = _read_json(self.state_dir / "chat-clarification.json")

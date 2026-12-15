@@ -20,6 +20,7 @@ COMMAND_HELP = {
     "progressbar": ("", "Stima le stazioni completate verso il branch pubblicato (07) o le draft PR (08), in base al profilo del supervisor. Conta le stazioni, non il tempo residuo.", "Estimate completed stations toward a published branch (07) or draft PRs (08), using the supervisor profile. Counts stations, not remaining time.", ""),
     "plan-info": ("", "Crea localmente i file del piano se mancano e le fonti 02/03 sono verificabili, poi mostra Markdown, JSON e validazione. Non avvia l'implementazione.", "Create the local plan files when missing and stage 02/03 sources are verified, then show Markdown, JSON and validation. Does not start implementation.", ""),
     "plan-progress": ("", "Mostra titolo della issue, metadati canonici del piano e prossimo passo con pulsante, senza avviare l'implementazione.", "Show the issue title, canonical plan metadata and next step with a button, without starting implementation.", ""),
+    "adopt-wip": ("", "Opzionale: riapre la domanda di adozione nel canale corrente. Rispondi Sì/No o usa i pulsanti; non occorre digitare digest.", "Optional: reopens the adoption question in this channel. Answer Yes/No or use its buttons; no typed digest is required.", ""),
     "approve-plan": ("[sha256]", "Senza digest mostra il piano e un pulsante di conferma; con il digest valida il JSON tecnico corrente. Richiede l'Assignee titolare; non avvia il supervisor.", "Without a digest, shows the plan and a confirmation button; with the digest, validates the current technical JSON. Requires the owning Assignee; does not start the supervisor.", "a" * 64),
     "revise-plan": ("[choices <workspace_mode|base_branch> <pagina> | confirm | <sha256> campo=valore ...]", "Completa modalità workspace e branch base verificato. Context e modalità di esecuzione sono dati della checkout e della 03, non modificabili qui. Conferma il riepilogo; pubblicazione GitHub e validazione del nuovo digest restano separate.", "Complete workspace mode and a verified base branch. Context and execution mode come from the checkout and stage 03 and cannot be changed here. Confirm the summary; GitHub publication and validation of the new digest remain separate.", ""),
     "queue": ("", "Mostra messaggi Discord in attesa, richieste di titolarità e turni AI attivi. Il bridge attuale non crea sub agent.", "Show waiting Discord messages, ownership requests and active AI turns. The current bridge does not create subagents.", ""),
@@ -75,7 +76,7 @@ def command_help(name: str, *, language: str, prefix: str) -> str:
 
 
 ISSUE_COMMAND_ORDER = (
-    "status", "progress", "progressbar", "plan-info", "plan-progress", "revise-plan", "approve-plan", "queue", "context", "run", "resume", "rebase-branch",
+    "status", "progress", "progressbar", "plan-info", "plan-progress", "revise-plan", "approve-plan", "adopt-wip", "queue", "context", "run", "resume", "rebase-branch",
     "skill", "autopilot", "take", "oppose", "stop", "approve", "revoke",
     "language", "switch-ai-catalog", "help",
 )
