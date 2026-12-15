@@ -183,3 +183,5 @@ binding, expiration and native/Discord/terminal answer transports remain unchang
 Unknown skills and recipes are rejected; names come from the validated catalog.
 
 | Prepared coordinator decision | `codex_capability_broker.py`, project capability role `workflow_supervisor_prepare` | Accept one combined decision/record receipt with bound issue, profile, owner and assignment; consume host authorization once, including pause/error outcomes. Project scripts own policy and semantic evidence; core owns recipe execution and adapter transport. |
+
+| Host supervisor lifecycle | `supervisor_runtime.py`, mapped project lifecycle script | Run the durable coordinator loop for all AI adapters. AI handles read-only semantic assessment; core owns recipes, uncertain-result handling, closure and nonblocking daily reports. |

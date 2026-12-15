@@ -275,7 +275,7 @@ class CatalogAgentRunner:
                 raise ConversationError("chat command must enforce read-only workspace and disabled network")
         artifacts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         execution_timeout = (max(self.timeout * 8, 3600)
-                             if adapter == "codex" and application.get("broker_recipe_execute")
+                             if plan.get("handoff", {}).get("recipe_coordinator")
                              else self.timeout)
         execute = [*self.executable, "runtime", "command", "execute", "--conversation-origin",
                    "--timeout", str(execution_timeout), "--artifacts-dir", str(artifacts)]

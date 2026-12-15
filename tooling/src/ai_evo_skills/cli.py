@@ -2074,6 +2074,28 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             if output.is_file() and terminal_answer(context.repo, json.loads(output.read_text())):
                 status = execute(context, step, timeout=args.timeout, artifacts_dir=Path(str(artifacts)+'-answered'))
         raise SystemExit(status)
+    # A mapped supervisor is orchestrated by the host for every adapter, not by an AI shell.
+    if step.get("handoff", {}).get("recipe_coordinator"):
+        context = validated_context()
+        if (step.get("uses") or step.get("command")) == (context.skill_roles or {}).get("supervisor_workflow"):
+            if args.resume_session or args.correction:
+                raise EvoError("supervisor resume uses its durable runtime journal, not an AI session")
+            from .supervisor_runtime import execute_host
+            artifacts = args.artifacts_dir
+            if artifacts is None:
+                import tempfile
+                artifacts = Path(tempfile.mkdtemp(prefix="ai-evo-supervisor-"))
+            result = execute_host(context, step, artifacts_dir=artifacts, timeout=args.timeout)
+            try:
+                sys.stdout.write(result['wire'])
+                sys.stdout.flush()
+            except OSError as exc:
+                diagnostic = Path(artifacts) / 'diagnostic.json'
+                data = json.loads(diagnostic.read_text(encoding='utf-8'))
+                data.update(exit_code=1, code='output-delivery-failed', message=str(exc))
+                diagnostic.write_text(json.dumps(data) + '\n', encoding='utf-8')
+                raise EvoError('supervisor output delivery failed; recover its saved result without executing again') from exc
+            raise SystemExit(3 if result['paused'] else 0)
     if args.conversation_origin and step.get("uses") == (validated_context().skill_roles or {}).get("save_worklog_output"):
         from .conversation_skill_runner import _record_worklog_transition
         print(_record_worklog_transition({"status": "ready", "step": step}, args.timeout))
