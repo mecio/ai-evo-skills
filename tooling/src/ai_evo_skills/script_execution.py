@@ -87,8 +87,8 @@ def _load_execution(skill_path, interface):
 def snapshot(context, skill):
     spec = skill.script_execution
     capability = context.capabilities.get(spec['capability'])
-    if not capability or not capability.get('arguments'):
-        raise ExecutionError('script command requires a project capability accepting arguments')
+    if not capability or (not capability.get('arguments') and (spec['arguments'] or 'stdin' in spec)):
+        raise ExecutionError('script arguments/stdin are not allowed by the project capability')
     if skill.execution_policy['workspace'] not in capability['workspaces']:
         raise ExecutionError('script capability does not allow this workspace policy')
     script = context.project / 'scripts' / capability['script']

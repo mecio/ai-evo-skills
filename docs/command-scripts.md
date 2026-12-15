@@ -223,3 +223,7 @@ CRLF. `output.json` contains the derived JSON string and Markdown/Discord use th
 same presentation renderer. Existing JSON scripts and snapshots remain unchanged.
 Keep recipe token comparisons compatible (for example an explicit `normalize: trim`)
 and test the real helper, invalid tokens, nonzero exits and delivery recovery.
+
+A direct script may use a capability with `arguments: false` only when its execution
+contract has an empty `arguments` list and no `stdin` mapping. The fixed operation
+is still passed by the core; additional arguments or standard input fail validation.

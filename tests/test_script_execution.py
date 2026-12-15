@@ -41,6 +41,25 @@ class ScriptExecutionTest(unittest.TestCase):
         (refs/'output.md.tpl').write_text('# Result\n\n{{ /status }}\n\n{{ list /items }}\n')
         return skill, script
 
+    def test_no_argument_capability_executes_only_without_arguments_or_stdin(self):
+        temporary, root = self.repository()
+        with temporary:
+            skill, script = self.prepare(root, "assert len(sys.argv)==2; print(json.dumps({'status':'ready','items':['local']}))\n")
+            config = root/'.ai-evo-prj/skills/config/execution-capabilities.yaml'
+            value = yaml.safe_load(config.read_text()); value['capabilities']['abc.inspect']['arguments'] = False
+            config.write_text(yaml.safe_dump(value))
+            spec = {k:v for k,v in self.spec.items() if k != 'stdin'}; spec['arguments'] = []
+            path = skill.parent/'references/execution.json'; path.write_text(json.dumps(spec))
+            plan = self.plan(root)
+            result = self.execute(root, plan)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(['local'], json.loads(result.stdout)['items'])
+            for invalid in ({**spec, 'arguments':['unauthorized']}, {**spec, 'stdin':'data'}):
+                path.write_text(json.dumps(invalid))
+                result = self.run_cli(root, 'catalog', 'validate')
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn('compatible project capability', result.stderr)
+
     def plan(self, root, adapter='codex', text='$(touch injected); `echo unsafe`'):
         result=self.run_cli(root,'runtime','command','plan','abc-inspect','--adapter',adapter,'--input','text='+text,'--input','data={"value":"stdin value"}')
         self.assertEqual(0,result.returncode,result.stderr)

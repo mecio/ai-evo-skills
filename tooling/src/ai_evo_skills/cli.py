@@ -757,7 +757,7 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
         if skill.script_execution is not None:
             spec = skill.script_execution
             definition = capabilities.get(spec['capability'])
-            if (not definition or not definition.get('arguments')
+            if (not definition or (not definition.get('arguments') and (spec['arguments'] or 'stdin' in spec))
                     or skill.execution_policy['workspace'] not in definition['workspaces']):
                 errors.append(f"{skill.path}: script execution requires a compatible project capability")
             elif not os.access(project / 'scripts' / definition['script'], os.X_OK):
