@@ -129,3 +129,34 @@ following [AGENTS.md](../AGENTS.md).
 | Preserve scalar/text consumers | Explicit `x-ai-evo-output-format: text` schema, `decode_result` | Validate UTF-8 text without changing bytes |
 | Reject invalid current-AI recipe results | `recipe_runtime.py::advance_recipe` | Validate new presentation contracts before downstream consumers |
 | Maintain output contracts | [Command outputs](command-outputs.md) | Formats, compatibility, artifacts and checks |
+
+
+| Need | Reusable component | Boundary |
+| --- | --- | --- |
+| Confirm exact WIP adoption from an authenticated human | `conversation_wip_adoption.wip_adoption`, `handoffs.wip_adoption` | Project-owned host script; core checks response identity and digest. Service enforces owning Assignee and forwards its authenticated actor, never AI-generated consent. |
+| Present and confirm adoption in Discord | Pending question routing, Discord action encoder/decoder | Digest-bound preview/confirmation; no automatic resume or remote authorization. |
+
+
+| Need | Reusable component | Boundary |
+| --- | --- | --- |
+| Bind a human reply to its originating adapter/session and exact WIP | `human_confirmation.prepare_wip`, `resolve_wip` | One snapshot, question ID and expiry; only the adapter callback supplies the answer. |
+| Ask natively in Codex/Claude | `human_confirmation_mcp.HumanInputServer` | `confirm_wip_adoption` accepts only issue; `execute_catalog_command` accepts command and declared inputs. Neither accepts human consent. Unsupported clients block. |
+| Register native adapters without replacing existing settings | `human_confirmation_setup.install`, `setup_sync` | Project-local MCP registrations for enabled targets, safe paths and conflict detection. |
+
+
+### Catalog boundary and active output adapter
+
+The core is the wrapper: user request / command / recipe → core routing and input
+validation → catalog execution → structured result or human question → core output
+validation, rendering and delivery through the active session adapter. The catalog
+owns operation semantics, schemas and templates; it does not select or call UI tools.
+
+| Need | Core component | Catalog responsibility |
+| --- | --- | --- |
+| Execute an interactive direct command in Codex/Claude | `native_catalog.py`, MCP `execute_catalog_command` | Script execution contract, input/output schemas, presentation template |
+| Request WIP consent in the current adapter | `human_confirmation.py`, `human_confirmation_mcp.py`, `conversation_service.py` | Structured `human_request` or compatible supervisor `decision_request`, verified project handoff |
+| Correlate consent and record adoption safely | Origin/session/request binding in core; deterministic project handoff | Revalidate snapshot and record adoption idempotently |
+
+Only supported structured request kinds can trigger a human interaction. Unknown
+kinds stop explicitly. Existing AI-command and recipe runners remain responsible
+for their execution; the native direct-command wrapper does not replace them.

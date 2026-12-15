@@ -340,4 +340,69 @@ ownership. The parent-channel creation flow remains available for text and annou
 Setup migrates the earlier `conversations/issue-project/` storage into the new project
 folder when no destination exists; conflicting directories require reconciliation.
 
-Explicit file decisions such as `scartarli`, `adottarli`, or `spostarli` (also `discard them`, `adopt them`, or `move them`) can resume a saved supervisor wait. The bridge preserves the saved profile and passes the question plus literal reply through `developer_instructions`; the supervisor must validate that the answer matches the question before acting. Only the owning Assignee may resume, the context must still be valid, and replies older than the question or from another attempt cannot consume the wait. Questions and negated choices remain discussion. Historical waits without a saved profile, attempt and timestamp need a new supervisor response before this routing is available.
+Explicit file decisions such as `scartarli`, `adottarli`, or `spostarli` (also `discard them`, `adopt them`, or `move them`) can resume a saved supervisor wait. Adoption replies open the exact WIP question in the same conversation; a subsequent Yes/No answers only that pending snapshot. For the other choices, the bridge preserves the saved profile and passes the question plus literal reply through `developer_instructions`; the supervisor must validate that the answer matches the question before acting. Only the owning Assignee may resume, the context must still be valid, and replies older than the question or from another attempt cannot consume the wait. Questions and negated choices remain discussion. Historical waits without a saved profile, attempt and timestamp need a new supervisor response before this routing is available.
+
+
+### Human WIP adoption in the originating adapter
+
+The project supervisor requests this flow with a structured `decision_request`
+containing the option `adopt-wip`. The bridge replaces the proposal with a verified
+WIP question in the current Discord thread or CLI conversation. Answer Yes/No or
+use the Discord buttons. No additional navigation command or typed digest is required.
+Free-text “adopt them” can open the same question; `/adopt-wip` remains an optional
+administrative alias. Confirmation is bound to the owning Assignee, adapter,
+conversation, request ID, expiry and exact WIP snapshot. Another channel, stale
+button, earlier message, changed WIP or changed released-run identity cannot approve.
+`status` can redisplay the pending question in its original conversation.
+
+The core records the request in the private conversation store; the project-owned
+`handoffs.wip_adoption` validates state and records the human authorization before
+adoption. A refusal writes no authorization. Resume and remote effects remain separate.
+The project handoff supports `inspect --issue N` and
+`approve --issue N --expected-sha256 DIGEST --actor ACTOR`, with optional origin
+`--adapter`, `--session-id`, `--request-id` for compatibility with administrative
+callers. These producer arguments are not model tools. The bridge supplies them
+from the authenticated message; the model cannot supply the answer.
+
+### Native Codex and Claude
+
+The `ai-evo-human-input` MCP server exposes `confirm_wip_adoption(issue)`. It first
+prepares the verified snapshot, then sends a form elicitation to the native client.
+The confirmation appears inside Codex or Claude. Only that client's response to
+the pending JSON-RPC request can confirm; tool arguments accept only the issue,
+never `confirm`, an actor or a fabricated authorization. The checkbox defaults to
+false. Decline, cancel, disconnect, unrelated response IDs or a client without form
+elicitation support cannot authorize. The result remains in the same adapter.
+
+Normal `setup-sync` registers this server for enabled Codex/Claude targets when the
+project provides `handoffs.wip_adoption`. It preserves other MCP entries in
+`.codex/config.toml` and `.mcp.json`; conflicting entries fail instead of being
+replaced. `human-input install` offers the same optional setup repair. This is
+one-time client configuration, not a command required to confirm each adoption.
+Reload already-open native clients after configuration and use their normal MCP
+server trust controls. The launcher is `human-input serve --workspace ROOT
+--adapter codex|claude`; it runs on the trusted client host, not as a worker shell
+subprocess. The local OS identity is recorded for native sessions; Discord/CLI
+retain their mapped developer identity. The project revalidates the host/worktree.
+
+The shared Python port is `prepare_wip` → adapter question → `resolve_wip` in
+`human_confirmation.py`. Native tests exercise the JSON-RPC exchange, and project
+integration tests run the real stdio server with actual WIP receipts. They do not
+claim a live-client UI test. A noninteractive/headless client without elicitation
+stays blocked; never convert agent-writable stdin into human consent or silently
+move the question to another adapter.
+
+Reference protocols: [Codex app-server elicitation](https://developers.openai.com/codex/app-server/)
+and [Claude MCP elicitation](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests).
+Deploy matching core and project versions; source changes do not restart a bridge.
+
+
+The catalog is adapter-neutral. Its structured output may carry an `input-required`
+WIP adoption request. Native clients use the core MCP `execute_catalog_command`
+wrapper for interactive direct commands: it validates inputs through the existing
+runner, receives the catalog question, elicits the answer in the active client, and
+returns the validated result rendered through the catalog Markdown template.
+The model cannot supply consent as a tool argument. Unsupported request kinds or
+clients without form elicitation stop without authorizing. Conversation adapters
+retain the compatible supervisor decision contract and bind replies to their
+current actor, session and request. No mandatory extra human command is introduced.
