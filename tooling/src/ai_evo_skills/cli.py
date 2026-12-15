@@ -2764,8 +2764,9 @@ def cmd_human_input(args: argparse.Namespace) -> None:
         value = json.load(sys.stdin)
         context = validated_context()
         skill = context.registry.get(value.get('command')) if isinstance(value, dict) else None
-        if skill is None or skill.script_execution is None:
-            raise EvoError('human request must identify a direct catalog command')
+        if (skill is None or skill.kind != 'command' or not skill.execution_definition
+                or skill.execution_definition.get('kind') not in {'script', 'ai'}):
+            raise EvoError('human request must identify a validated catalog command')
         print(json.dumps(request(Path.cwd(), value), ensure_ascii=False))
     elif args.human_input_command == "serve":
         serve(Path(args.workspace), args.adapter)

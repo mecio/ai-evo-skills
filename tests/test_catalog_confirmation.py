@@ -18,6 +18,22 @@ class CatalogConfirmationTest(unittest.TestCase):
             'options':[{'id':'yes','label':'Yes','description':'Adopt'},{'id':'no','label':'No','description':'Stop'}],
             'snapshot':{'head':'a'*40}}
 
+    def test_cli_accepts_ai_commands_but_not_recipes_or_unknown_skills(self):
+        from ai_evo_skills import cli
+        from types import SimpleNamespace
+        command = SimpleNamespace(kind='command', script_execution=None, execution_definition={'kind':'ai'})
+        context = SimpleNamespace(registry={self.semantic['command']:command})
+        with mock.patch.object(cli,'validated_context',return_value=context), \
+             mock.patch.object(cli.sys,'stdin',io.StringIO(json.dumps(self.semantic))), \
+             mock.patch.object(cli.Path,'cwd',return_value=self.root), \
+             mock.patch.object(cli.sys,'stdout',io.StringIO()) as output:
+            cli.cmd_human_input(SimpleNamespace(human_input_command='request'))
+            self.assertEqual('pending',json.loads(output.getvalue())['status'])
+        for skill in (None, SimpleNamespace(kind='recipe',execution_definition={'kind':'ai'})):
+            with mock.patch.object(cli,'validated_context',return_value=SimpleNamespace(registry={self.semantic['command']:skill})), \
+                 mock.patch.object(cli.sys,'stdin',io.StringIO(json.dumps(self.semantic))):
+                with self.assertRaises(cli.EvoError):cli.cmd_human_input(SimpleNamespace(human_input_command='request'))
+
     def test_exact_snapshot_origin_and_single_answer(self):
         value=c.request(self.root,self.semantic)
         c.present(self.root,1,value['id'],adapter='cli',session='terminal',actor='alice')

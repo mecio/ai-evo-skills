@@ -175,3 +175,9 @@ For issue creation, `catalog_confirmation.creation_authorization` reads the exis
 human-validated `IssueCreationService` dialogue without accepting a new approval
 argument. Standalone native/CLI creation questions use the draft scope (`issue=0`)
 before GitHub assigns a number. This scope is not an issue worklog or an Assignee grant.
+
+Catalog questions may originate from validated AI commands as well as direct
+commands. Their helper can separate a semantic proposal from deterministic apply;
+`human-input request` still accepts no human answer. Existing adapter/session/actor
+binding, expiration and native/Discord/terminal answer transports remain unchanged.
+Unknown skills and recipes are rejected; names come from the validated catalog.
