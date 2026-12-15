@@ -100,7 +100,7 @@ print(json.dumps({'schema_version': 1, 'issue_number': data['issue']['number']})
              patch('ai_evo_skills.conversation_skill_runner._record_worklog_transition',
                    return_value='saved') as record, redirect_stdout(output):
             cmd_command_execute(SimpleNamespace(conversation_origin=True, timeout=30))
-        self.assertEqual('saved\n', output.getvalue())
+        self.assertEqual('saved', output.getvalue())
         record.assert_called_once_with({'status': 'ready', 'step': step}, 30)
 
     def test_conversation_command_routes_mapped_analysis_writer_to_host(self):
@@ -142,8 +142,11 @@ print(json.dumps({'schema_version': 1, 'issue_number': data['issue']['number']})
                 'with': {'output': 'verified'},
             }}
             with patch('ai_evo_skills.cli.validated_context', return_value=context):
-                self.assertEqual(json.dumps(transition),
+                self.assertEqual(json.dumps(transition) + '\n',
                                  _record_worklog_transition(transition, 10))
+                recorder.write_text('#!/usr/bin/env python3\nimport sys,json\nsys.stdout.buffer.write(json.load(sys.stdin)["step"]["with"]["output"].encode("utf-8"))\n')
+                transition['step']['with']['output'] = '  verified\r\n\n'
+                self.assertEqual('  verified\r\n\n', _record_worklog_transition(transition, 10))
                 transition['step']['application']['execution_policy']['capabilities'] = []
                 with self.assertRaisesRegex(RuntimeError, 'does not grant'):
                     _record_worklog_transition(transition, 10)

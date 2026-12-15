@@ -1,5 +1,6 @@
 # Host supervisor runtime
 
+The coordinator declares `kind: host`, handler `supervisor_workflow`; older AI declarations remain compatible.
 A catalog opts in through skill roles `supervisor_workflow`, `supervisor_assessment`,
 `supervisor_daily_report` and script role `supervisor_lifecycle` in its validated
 execution-capabilities mapping. The semantic command must be read-only, network-disabled

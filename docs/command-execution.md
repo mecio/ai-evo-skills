@@ -1,7 +1,7 @@
 # Command execution contracts
 
 Every new command declares `execution: references/execution.json` in its
-`ai-evo-interface`, alongside `input-schema` and `output-schema`. Both execution
+`ai-evo-interface`, alongside `input-schema` and `output-schema`. All execution
 kinds use existing command names, recipe `uses`, input validation and output
 contracts. Generate a complete command with the existing command scaffold.
 
@@ -30,7 +30,7 @@ Do not duplicate a prompt, model name or permission grant here. Current/delegate
 execution, session reuse, coordinator behavior and escalation rules are unchanged.
 The declaration identifies AI execution; it cannot make generated content
 deterministic. Input validation and output compilation remain deterministic.
-Specialized host transitions still use their existing dispatch rules.
+Legacy host plans declared as AI retain their mapped dispatch rules.
 
 ## Script execution
 
@@ -43,6 +43,27 @@ AI presentation paths remain in the command interface.
 The [general schema](../tooling/src/ai_evo_skills/command-execution.schema.json)
 reuses the [script schema](../tooling/src/ai_evo_skills/script-execution.schema.json)
 through a local registry. No schema download is needed.
+
+## Host execution
+
+```json
+{"kind":"host","handler":"save_worklog_output","policy":"interface","output":"contract"}
+```
+
+Only `save_worklog_output` and `supervisor_workflow` are supported handlers. They
+select fixed core entrypoints, never arbitrary scripts or shell commands. Each must
+match the catalog's validated `skill_roles` mapping; the supervisor also requires
+coordinator metadata. The runtime validates these bindings while loading/planning
+and again before execution. New host plans use the executable delegated envelope,
+but do not launch the command's model. Existing adapter/profile fields remain for
+compatibility and for the supervisor's child commands.
+
+The recorder uses the existing mapped local capability and returns its original
+UTF-8 text, including CRLF and trailing whitespace. JSON/Markdown are presentations;
+they must not replace the bytes hashed by the recorder. The supervisor uses its
+existing durable host loop and delegates only semantic tasks to AI commands.
+Host declarations require the updated core. Old AI/implicit host snapshots remain
+accepted through their existing mapped paths; no public command or recipe is renamed.
 
 ## Compatibility and maintenance
 

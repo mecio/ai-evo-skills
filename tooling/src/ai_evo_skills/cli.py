@@ -819,6 +819,12 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
         path = project / "scripts" / script
         if not path.is_file() or not os.access(path, os.X_OK):
             errors.append(f"{capability_path}: script role {role} refers to missing executable: {path}")
+    from .command_execution import validate_host_binding
+    for skill in registry.values():
+        try:
+            validate_host_binding(context, skill)
+        except ExecutionError as exc:
+            errors.append(str(exc))
     errors += validate_recipes(context)
     errors += validate_recipe_executors(context)
     return context, errors
@@ -1084,6 +1090,9 @@ def command_application(
     *, executor: str = "current", conversation_origin: bool = False,
     model_escalation_reason: str | None = None,
 ) -> dict[str, Any]:
+    from .command_execution import validate_host_binding
+    validate_host_binding(context, skill)
+    hosted = bool(skill.execution_definition and skill.execution_definition.get('kind') == 'host')
     if skill.execution_definition is not None:
         scripted = skill.execution_definition['kind'] == 'script'
         if scripted != (skill.script_execution is not None):
@@ -1264,7 +1273,7 @@ def command_application(
         from .script_execution import snapshot
         script_snapshot = snapshot(context, skill)
         output_contract['script_output'] = script_snapshot['output']
-    delegated = executor != "current" or conversation_origin or apply_model or script_snapshot is not None
+    delegated = executor != "current" or conversation_origin or apply_model or script_snapshot is not None or hosted
     return {
         **({"output_contract": output_contract} if output_contract else {}),
         **({"script_execution": script_snapshot} if script_snapshot else {}),
@@ -2074,6 +2083,41 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             if output.is_file() and terminal_answer(context.repo, json.loads(output.read_text())):
                 status = execute(context, step, timeout=args.timeout, artifacts_dir=Path(str(artifacts)+'-answered'))
         raise SystemExit(status)
+    host_definition = application.get('execution', {})
+    if host_definition.get('kind') == 'host':
+        if getattr(args, 'resume_session', None) or getattr(args, 'correction', False):
+            raise EvoError('host commands use their existing recovery protocol, not AI session resume')
+        context = validated_context()
+        from .command_execution import validate_host_binding
+        skill = context.registry.get(step.get('uses') or step.get('command'))
+        if skill is None or skill.execution_definition != host_definition:
+            raise EvoError('host execution differs from the current catalog; replan')
+        validate_host_binding(context, skill, host_definition)
+        if host_definition['handler'] == 'save_worklog_output':
+            from .conversation_skill_runner import _record_worklog_transition
+            from .output_contract import prepare_result, persist_result
+            transition = {'status': 'ready', 'step': {**step, 'uses': skill.name}}
+            try:
+                raw = _record_worklog_transition(transition, args.timeout)
+            except RuntimeError as exc:
+                raise EvoError(str(exc)) from exc
+            result = prepare_result(raw.encode('utf-8'), application['output_contract'], compiled=True)
+            if args.artifacts_dir:
+                directory = Path(args.artifacts_dir)
+                directory.mkdir(parents=True, exist_ok=True)
+                persist_result(directory, result)
+                (directory / 'native.stdout').write_bytes(raw.encode('utf-8'))
+                diagnostic = {'source': 'host-recorder', 'native_exit_code': 0, 'exit_code': 0, 'code': 'completed'}
+                (directory / 'diagnostic.json').write_text(json.dumps(diagnostic) + '\n', encoding='utf-8')
+            try:
+                sys.stdout.write(result['wire'])
+                sys.stdout.flush()
+            except OSError as exc:
+                if args.artifacts_dir:
+                    diagnostic.update(exit_code=1, code='output-delivery-failed', message=str(exc))
+                    (directory / 'diagnostic.json').write_text(json.dumps(diagnostic) + '\n', encoding='utf-8')
+                raise EvoError('host recorder delivery failed; recover saved output without repeating the record') from exc
+            return
     # A mapped supervisor is orchestrated by the host for every adapter, not by an AI shell.
     if step.get("handoff", {}).get("recipe_coordinator"):
         context = validated_context()
@@ -2098,7 +2142,8 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
             raise SystemExit(3 if result['paused'] else 0)
     if args.conversation_origin and step.get("uses") == (validated_context().skill_roles or {}).get("save_worklog_output"):
         from .conversation_skill_runner import _record_worklog_transition
-        print(_record_worklog_transition({"status": "ready", "step": step}, args.timeout))
+        sys.stdout.write(_record_worklog_transition({"status": "ready", "step": step}, args.timeout))
+        sys.stdout.flush()
         return
     if args.conversation_origin and step.get("uses") == (validated_context().skill_roles or {}).get("issue_analysis_record"):
         from .conversation_skill_runner import _record_analysis_transition
@@ -2787,7 +2832,7 @@ def cmd_human_input(args: argparse.Namespace) -> None:
         context = validated_context()
         skill = context.registry.get(value.get('command')) if isinstance(value, dict) else None
         if (skill is None or skill.kind != 'command' or not skill.execution_definition
-                or skill.execution_definition.get('kind') not in {'script', 'ai'}):
+                or skill.execution_definition.get('kind') not in {'script', 'ai', 'host'}):
             raise EvoError('human request must identify a validated catalog command')
         print(json.dumps(request(Path.cwd(), value), ensure_ascii=False))
     elif args.human_input_command == "serve":

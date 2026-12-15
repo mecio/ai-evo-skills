@@ -32,3 +32,17 @@ def resolve_execution(skill_path, interface):
         compatible['script-execution'] = interface['execution']
         return compatible, {'kind':'script'}
     return interface, definition
+
+
+def validate_host_binding(context, skill, definition=None):
+    """Host handlers are fixed core entrypoints selected by validated catalog roles."""
+    definition = definition if definition is not None else skill.execution_definition
+    if not definition or definition.get('kind') != 'host':
+        return
+    handler = definition.get('handler')
+    if handler not in {'save_worklog_output', 'supervisor_workflow'}:
+        raise ExecutionError('unknown host command handler')
+    if (context.skill_roles or {}).get(handler) != skill.name:
+        raise ExecutionError('host command does not match its catalog skill role: ' + handler)
+    if bool(skill.recipe_coordinator) != (handler == 'supervisor_workflow'):
+        raise ExecutionError('host handler does not match coordinator metadata')

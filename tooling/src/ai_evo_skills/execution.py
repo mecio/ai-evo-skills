@@ -52,6 +52,10 @@ def validate_step_consistency(step: dict[str, Any]) -> None:
     if app['profile']['adapter'] != app['executor']:
         raise ExecutionError('profile adapter must match the execution adapter')
     if 'execution' in app:
+        if app['execution']['kind'] == 'host':
+            coordinator = app['execution']['handler'] == 'supervisor_workflow'
+            if bool(step['handoff'].get('recipe_coordinator')) != coordinator:
+                raise ExecutionError('host handler does not match coordinator scope')
         scripted = app['execution']['kind'] == 'script'
         if scripted != ('script_execution' in app):
             raise ExecutionError('execution kind does not match the resolved executor')

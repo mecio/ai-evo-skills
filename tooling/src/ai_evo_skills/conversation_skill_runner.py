@@ -14,15 +14,19 @@ from .conversation_store import _write_json
 CLI = (sys.executable, "-m", "ai_evo_skills.cli")
 
 
-def _call(arguments: tuple[str, ...], *, supplied: Any = None, timeout: float = 30) -> str:
+def _call(arguments: tuple[str, ...], *, supplied: Any = None, timeout: float = 30, preserve_output: bool = False) -> str:
+    payload = json.dumps(supplied, ensure_ascii=False) if supplied is not None else None
     result = subprocess.run(
-        [*CLI, *arguments], input=json.dumps(supplied, ensure_ascii=False) if supplied is not None else None,
-        capture_output=True, text=True, timeout=timeout, check=False,
+        [*CLI, *arguments], input=payload.encode('utf-8') if preserve_output and payload is not None else payload,
+        capture_output=True, text=not preserve_output, timeout=timeout, check=False,
     )
+    if preserve_output:
+        result.stdout = result.stdout.decode('utf-8')
+        result.stderr = result.stderr.decode('utf-8', errors='replace')
     if result.returncode:
         detail = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "unknown error"
         raise RuntimeError(f"{arguments[0]} {arguments[1]} failed: {detail[:500]}")
-    return result.stdout.strip()
+    return result.stdout if preserve_output else result.stdout.strip()
 
 
 def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: float) -> str:
@@ -32,7 +36,9 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
     if "output_contract" in step["application"]:
         arguments += ("--artifacts-dir", str(directory / f"step-{index:03d}"))
     try:
-        output = _call(arguments, supplied=step, timeout=timeout + 45)
+        definition = step['application'].get('execution', {})
+        options = {'preserve_output': True} if definition.get('kind') == 'host' and definition.get('handler') == 'save_worklog_output' else {}
+        output = _call(arguments, supplied=step, timeout=timeout + 45, **options)
     except RuntimeError:
         diagnostic = directory / f"step-{index:03d}" / "diagnostic.json"
         if diagnostic.is_file():
@@ -77,13 +83,13 @@ def _record_worklog_transition(transition: dict[str, Any], timeout: float) -> st
     if not script.is_file() or not os.access(script, os.X_OK):
         raise RuntimeError(f"mapped worklog script is missing or not executable: {script}")
     result = subprocess.run([str(script), "record-from-transition"],
-                            input=json.dumps(transition, ensure_ascii=False),
+                            input=json.dumps(transition, ensure_ascii=False).encode("utf-8"),
                             cwd=step["application"]["working_directory"],
-                            capture_output=True, text=True, timeout=timeout, check=False)
+                            capture_output=True, timeout=timeout, check=False)
     if result.returncode:
-        detail = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "unknown error"
+        detail = result.stderr.decode("utf-8", errors="replace").strip().splitlines()[-1] if result.stderr.strip() else "unknown error"
         raise RuntimeError(f"worklog transition failed: {detail[:500]}")
-    return result.stdout.strip()
+    return result.stdout.decode("utf-8")
 
 
 def _record_analysis_transition(transition: dict[str, Any], timeout: float) -> str:

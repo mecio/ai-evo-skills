@@ -134,3 +134,89 @@ class CommandExecutionTest(unittest.TestCase):
             self.assertEqual(0,result.returncode,result.stderr)
             self.assertEqual('ready',json.loads(result.stdout)['status'])
             self.assertTrue((root/'attempt/output.discord.md').is_file())
+
+    def test_host_metadata_requires_role_and_preserves_legacy_ai_plans(self):
+        from ai_evo_skills.command_execution import validate_host_binding
+        from types import SimpleNamespace
+        with self.project() as (root,path,_,_):
+            interface=self.prepare(path)
+            before=self.plan(root)
+            definition={'kind':'host','handler':'save_worklog_output','policy':'interface','output':'contract'}
+            interface['execution']='references/execution.json';write_interface(path,interface)
+            (path.parent/'references/execution.json').write_text(json.dumps(definition))
+            bad=self.run_cli(root,'runtime','command','plan','abc-inspect','--adapter','codex')
+            self.assertNotEqual(0,bad.returncode);self.assertIn('catalog skill role',bad.stderr)
+            mapping=root/'.ai-evo-prj/skills/config/execution-capabilities.yaml'
+            mapping.parent.mkdir(parents=True,exist_ok=True)
+            mapping.write_text(yaml.safe_dump({'version':'1.0','capabilities':{},'skill_roles':{'save_worklog_output':'abc-inspect'}}))
+            plan=self.plan(root)
+            self.assertEqual(definition,plan['application']['execution'])
+            self.assertEqual('delegated',plan['application']['mode']);validate_plan(plan)
+            before['application']['mode']='delegated';validate_plan(before)
+            invalid=copy.deepcopy(plan);invalid['application']['execution']['handler']='arbitrary-shell'
+            with self.assertRaises(ExecutionError):validate_plan(invalid)
+            skill=SimpleNamespace(name='abc-inspect',recipe_coordinator=True,execution_definition=definition)
+            with self.assertRaisesRegex(ExecutionError,'coordinator metadata'):
+                validate_host_binding(SimpleNamespace(skill_roles={'save_worklog_output':'abc-inspect'}),skill)
+            (path.parent/'references/execution.json').write_text(json.dumps({**definition,'model':'catalog'}))
+            with self.assertRaises(ExecutionError):resolve_execution(path,interface)
+
+    def test_host_recorder_cli_preserves_text_and_never_starts_a_model(self):
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from ai_evo_skills.cli import cmd_command_execute, EvoError
+        definition={'kind':'host','handler':'save_worklog_output','policy':'interface','output':'contract'}
+        skill=SimpleNamespace(name='project-save',recipe_coordinator=False,execution_definition=definition)
+        context=SimpleNamespace(registry={'project-save':skill},skill_roles={'save_worklog_output':'project-save'})
+        raw='  report\r\n\n'
+        step={'command':'project-save','with':{},'application':{'execution':definition,
+            'output_contract':{'schema':{'type':'string','x-ai-evo-output-format':'text'}}}}
+        output=io.StringIO()
+        with patch('ai_evo_skills.cli.sys.stdin',io.StringIO(json.dumps(step))),patch('ai_evo_skills.cli.validate_plan'), \
+                patch('ai_evo_skills.cli.validated_context',return_value=context), \
+                patch('ai_evo_skills.conversation_skill_runner._record_worklog_transition',return_value=raw) as record,redirect_stdout(output):
+            cmd_command_execute(SimpleNamespace(timeout=30,artifacts_dir=None,conversation_origin=False))
+        self.assertEqual(raw,output.getvalue());self.assertEqual('project-save',record.call_args.args[0]['step']['uses'])
+        skill.execution_definition={**definition,'handler':'supervisor_workflow'}
+        with patch('ai_evo_skills.cli.sys.stdin',io.StringIO(json.dumps(step))),patch('ai_evo_skills.cli.validate_plan'), \
+                patch('ai_evo_skills.cli.validated_context',return_value=context):
+            with self.assertRaisesRegex(EvoError,'replan'):
+                cmd_command_execute(SimpleNamespace(timeout=30,artifacts_dir=None,conversation_origin=False))
+
+    def test_host_recorder_step_keeps_crlf_through_subprocess_transport(self):
+        from ai_evo_skills.conversation_skill_runner import _execute_step
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        raw=b'  record\r\n\n'
+        step={'application':{'mode':'delegated','execution':{'kind':'host','handler':'save_worklog_output'}}}
+        with patch('ai_evo_skills.conversation_skill_runner.subprocess.run',return_value=SimpleNamespace(returncode=0,stdout=raw,stderr=b'')) as run:
+            self.assertEqual(raw.decode(),_execute_step(step,Path('/tmp/unused'),1,30))
+        self.assertFalse(run.call_args.kwargs['text'])
+
+    def test_host_recorder_broken_delivery_recovers_without_recording_again(self):
+        import io, tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from ai_evo_skills.cli import cmd_command_execute, EvoError
+        from ai_evo_skills.output_contract import recover_failed_delivery
+        class Broken(io.StringIO):
+            def write(self, text):raise BrokenPipeError('closed consumer')
+        definition={'kind':'host','handler':'save_worklog_output','policy':'interface','output':'contract'}
+        skill=SimpleNamespace(name='project-save',recipe_coordinator=False,execution_definition=definition)
+        context=SimpleNamespace(registry={'project-save':skill},skill_roles={'save_worklog_output':'project-save'})
+        schema={'type':'string','x-ai-evo-output-format':'text'}
+        step={'command':'project-save','with':{},'application':{'execution':definition,'output_contract':{'schema':schema}}}
+        raw='record\r\n\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)
+            with patch('ai_evo_skills.cli.sys.stdin',io.StringIO(json.dumps(step))),patch('ai_evo_skills.cli.validate_plan'), \
+                    patch('ai_evo_skills.cli.validated_context',return_value=context),patch('ai_evo_skills.cli.sys.stdout',Broken()), \
+                    patch('ai_evo_skills.conversation_skill_runner._record_worklog_transition',return_value=raw) as record:
+                with self.assertRaisesRegex(EvoError,'recover saved output'):
+                    cmd_command_execute(SimpleNamespace(timeout=30,artifacts_dir=directory,conversation_origin=False))
+            self.assertEqual(raw,recover_failed_delivery(directory,schema))
+            self.assertEqual(1,record.call_count)

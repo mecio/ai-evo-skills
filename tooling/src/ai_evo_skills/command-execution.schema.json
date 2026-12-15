@@ -17,6 +17,9 @@
           ]
         }
       ]
+    },
+    {
+      "$ref": "#/$defs/host"
     }
   ],
   "$defs": {
@@ -39,6 +42,33 @@
         },
         "model": {
           "const": "catalog"
+        },
+        "policy": {
+          "const": "interface"
+        },
+        "output": {
+          "const": "contract"
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "handler",
+        "policy",
+        "output"
+      ],
+      "properties": {
+        "kind": {
+          "const": "host"
+        },
+        "handler": {
+          "enum": [
+            "save_worklog_output",
+            "supervisor_workflow"
+          ]
         },
         "policy": {
           "const": "interface"
