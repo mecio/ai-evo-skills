@@ -643,3 +643,19 @@ Claude/Codex elicitation uses named choices with refusal selected by default. On
 Deploy both repositories and reconnect the native MCP process or restart the Discord bridge. Existing open forms do not update in place. Approval still requires the mapped Assignee, current attempt and exact unexpired request; consumption remains single-use. The question is not a content diff: inspect the versioned artifact before approving. No presentation template can publish or authorize on its own.
 
 Focused tests: `test_native_remote_confirmation`, `test_native_human_confirmation`, catalog-question gateway/setup tests, and the catalog's offline `native-remote-publication` scenario (real publisher/gates, simulated UI/GitHub). Actual native-client layout remains a manual adapter check.
+
+### Correcting a blocked plan base
+
+A failed `plan_revision_base` handoff displays both its validated `reason` and
+`response`, followed by **Review base** and **Plan** actions in Discord. The
+selection remains a draft. The review action opens `/revise-plan choices
+base_branch 1`; selecting a value again reruns the catalog checks against the
+current plan digest and Git coordinates. There is no automatic fetch, reset,
+base replacement or plan confirmation. A manually typed confirmation also reruns
+the preparation gate. CLI receives equivalent textual instructions.
+
+For mismatched local/published commits, inspect and reconcile the coordinator
+checkout while preserving local changes, then select the base again. A merged
+dependency may already be available on the current trunk: verify its contents
+before choosing a historical dependency branch. Catalog scripts own that semantic
+verification and the explanation; the core does not infer a replacement base.

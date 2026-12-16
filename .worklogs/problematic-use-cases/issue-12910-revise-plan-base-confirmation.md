@@ -11,3 +11,14 @@ Il bridge registrava le scelte in bozza e mostrava il pulsante prima di eseguire
 ## Invariante di regressione
 
 Il pulsante «Conferma revisione» compare solo quando tutti i metadati richiesti sono definiti e il preflight della base è pronto. Il primo clic di conferma avvia la recipe di revisione e svuota la bozza dopo un esito utile; un branch non registrabile non offre il pulsante. I test sono `test_plan_revision_prepares_base_before_offering_one_confirmation` nel core e `test_prepare_base_records_verified_selection_before_plan_confirmation` in `specs-enabu`.
+
+## Regression observed on #12986
+
+The helper returned a concrete `reason` for mismatched local/published base OIDs,
+but the core displayed only the generic `response`. The blocked reply now shows
+both and offers Review base / Plan, never Confirm revision. The existing focused
+core test asserts the reason, draft preservation, rejection of a manual confirm,
+and availability of confirmation only after a new successful check. Catalog
+scenario `base-revision` exercises actual prepare/record scripts and Git with a
+local bare remote: mismatch blocks, controlled fixture fast-forward allows a
+fresh selection, and canonical plan bytes remain unchanged in both cases.

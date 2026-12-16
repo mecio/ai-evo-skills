@@ -2154,7 +2154,17 @@ class ConversationService:
                 else:
                     if prepared["status"] == "clarification-required":
                         lead = say("Registrazione della base in pausa. ", "Base registration paused. ")
-                        return self._reply(message, "input_request", lead + prepared["response"])
+                        detail = (lead + "\n" + say("Motivo: ", "Reason: ") + prepared["reason"]
+                                  + "\n\n" + prepared["response"]
+                                  + "\n\n" + say("La scelta resta in bozza; il piano non è stato modificato. ",
+                                                   "The selection remains a draft; the plan has not changed. ")
+                                  + say(f"Dopo la correzione usa {prefix}revise-plan choices base_branch 1 e seleziona nuovamente la base per ripetere i controlli.",
+                                        f"After correcting the problem, use {prefix}revise-plan choices base_branch 1 and select the base again to repeat the checks."))
+                        actions = ({"label": say("Rivedi base", "Review base"),
+                                    "command": "!revise-plan choices base_branch 1"},
+                                   {"label": say("Piano", "Plan"), "command": "!plan-info"})
+                        return self._reply(message, "input_request", detail,
+                                           actions=actions if message.channel.adapter == "discord" else ())
                     prepared_oid = prepared["base_oid"]
             if not confirm:
                 summary = "\n".join(f"{key}: {_plan_display(inputs.get(key, current.get(key)), message.language)}"
