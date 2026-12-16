@@ -21,9 +21,9 @@ PROJECT_TOOLBAR_COMMANDS = frozenset({
 })
 ISSUE_TOOLBAR_COMMANDS = (
     "!status", "!progress", "!progressbar", "!plan-info", "!plan-progress", "!approve-plan", "!adopt-wip", "!revise-plan",
-    "!context", "!run", "!resume", "!stop", "!take", "!oppose",
+    "!context", "!refine", "!run", "!resume", "!stop", "!take", "!oppose",
     "!autopilot status", "!autopilot enable", "!autopilot disable",
-    "!switch-ai-catalog", "!switch-ai-catalog codex", "!switch-ai-catalog claude", "!skill recipe", "!skill cmd",
+    "!switch-ai-catalog", "!skill recipe", "!skill cmd",
     "!help", "!language it", "!language en", "!rebase-branch",
 )
 _KIND_SYMBOL = {
@@ -144,6 +144,7 @@ class DiscordConversationSink:
                                 or re.fullmatch(r"!confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}", command)
                                 or re.fullmatch(r"!confirm-wip [0-9a-f]{32} (?:yes|no)", command)
                                 or re.fullmatch(r"!run supervised-(?:local|branch-only|draft-prs)", command)
+                                or re.fullmatch(r"!switch-ai-catalog (?:codex|claude)", command)
                                 or PROJECT_IMPORT_ACTION.fullmatch(command)
                                 or command in PROJECT_TOOLBAR_COMMANDS or command in ISSUE_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")

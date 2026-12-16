@@ -60,6 +60,14 @@ def parse_command(text: str) -> LocalCommand | None:
         if text in {"/language en", "/language it"}:
             return LocalCommand("language", text[10:])
         raise ConversationError("use /language en or /language it")
+    if text == "/refine":
+        return LocalCommand("refine")
+    if text.startswith("/refine "):
+        prefix = "/refine --new-attempt "
+        reason = text[len(prefix):].strip() if text.startswith(prefix) else ""
+        if not reason or len(reason) > 2000 or any(ord(char) < 32 for char in reason):
+            raise ConversationError("use /refine or /refine --new-attempt <reason>")
+        return LocalCommand("refine", reason)
     if text == "/run":
         return LocalCommand("run")
     if text.startswith("/run "):

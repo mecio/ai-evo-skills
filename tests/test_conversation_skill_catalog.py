@@ -206,7 +206,7 @@ class ConversationSkillCatalogTest(unittest.TestCase):
             self.assertEqual("error", denied.kind)
             approved = send("msg-7", "!approve-plan " + "a" * 64)
             self.assertEqual("command_result", approved.kind)
-            self.assertIn("Plan approved", approved.text)
+            self.assertIn("Plan #42 approved", approved.text)
             self.assertIn("!run", approved.text)
             validate.assert_called_once_with(self.project, self.project, 42, "a" * 64, "alice")
             replay = send("msg-7", "!approve-plan " + "a" * 64)

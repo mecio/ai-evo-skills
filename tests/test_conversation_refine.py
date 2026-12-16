@@ -1,0 +1,115 @@
+"""Mapped refinement uses the existing issue command path and trust boundaries."""
+from dataclasses import replace
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from ai_evo_skills.conversation_binding import IssueBinding
+from ai_evo_skills.conversation_models import ChannelRef, InboundMessage, ConversationError
+from ai_evo_skills.conversation_router import parse_command
+from ai_evo_skills.conversation_service import ConversationConfig, ConversationService
+from ai_evo_skills.conversation_store import IssueConversationStore, _write_json
+from ai_evo_skills.discord_channel import discord_command_text
+
+
+class ConversationRefineTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        self.project = Path(temp.name)
+        self.skills = self.project/'.ai-evo-prj/skills'
+        self.name = 'demo-recipe-edit-issue'
+        recipe = self.skills/'catalog/recipes'/self.name
+        recipe.mkdir(parents=True)
+        (recipe/'SKILL.md').write_text(f'---\nname: {self.name}\ndescription: Refine\nmetadata: {{ai-evo-kind: recipe, ai-evo-version: "1.0"}}\n---\n')
+        self.index = self.skills/'config/conversations.yaml'
+        self.index.parent.mkdir()
+        self.mapping()
+        self.work = self.project/'.ai-evo-work'
+        issue = self.work/'issue-42'
+        issue.mkdir(parents=True)
+        _write_json(issue/'issue-metadata.json', {'schema_version':1,'issue':42,'repository':'owner/repo','assignees':['alice']})
+        identities = self.work/'conversations/identities.json'
+        identities.parent.mkdir(mode=0o700)
+        _write_json(identities, {'schema_version':1,'identities':[
+            {'developer_id':name,'display_name':name,'github_login':name,'git_emails':[name+'@example.invalid'], 'git_names':[],
+             'external_accounts':[{'adapter':adapter,'external_user_id':name} for adapter in ('discord','cli')],
+             'role':'developer','enabled':True,'can_create_issue':False,'repository_allowlist':['owner/repo']}
+            for name in ('alice','bob')]})
+        self.agent = Mock()
+        self.agent.invoke_skill.return_value = {'output':'Refinement completed'}
+        self.contexts = SimpleNamespace(project=self.project, bound_issue=lambda _: {'coordinator_root':str(self.project)})
+        self.service = ConversationService(self.work, identities, ConversationConfig('chat','supervise','codex'), self.agent, self.contexts)
+        self.store = IssueConversationStore(self.work,42)
+        self.sequence = 0
+
+    def mapping(self, kind='recipe', name=None):
+        self.index.write_text(f'schema_version: 1\nhandoffs:\n  issue_refinement: {{kind: {kind}, name: {name or self.name}}}\n')
+
+    def send(self, command, *, adapter='discord', user='alice', conversation='thread-42', event=None):
+        self.sequence += 1
+        message = InboundMessage(ChannelRef(adapter, conversation), event or str(self.sequence), user+'@example.invalid' if adapter == 'cli' else user,
+                                 discord_command_text(command) if adapter=='discord' else command,
+                                 '2026-12-16T12:00:00+00:00')
+        return self.service.handle(IssueBinding(42,self.work/'issue-42',adapter,conversation),message)[0]
+
+    def test_discord_refine_is_mapped_and_replay_does_not_repeat(self):
+        reply = self.send('!refine',event='same')
+        self.assertEqual(reply.kind,'workflow_result')
+        self.assertEqual(self.agent.invoke_skill.call_args.args[1:5],(self.name,'recipe',42,'codex'))
+        self.assertEqual(self.agent.invoke_skill.call_args.kwargs['project_root'],self.project)
+        self.assertNotIn('inputs',self.agent.invoke_skill.call_args.kwargs)
+        self.assertEqual(self.send('!refine',event='same').text,reply.text)
+        self.assertEqual(self.agent.invoke_skill.call_count,1)
+        self.agent.run.assert_not_called()
+
+    def test_cli_new_attempt_passes_only_explicit_reason(self):
+        reply = self.send('/refine --new-attempt Changed scope for renewal',adapter='cli')
+        self.assertEqual(reply.kind,'workflow_result')
+        self.assertEqual(self.agent.invoke_skill.call_args.kwargs['inputs'],
+                         {'new_workflow_attempt':'true','reason':'Changed scope for renewal'})
+        self.assertFalse((self.work/'issue-42/attempt-02').exists())
+        for invalid in ('/refine 99','/refine --new-attempt','/refine --new-attempt   ','/refine --new-attempt x\ny'):
+            with self.assertRaises(ConversationError): parse_command(invalid)
+
+    def test_missing_mapping_and_context_fail_without_execution(self):
+        self.index.unlink()
+        self.assertEqual(self.send('!refine').kind,'error')
+        self.mapping(name='demo-recipe-missing')
+        self.assertEqual(self.send('!refine').kind,'error')
+        self.mapping()
+        self.contexts.bound_issue = lambda _: None
+        self.assertEqual(self.send('!refine').kind,'error')
+        self.agent.invoke_skill.assert_not_called()
+
+    def test_non_assignee_other_channel_and_pending_question_cannot_refine(self):
+        self.assertEqual(self.send('!refine',user='bob').kind,'error')
+        self.store.initialize_owner('discord')
+        self.assertEqual(self.send('!refine',adapter='cli',conversation='cli-42').kind,'error')
+        with patch.object(IssueConversationStore,'get_pending',return_value={'kind':'supervisor_input'}):
+            self.assertEqual(self.send('!refine').kind,'error')
+        self.agent.invoke_skill.assert_not_called()
+
+    def test_active_work_blocks_refinement(self):
+        self.store.initialize_owner('discord')
+        self.store.start_work('discord', 'alice', 'existing-turn')
+        self.assertEqual(self.send('!refine').kind, 'error')
+        self.assertEqual(self.store.snapshot()['active_work']['turn_id'], 'existing-turn')
+        self.agent.invoke_skill.assert_not_called()
+
+    def test_help_and_toolbar_expose_refine_without_running_it(self):
+        help_reply = self.send('!refine --help')
+        self.assertIn('--new-attempt',help_reply.text)
+        toolbar = self.send('!toolbar')
+        self.assertIn({'label':'!refine','command':'!refine'},toolbar.actions)
+        self.assertLessEqual(len(toolbar.actions),25)
+        self.agent.invoke_skill.assert_not_called()
+
+    def test_acme_maps_refinement_to_an_existing_recipe(self):
+        root = Path(__file__).resolve().parents[1]
+        import yaml
+        mapping = yaml.safe_load((root/'examples/acme/conversations.example.yaml').read_text())['handoffs']['issue_refinement']
+        self.assertEqual(mapping['kind'],'recipe')
+        self.assertTrue((root/'examples/acme/catalog/recipes'/mapping['name']/'recipe.yaml').is_file())

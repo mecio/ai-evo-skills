@@ -10,6 +10,7 @@ Source code, schemas and focused tests remain authoritative.
 
 | Need | Use | Responsibility and boundary |
 |---|---|---|
+| Refine an existing issue definition | `conversation_service.py` command `refine`, project handoff `issue_refinement` | Resolves a catalog-owned recipe, reuses the bound issue runner and input resolver; explicit new-attempt reason, no implicit approval or history replacement. |
 | Present finite command choices | `conversation_response_templates.command_choice_response`, `templates/discord/command_choices.json.tpl` | Shared project/issue selection, text fallback for CLI, structured Discord actions; current use: language. Add explicit routes and tests for new choices. |
 | Present a GitHub issue with an import action | `conversation_response_templates.issue_preview_response`, `templates/discord/issue_preview.json.tpl` | Core-owned localized preview and structured action; Discord sink renders the button and gateway routes a scoped click through the existing import authorization checks. |
 | Inspect repository readiness without side effects | [`repository_status.py`](../tooling/src/ai_evo_skills/repository_status.py), root `status` / `info` | Read-only installation and required/optional configuration checks. Reuses validators; never invokes setup or reads issue work records. |

@@ -2216,6 +2216,19 @@ class ConversationService:
             if result.kind != "input_request":
                 store.clear_plan_revision_draft()
             return result
+        if command and command.name == "refine":
+            if self.contexts is None:
+                raise ConversationError("Project catalog is not configured.")
+            if (store.get_pending() is not None or store.human_confirmation() is not None
+                    or store.chat_clarification() is not None or store.cancel_request() is not None):
+                raise ConversationError("Resolve the pending question or stop before refining this issue.")
+            kind, name = project_handoff_skill(self.contexts.project, "issue_refinement")
+            if kind != "recipe":
+                raise ConversationError("issue_refinement must map to a recipe")
+            inputs = ({"new_workflow_attempt": "true", "reason": command.argument}
+                      if command.argument is not None else None)
+            return self._invoke_project_skill(store, binding, message, developer.developer_id,
+                                              name, kind=kind, inputs=inputs)
         if command and command.name == "project-skill":
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               command.argument or "")

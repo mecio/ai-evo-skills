@@ -446,3 +446,45 @@ routes clicks through the same command handling and authorization as typed input
 Adding a choice also requires validating its command in the adapter's allowed
 routing and testing its effect and replay. No generic arbitrary command button
 execution is introduced.
+
+
+### Refine an existing issue before implementation
+
+In the issue thread, use `!refine` (CLI: `/refine`) to review its definition through
+the project-mapped recipe. This is separate from `!revise-plan` (technical plan
+settings) and `!run` (the supervisor's configured entry point). The issue comes
+from the thread, never from an extra issue argument. External terminal callers use:
+
+```bash
+.ai-evo/bin/ai-evo-skills work conversations cli --issue 123 --text '/refine'
+```
+
+The project declares the role in `.ai-evo-prj/skills/config/conversations.yaml`:
+
+```yaml
+handoffs:
+  issue_refinement: {kind: recipe, name: acme-recipe-01-refine-github-issue}
+```
+
+Use your catalog's recipe name. Missing mappings, missing recipes and non-recipe
+mappings fail without executing a fallback. The owning Assignee and bound context
+are required. Pending questions/stops and active work must be resolved first.
+The recipe's normal input resolver reads `.ai-evo-work` and retains attempt,
+checkpoint, WIP and remote-effect guards. A plain `!refine` never requests a new
+attempt implicitly. If intentionally returning to refinement, supply the reason:
+
+```text
+!refine --new-attempt The requirements now cover renewal dates and duplicate prevention.
+```
+
+The core passes only `new_workflow_attempt=true` and `reason`; the catalog decides
+whether the transition is safe and preserves previous artifacts. It does not
+supply manual session overrides or approval flags. An incompatible resolver
+recommendation stops planning instead of executing another recipe. Refinement
+runs the mapped recipe; it does not start the supervisor, enable autopilot, or
+authorize issue edits. Use `!run` afterwards when ready to proceed.
+
+The issue toolbar includes `!refine`. To stay within Discord's 25-button limit,
+the catalog-AI selector opens its existing submenu instead of duplicating both
+AI choices in the main toolbar. CLI help and Discord `!refine --help` describe
+the same command.
