@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "default_language",
+    "effects"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "default_language": {
+      "enum": [
+        "it",
+        "en"
+      ]
+    },
+    "effects": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "it",
+          "en"
+        ],
+        "properties": {
+          "it": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "description",
+              "scope",
+              "approve_label",
+              "decline_label"
+            ],
+            "properties": {
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1500
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1500
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1500
+              },
+              "approve_label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "decline_label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            }
+          },
+          "en": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "description",
+              "scope",
+              "approve_label",
+              "decline_label"
+            ],
+            "properties": {
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1500
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1500
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1500
+              },
+              "approve_label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "decline_label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -366,6 +366,22 @@ from the authenticated message; the model cannot supply the answer.
 
 ### Native Codex and Claude
 
+The core provides a local stdio MCP server named `ai-evo-human-input`. The client
+starts this process; it is not a separately hosted network service. Its tools
+connect the client to the existing catalog runtime and trusted human-input flow:
+
+| Tool | Purpose |
+| --- | --- |
+| `execute_catalog_command(command, inputs)` | Execute a direct catalog command with validated inputs/outputs and present supported structured catalog questions. |
+| `confirm_wip_adoption(issue)` | Ask the human to authorize adoption of the exact verified WIP snapshot. |
+| `confirm_remote_effect(issue, request_id)` | Ask the human to approve an existing remote-effect gate; does not publish or resume the recipe. |
+
+`execute_catalog_command` is not a fallback for `confirm_remote_effect`: a pending
+remote effect requires its dedicated confirmation tool. The AI can request a
+question, but cannot supply human consent in the tool arguments. See
+[remote-effect confirmations](#remote-effects-in-the-active-native-adapter) for
+the scope, identity and expiry checks.
+
 The `ai-evo-human-input` MCP server exposes `confirm_wip_adoption(issue)`. It first
 prepares the verified snapshot, then sends a form elicitation to the native client.
 The confirmation appears inside Codex or Claude. Only that client's response to
@@ -576,6 +592,14 @@ A declined/cancelled/disconnected or unsupported client cannot authorize. Do not
 infer authorization from free chat or launch a worker-owned MCP server.
 
 After updating, reconnect/reload the MCP server in an already-open native client.
+In Claude Code, keep the conversation open, run `/mcp`, select
+`ai-evo-human-input`, then choose **Reconnect**. This reloads the server and its
+tool list without closing the conversation. Check that `confirm_remote_effect`
+is available before retrying a pending publication; do not switch to a different
+approval channel just because the old tool list is still loaded. See the
+[Claude MCP documentation](https://code.claude.com/docs/en/mcp#tool-availability).
+For Codex, use the MCP reconnection or reload controls available in that client;
+the Claude slash command does not apply to Codex.
 Existing workspace setup registration is reusable. Tests in
 `test_native_remote_confirmation.py` use real gates, private identity storage and
 Git repositories, simulating only the native client protocol. They cover both
@@ -607,3 +631,15 @@ The Enabu catalog currently enables only its local 03 at the checkpoint followin
 breakdown. Other project workflows retain their existing resume guards. A crash
 inside recovered execution is preserved for reconciliation rather than blind
 retry. Update both repositories and restart an already-running bridge.
+
+### Catalog wording for remote confirmations
+
+Catalogs may map `handoffs.remote_effect_questions` in `skills/config/conversations.yaml` to `{kind: json-template, path: skills/templates/remote-effect-questions.tpl.json, protocol: 1}`. The core validates the template against `remote-effect-questions.schema.json`; catalogs own operation names, explanations, scope and explicit approval/refusal labels in `it` and `en`. Only `${issue}`, `${attempt}`, `${effect}`, `${target}`, `${repository}` substitutions from the gate are allowed. Configured invalid templates fail closed; catalogs without this optional mapping keep the legacy presentation.
+
+`remote_effect_presentation` freezes the rendered bilingual messages and template SHA-256 with each explicit request. Mandatory target/version/reference/expiry details are appended by the core. Changing the template cannot silently change an existing question. The native tool can enrich older pending records without changing their scope, reference or expiry. Recipe and command input/output schemas are unchanged.
+
+Claude/Codex elicitation uses named choices with refusal selected by default. Only the exact affirmative client answer authorizes; a declined or closed native question leaves the gate pending. Discord uses the same text in the conversation language with scoped approve/revoke buttons. Conversation CLI `/status` shows the text and explicit approve/revoke commands. Native language defaults to the catalog language. Legacy requests keep their compatible fallback until enriched or replaced through the ordinary gate.
+
+Deploy both repositories and reconnect the native MCP process or restart the Discord bridge. Existing open forms do not update in place. Approval still requires the mapped Assignee, current attempt and exact unexpired request; consumption remains single-use. The question is not a content diff: inspect the versioned artifact before approving. No presentation template can publish or authorize on its own.
+
+Focused tests: `test_native_remote_confirmation`, `test_native_human_confirmation`, catalog-question gateway/setup tests, and the catalog's offline `native-remote-publication` scenario (real publisher/gates, simulated UI/GitHub). Actual native-client layout remains a manual adapter check.

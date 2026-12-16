@@ -103,10 +103,17 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
         if skill.is_symlink() or not skill.is_file():
             raise ConversationSetupError(f"catalog command for {role} is missing: {skill}")
     handoffs = value.get("handoffs", {})
-    if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation", "plan_revision", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply", "issue_base_record"}:
+    if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation", "plan_revision", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply", "issue_base_record", "remote_effect_questions", "recipe_journal_recovery", "issue_refinement", "wip_adoption", "ordinary_resume_recipe", "plan_content_preflight"}:
         raise ConversationSetupError(f"invalid catalog handoff mapping in {index}")
     for role, entry in handoffs.items():
-        if role in {"plan_validation", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply"} or (role == "implementation_plan" and
+        if role == 'remote_effect_questions':
+            from .remote_effect_presentation import from_catalog
+            try:
+                from_catalog(project, None)
+            except (ValueError, OSError) as exc:
+                raise ConversationSetupError(f'invalid remote-effect questions: {exc}') from exc
+            continue
+        if role in {"recipe_journal_recovery", "wip_adoption", "plan_content_preflight", "plan_validation", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply"} or (role == "implementation_plan" and
                                          isinstance(entry, dict) and entry.get("kind") == "local-script"):
             if (not isinstance(entry, dict) or set(entry) != {"kind", "path", "protocol"}
                     or entry.get("kind") != "local-script" or type(entry.get("protocol")) is not int

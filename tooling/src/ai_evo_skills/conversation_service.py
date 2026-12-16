@@ -1452,6 +1452,10 @@ class ConversationService:
                           f"({pending['request_id']})." if pending else "")
                 missing_assignees = (" No Assignees in issue-metadata.json: "
                                      "this issue cannot be controlled." if not metadata.get("assignees") else "")
+            if pending and pending['status'] == 'pending' and 'presentation' in pending:
+                from .remote_effect_presentation import present
+                remote = "\n\n" + present(pending, message.language)['text'] + (
+                    f"\n/approve {pending['request_id']} · /revoke {pending['request_id']}")
             conversation_icon = "🟡" if state["active_work"] else "🔵"
             if message.language == "it":
                 summary = (f"Issue #{binding.issue}.\n- {conversation_icon} Conversazione: canale titolare: {state['owner_channel'] or 'nessuno'}; "

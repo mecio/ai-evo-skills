@@ -56,13 +56,15 @@ class HumanInputServer:
         self.send({'id': identity, 'result': result})
         return result
 
-    def ask(self, call_id, request, *, message=None, title=None):
+    def ask(self, call_id, request, *, message=None, title=None, choices=None):
         identity = 'human-' + request['id']
+        field = ('choice' if choices else 'confirm')
+        field_schema = ({'type': 'string', 'enum': choices, 'default': choices[1], 'title': title}
+                        if choices else {'type': 'boolean', 'title': title or 'Adopt this exact WIP?', 'default': False})
         self.send({'id': identity, 'method': 'elicitation/create', 'params': {
             'mode': 'form', 'message': message if message is not None else question_text(request),
-            'requestedSchema': {'type': 'object', 'properties': {
-                'confirm': {'type': 'boolean', 'title': title or 'Adopt this exact WIP?', 'default': False}},
-                'required': ['confirm']}}})
+            'requestedSchema': {'type': 'object', 'properties': {field: field_schema},
+                'required': [field]}}})
         while True:
             message = self.read()
             if message is None: return False
@@ -74,8 +76,8 @@ class HumanInputServer:
                 value = message.get('result', {})
                 return (isinstance(value, dict) and value.get('action') == 'accept'
                         and isinstance(value.get('content'), dict)
-                        and value['content'] == {'confirm': True}
-                        and type(value['content']['confirm']) is bool)
+                        and (value['content'] == {'choice': choices[0]} if choices else
+                             value['content'] == {'confirm': True} and type(value['content']['confirm']) is bool))
             if 'method' in message and 'id' in message:
                 self.error(message['id'], -32000, 'A human question is pending in this adapter')
             # Unrelated/late response IDs cannot authorize the pending request.
@@ -166,10 +168,13 @@ class HumanInputServer:
                 if params['name'] == EFFECT_TOOL:
                     if not self.form_supported:
                         raise ConversationError('This client does not support native form elicitation; no authorization was recorded.')
-                    from .native_remote_confirmation import prepare, resolve, question
+                    from .native_remote_confirmation import prepare, resolve
                     gate, request, developer = prepare(self.workspace, args['issue'], args['request_id'])
-                    accepted = self.ask(identity, {'id': uuid.uuid4().hex},
-                                        message=question(request), title='Authorize this exact remote effect?')
+                    from .remote_effect_presentation import present
+                    presentation = present(request)
+                    accepted = self.ask(identity, {'id': uuid.uuid4().hex}, message=presentation['text'],
+                        title=presentation['question'],
+                        choices=[presentation['approve_label'], presentation['decline_label']] if 'presentation' in request else None)
                     value = resolve(self.workspace, gate, request, developer, accepted=accepted,
                                     adapter=self.adapter, session=self.session, actor=self.actor)
                     result = self.result(identity, value)

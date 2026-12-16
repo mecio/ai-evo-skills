@@ -40,7 +40,13 @@ def confirm(root, request, adapter='claude', mode='accept', supported=True, muta
             value = json.loads(text)
             if value.get('method') == 'elicitation/create' and mutate:
                 mutate()
-            return super().write(text)
+            result = super().write(text)
+            if value.get('method') == 'elicitation/create' and 'choice' in value['params']['requestedSchema']['properties']:
+                choices = value['params']['requestedSchema']['properties']['choice']['enum']
+                for response in self.queue:
+                    if response['id'] == value['id']:
+                        response['result']['content'] = {'choice': choices[0] if mode == 'accept' else choices[1]}
+            return result
     client = NativeClient(mode)
     server = HumanInputServer(root, adapter, client, client)
     server.handle({'id': 1, 'method': 'initialize', 'params': {
@@ -106,4 +112,64 @@ class NativeRemoteConfirmationTest(unittest.TestCase):
             self.assertTrue(client.messages[-1]['result']['isError'])
             call['id']=3;call['params']['arguments']['confirm']=True
             with self.assertRaises(ValueError): server.handle(call)
+            self.assertEqual('pending',gate.status()['status'])
+
+
+def install_template(root, malformed=False):
+    catalog = root/'.ai-evo-prj'
+    (catalog/'skills/config').mkdir(parents=True)
+    (catalog/'skills/config/conversations.yaml').write_text('handoffs:\n  remote_effect_questions: {kind: json-template, path: question.json, protocol: 1}\n')
+    message = {'question':'Publish plan for #${issue}?', 'description':'Update managed section in ${repository}.',
+               'scope':'Only this plan; no implementation.', 'approve_label':'Publish plan', 'decline_label':'Do not publish'}
+    if malformed: message['question'] = '${model_supplied_consent}'
+    path = catalog/'question.json'
+    path.write_text(json.dumps({'schema_version':1,'default_language':'en','effects':{
+        'issue_implementation_plan':{'en':message,'it':message}}}))
+    return path
+
+
+class CatalogRemotePresentationTest(unittest.TestCase):
+    def test_native_named_choices_freeze_legacy_request_and_preserve_scope(self):
+        for adapter in ('claude','codex'):
+            with self.subTest(adapter=adapter), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);gate,request=fixture(root);path=install_template(root)
+                frozen=gate.prepare_question(request['request_id'])
+                path.write_text('{}')  # Editing catalog cannot alter an already presented request.
+                server,client,call=confirm(root,request,adapter)
+                question=next(m['params'] for m in client.messages if m.get('method')=='elicitation/create')
+                self.assertIn('Publish plan for #4?',question['message'])
+                self.assertIn('Only this plan; no implementation.',question['message'])
+                choice=question['requestedSchema']['properties']['choice']
+                self.assertEqual('Do not publish',choice['default'])
+                self.assertEqual(['Publish plan','Do not publish'],choice['enum'])
+                self.assertEqual(frozen['presentation'],gate.status()['presentation'])
+                self.assertEqual(request['request_id'],gate.status()['request_id'])
+                self.assertEqual('approved',gate.status()['status'])
+                args=tuple(request[k] for k in ('request_id','attempt','effect','target','resource_version'))
+                gate.authorize(*args);gate.complete(*args)
+                with self.assertRaises(ConversationError):gate.authorize(*args)
+
+    def test_catalog_decline_and_invalid_template_never_authorize(self):
+        for mode in ('false','decline','eof','foreign','numeric'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);gate,request=fixture(root);install_template(root)
+                confirm(root,request,mode=mode)
+                self.assertEqual('pending',gate.status()['status'])
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);gate,request=fixture(root);install_template(root,malformed=True)
+            with self.assertRaises(ConversationError):gate.prepare_question(request['request_id'])
+            self.assertNotIn('presentation',gate.status())
+
+    def test_new_request_freezes_template_and_changed_presentation_blocks_answer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);gate,request=fixture(root);install_template(root)
+            gate.revoke(request['request_id'],'alice')
+            request=gate.request('attempt-01','issue_implementation_plan',request['target'],'b'*64)
+            self.assertIn('presentation',request)
+            def mutate():
+                state=json.loads(gate.path.read_text())
+                state['presentation']['messages']['en']['description']='Changed question'
+                gate.path.write_text(json.dumps(state))
+            _,client,_=confirm(root,request,mutate=mutate)
+            self.assertTrue(client.messages[-1]['result']['isError'])
             self.assertEqual('pending',gate.status()['status'])

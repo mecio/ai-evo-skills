@@ -113,6 +113,15 @@ The CLI groups operations under `core`, `catalog`, `workspace`, `runtime` and `w
 | [Examples](examples/README.md) | Sample catalogs, recovery, runtime tests and operational runbooks. |
 | [Changelog](CHANGELOG.md) | Unreleased changes and release history. |
 
+## Native AI integration
+
+The core includes a local MCP server, `ai-evo-human-input`, that connects AI clients
+such as Claude and Codex to catalog execution and structured human questions.
+The catalog defines operations and contracts; the core handles interaction in the
+active adapter while preserving validation and authorization gates.
+See the [MCP guide](docs/conversation-channels.md#native-codex-and-claude) for tools,
+configuration, confirmations and reconnecting an existing session after an update.
+
 ## License
 
 Maintained by [Graziano Ugenti](https://github.com/mecio). Copyright 2026 Graziano Ugenti.
@@ -124,22 +133,3 @@ Command authoring: [single-source input schemas](docs/command-inputs.md) for AI 
 Command results: [validated output templates and text compatibility](docs/command-outputs.md).
 
 Command authoring: [AI and script execution contracts](docs/command-execution.md).
-
-Catalog direct commands can register structured, snapshot-bound choices through
-`human-input request` (JSON stdin, no answer argument). The core delivers these
-questions through native Codex/Claude form elicitation, the active Discord thread
-buttons, or the interactive CLI terminal. Answers are bound to request, adapter,
-session and actor, expire after 30 minutes and are invalidated when evidence changes.
-The catalog receives only the recorded selection and rechecks evidence before acting.
-`tests/test_catalog_confirmation.py` covers this generic boundary; WIP confirmation
-keeps its existing specialized protocol.
-
-
-When a recipe pauses for a pending remote-effect gate in native Claude/Codex,
-invoke the configured core MCP tool `confirm_remote_effect(issue, request_id)`.
-The core presents the exact request in that adapter and accepts only the native
-human response. Do not infer consent from chat or require the user to switch to
-conversation CLI/Discord. After `approved`, resume the suspended step through the
-ordinary recipe runtime and checkpoints; the tool itself neither publishes nor
-executes recipes. Expired requests require fresh preparation, changed content a
-fresh confirmation. See [native remote confirmations](docs/conversation-channels.md#remote-effects-in-the-active-native-adapter).

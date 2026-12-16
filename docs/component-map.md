@@ -244,3 +244,9 @@ free-form semantic decisions and never bypasses command/recipe contracts.
 | Need | Core component | Project responsibility |
 | --- | --- | --- |
 | Resume a verified recipe prefix from a conversation | `conversation_service` → mapped `recipe_journal_recovery` inspection → `supervisor_runtime` recovery phases → `conversation_skill_runner` / `recovery.recover_prefix` | Decide eligible recipe/checkpoint, validate lineage and dependencies, bind/reverify new assignment and complete worklog. Core never hardcodes catalog recipe names. |
+
+| Need | Component | Contract |
+| --- | --- | --- |
+| Describe a remote operation clearly | Catalog `handoffs.remote_effect_questions` JSON template | `remote-effect-questions.schema.json`; fixed placeholders, bilingual wording, explicit labels |
+| Freeze and present an exact authorization question | `remote_effect_presentation`, `RemoteEffectGate.prepare_question` | `remote-effect-presentation.schema.json`; immutable wording and mandatory gate coordinates |
+| Deliver the question in the active adapter | Native MCP, Discord gateway, conversation status | Native enum defaults to refusal; scoped Discord approve/revoke buttons; CLI commands. Existing authorization gates remain authoritative. |

@@ -2187,6 +2187,9 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         interaction.data = {"custom_id": "ai-evo:command:!approve " + "a" * 24}
         self.assertEqual("!approve " + "a" * 24, _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
+        interaction.data = {"custom_id": "ai-evo:command:!revoke " + "a" * 24}
+        self.assertEqual("!revoke " + "a" * 24, _decision_interaction_raw(
+            interaction, parent_id="200", bot_user_id="900")["content"])
         interaction.data = {"custom_id": "ai-evo:command:!approve-plan " + "a" * 64}
         self.assertEqual("!approve-plan " + "a" * 64, _decision_interaction_raw(
             interaction, parent_id="200", bot_user_id="900")["content"])
@@ -3703,6 +3706,65 @@ else:
         self.assertIn("owner/repo:refs/heads/issue-42", approval.text)
         self.assertEqual(({"label": "Approva push", "command": "!approve " + pending["request_id"]},),
                          approval.actions)
+
+    def test_cli_status_presents_catalog_remote_question_without_approving(self):
+        from test_native_remote_confirmation import fixture, install_template
+        from ai_evo_skills.conversation_binding import IssueBinding
+        gate,request=fixture(self.root)
+        install_template(self.root)
+        gate.prepare_question(request['request_id'])
+        work=self.root/'.ai-evo-work'
+        service=ConversationService(work,work/'conversations/identities.json',
+                                    ConversationConfig('chat','supervise','codex'),object())
+        binding=IssueBinding(4,work/'issue-4','cli','terminal-4')
+        message=InboundMessage(ChannelRef('cli','terminal-4'),'status-clear','alice@example.test','/status',
+                               datetime.now(timezone.utc).isoformat())
+        response=service.handle(binding,message)[-1]
+        self.assertIn('Publish plan for #4?',response.text)
+        self.assertIn('/approve '+request['request_id'],response.text)
+        self.assertIn('/revoke '+request['request_id'],response.text)
+        self.assertEqual('pending',gate.status()['status'])
+
+    def test_gateway_catalog_effect_question_has_explicit_scoped_choices(self) -> None:
+        from types import SimpleNamespace
+        # Catalog questions also resolve the project/worklog layout during the tick.
+        project = self.root
+        (project / '.ai-evo').mkdir()
+        self.root = project / '.ai-evo-work'
+        self.root.mkdir()
+        (self.root / 'issue-42').mkdir()
+        parent, guild = "22222222222222222", "11111111111111111"
+        issue_root = self.root / "issue-42"
+        (issue_root / "attempt-01").mkdir(exist_ok=True)
+        (issue_root / "issue-metadata.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "repository": "owner/repo", "assignees": ["alice"]}))
+        discord = issue_root / "discord"
+        discord.mkdir(exist_ok=True)
+        (discord / "state.json").write_text(json.dumps({
+            "schema_version": 1, "issue": 42, "thread": {
+                "id": "33333333333333342", "channel_id": parent, "name": "issue-42",
+                "archived": False, "locked": False, "confirmed_at": "2026-11-30T12:00:00Z"}}))
+        pending = RemoteEffectGate(self.root.parent, self.root, 42).request(
+            "attempt-01", "push_branch", "owner/repo:refs/heads/issue-42", "a" * 64,
+            require_explicit=True)
+        from test_native_remote_confirmation import install_template
+        path = install_template(project)
+        template = json.loads(path.read_text())
+        template['effects']['push_branch'] = template['effects']['issue_implementation_plan']
+        path.write_text(json.dumps(template))
+        pending = RemoteEffectGate(project, self.root, 42).prepare_question(pending['request_id'])
+        messages = []
+        bridge = DiscordGatewayBridge(self.root, parent, guild, object(),
+                                      SimpleNamespace(advance_handoff=lambda issue: None))
+        bridge.bot_user_id = "66666666666666666"
+        bridge.sink = SimpleNamespace(send=messages.append)
+        bridge.tick_handoffs()
+        approval = next(message for message in messages if message.kind == "approval_request")
+        self.assertIn("owner/repo:refs/heads/issue-42", approval.text)
+        self.assertIn('Publish plan for #42?', approval.text)
+        self.assertEqual(({'label':'Publish plan','command':'!approve '+pending['request_id']},
+                          {'label':'Do not publish','command':'!revoke '+pending['request_id']}), approval.actions)
+        self.assertEqual('pending',RemoteEffectGate(project,self.root,42).status()['status'])
 
     def test_gateway_parent_creation_uses_separate_cursor_and_skips_old_history(self) -> None:
         parent, guild = "22222222222222222", "11111111111111111"

@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "default_language",
+    "messages",
+    "template_sha256"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "default_language": {
+      "enum": [
+        "it",
+        "en"
+      ]
+    },
+    "messages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "it",
+        "en"
+      ],
+      "properties": {
+        "it": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "question",
+            "description",
+            "scope",
+            "approve_label",
+            "decline_label"
+          ],
+          "properties": {
+            "question": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1500
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1500
+            },
+            "scope": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1500
+            },
+            "approve_label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "decline_label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          }
+        },
+        "en": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "question",
+            "description",
+            "scope",
+            "approve_label",
+            "decline_label"
+          ],
+          "properties": {
+            "question": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1500
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1500
+            },
+            "scope": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1500
+            },
+            "approve_label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "decline_label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          }
+        }
+      }
+    },
+    "template_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

@@ -25,6 +25,22 @@ from progression_fixture import write_progression
 
 
 class ConversationSetupTest(unittest.TestCase):
+    def test_setup_accepts_valid_catalog_question_template_and_rejects_invalid(self):
+        from test_native_remote_confirmation import install_template
+        index=self.project/'.ai-evo-prj/skills/config/conversations.yaml'
+        original=index.read_text()
+        index.unlink()
+        # Preserve the existing setup fixture while installing just the presentation mapping.
+        catalog=self.project/'.ai-evo-prj'
+        temp=self.project/'template-fixture';temp.mkdir()
+        path=install_template(temp)
+        (catalog/'question.json').write_text(path.read_text())
+        index.write_text(original+'handoffs:\n  remote_effect_questions: {kind: json-template, path: question.json, protocol: 1}\n')
+        self.assertEqual('demo-cmd-discuss-github-issue',_catalog_commands(self.project)[0])
+        (catalog/'question.json').write_text('{}')
+        with self.assertRaises((ConversationSetupError, ConversationError)):
+            _catalog_commands(self.project)
+
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

@@ -97,7 +97,7 @@ class RemoteEffectGate:
         value = _read_json(self.path)
         if value is None:
             return None
-        if (set(value) != {"schema_version", "issue", "attempt", "effect", "target", "resource_version",
+        if (set(value) - {"presentation"} != {"schema_version", "issue", "attempt", "effect", "target", "resource_version",
                            "request_id", "status", "created_at", "expires_at", "approved_by", "consumed_at",
                            "revoked_by", "revoked_at"}
                 or type(value["schema_version"]) is not int or value["schema_version"] != 1
@@ -118,6 +118,9 @@ class RemoteEffectGate:
                 or value["revoked_by"] is not None and not isinstance(value["revoked_by"], str)
                 or value["revoked_at"] is not None and not isinstance(value["revoked_at"], str)):
             raise ConversationError("invalid remote confirmation state")
+        if "presentation" in value:
+            from .remote_effect_presentation import validate
+            validate(value["presentation"])
         _date(value["created_at"])
         _date(value["expires_at"])
         if value["consumed_at"] is not None:
@@ -202,10 +205,30 @@ class RemoteEffectGate:
                      "status": "approved" if autopilot_allowed else "pending", "created_at": _stamp(now),
                      "expires_at": _stamp(now + timedelta(minutes=30)), "approved_by": None,
                      "consumed_at": None, "revoked_by": None, "revoked_at": None}
+            if not autopilot_allowed:
+                from .remote_effect_presentation import from_catalog
+                presentation = from_catalog(self.project_root, value)
+                if presentation is not None: value["presentation"] = presentation
             if autopilot_allowed:
                 value["approved_by"] = "autopilot"
             self._save(value)
             return {**value, "status": "autopilot"} if autopilot_allowed else value
+
+    def prepare_question(self, request_id: str) -> dict[str, Any]:
+        """Freeze catalog wording for a legacy pending request without changing its scope."""
+        with self.store.locked():
+            value = self._read()
+            if (value is None or value['request_id'] != request_id or value['status'] != 'pending'
+                    or _date(value['expires_at']) <= _now()):
+                raise ConversationError('no matching unexpired pending remote confirmation')
+            self._check(value['attempt'], value['effect'], value['target'], value['resource_version'])
+            if 'presentation' not in value:
+                from .remote_effect_presentation import from_catalog
+                presentation = from_catalog(self.project_root, value)
+                if presentation is not None:
+                    value['presentation'] = presentation
+                    self._save(value)
+            return value
 
     def pending(self) -> dict[str, Any] | None:
         with self.store.locked():

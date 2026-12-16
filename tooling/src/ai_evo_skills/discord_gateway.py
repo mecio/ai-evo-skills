@@ -52,7 +52,7 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
         return None
     command = custom_id[len("ai-evo:command:"):]
     if not (re.fullmatch(
-            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|approve [0-9a-f]{24}|approve-plan [0-9a-f]{64}|confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}|confirm-wip [0-9a-f]{32} (?:yes|no)|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
+            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|(?:approve|revoke) [0-9a-f]{24}|approve-plan [0-9a-f]{64}|confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}|confirm-wip [0-9a-f]{32} (?:yes|no)|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
             command) or (command in PROJECT_TOOLBAR_COMMANDS or PROJECT_IMPORT_ACTION.fullmatch(command)) and str(channel.id) == project_thread_id
             or (command in ISSUE_TOOLBAR_COMMANDS or re.fullmatch(r"!choose-context [0-9a-f]{32} [1-9][0-9]{0,3}", command)) and str(channel.id) != project_thread_id):
         return None
@@ -565,16 +565,23 @@ class DiscordGatewayBridge:
             if pending and pending["status"] == "pending":
                 key = f"approval:{worklog.issue}:{pending['request_id']}"
                 if key not in self._announced:
-                    self.sink.send(OutboundMessage(
-                        channel, "approval_request",
-                        translate(f"Conferma richiesta per issue #{worklog.issue}, {pending['attempt']}: "
-                        f"{pending['effect']} su {pending['target']} "
-                        f"(versione {pending['resource_version']}). "
-                        f"Riferimento {pending['request_id']}. "
-                        "Un Assignee può rispondere con una conferma esplicita che nomina effetto, issue e tentativo, "
-                        "oppure /approve <riferimento>.", language), key, key,
-                        actions=({"label": "Approva push" if pending["effect"] == "push_branch" else "Approva",
-                                  "command": f"!approve {pending['request_id']}"},)))
+                    if 'presentation' in pending:
+                        from .remote_effect_presentation import present
+                        view = present(pending, language)
+                        self.sink.send(OutboundMessage(channel, "approval_request", view['text'], key, key,
+                            actions=({'label': view['approve_label'], 'command': f"!approve {pending['request_id']}"},
+                                     {'label': view['decline_label'], 'command': f"!revoke {pending['request_id']}"})))
+                    else:
+                        self.sink.send(OutboundMessage(
+                            channel, "approval_request",
+                            translate(f"Conferma richiesta per issue #{worklog.issue}, {pending['attempt']}: "
+                            f"{pending['effect']} su {pending['target']} "
+                            f"(versione {pending['resource_version']}). "
+                            f"Riferimento {pending['request_id']}. "
+                            "Un Assignee può rispondere con una conferma esplicita che nomina effetto, issue e tentativo, "
+                            "oppure /approve <riferimento>.", language), key, key,
+                            actions=({"label": "Approva push" if pending["effect"] == "push_branch" else "Approva",
+                                      "command": f"!approve {pending['request_id']}"},)))
                     self._announced.add(key)
 
     async def _ticker(self) -> None:

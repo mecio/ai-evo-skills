@@ -37,17 +37,13 @@ def prepare(workspace, issue, reference):
     request = gate.pending()
     if request is None or request['request_id'] != reference:
         raise ConversationError('no matching unexpired pending remote confirmation')
-    gate._check(request['attempt'], request['effect'], request['target'], request['resource_version'])
+    request = gate.prepare_question(reference)
     return gate, request, developer
 
 
 def question(request):
-    return (f"Authorize remote effect: {request['effect']}?\n\n"
-            f"Issue #{request['issue']}, {request['attempt']}\n"
-            f"Target: {request['target']}\n"
-            f"Content/resource digest: {request['resource_version']}\n"
-            f"Reference: {request['request_id']}\nExpires: {request['expires_at']}\n\n"
-            'Approval applies only to this version. The recipe remains suspended until resumed through its runtime.')
+    from .remote_effect_presentation import present
+    return present(request)['text']
 
 
 def resolve(workspace, gate, request, developer, *, accepted, adapter, session, actor):
