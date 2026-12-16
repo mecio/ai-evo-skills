@@ -84,6 +84,40 @@ class RecipeInputSchemaTest(unittest.TestCase):
                 result=self.run_cli(root,'runtime','recipe','plan','abc-recipe-flow','--adapter','codex','--input','issue='+value)
                 self.assertNotEqual(0,result.returncode);self.assertEqual(ran,(root/'resolver-ran').exists())
 
+    def test_script_resolver_receives_selected_adapter_and_rejects_disabled_one(self):
+        import re
+        with self.project() as (root,_,path,data):
+            resolver=root/'.ai-evo-prj/skills/catalog/commands/abc-report-workflow/SKILL.md'
+            refs=resolver.parent/'references';refs.mkdir(parents=True)
+            interface={'execution-policy':{'workspace':'read-only','network':'disabled','capabilities':['abc.resolve']},
+                       'inputs':{'issue':{'required':True,'description':'Issue'}},
+                       'input-schema':'references/input.schema.json','output-schema':'references/output.schema.json',
+                       'script-execution':'references/execution.json'}
+            original=cli.VALID_COMMAND.replace('abc-inspect','abc-report-workflow')
+            match=re.search(r'```yaml ai-evo-interface\n(.*?)\n```',original,re.S)
+            resolver.write_text(original[:match.start(1)]+yaml.safe_dump(interface).rstrip()+original[match.end(1):])
+            spec={'capability':'abc.resolve','codecs':{},'arguments':['--adapter',{'context':'adapter'},'--issue',{'input':'issue'}],
+                  'output-template':'references/output.tpl.json','output-markdown':'references/output.md.tpl'}
+            for name,value in [('execution.json',spec),('input.schema.json',{'type':'object','additionalProperties':False,'properties':{'issue':{'type':'string'}},'required':['issue']}),
+                               ('output.schema.json',{'type':'object'}),('output.tpl.json',{'$value':'${{ steps.script.output }}','decode':'json'})]:
+                (refs/name).write_text(json.dumps(value))
+            (refs/'output.md.tpl').write_text('# Resolver\n')
+            helper=root/'.ai-evo-prj/scripts/resolve';helper.parent.mkdir()
+            helper.write_text('#!/usr/bin/env python3\nimport pathlib,json,sys\npathlib.Path("resolver-adapter").write_text(sys.argv[3]); print(json.dumps({"recommended_recipe":"abc-recipe-flow","resolved_inputs":{"target":"main"},"missing_inputs":[]}))\n')
+            helper.chmod(0o755)
+            (root/'.ai-evo-prj/skills/config/execution-capabilities.yaml').write_text(yaml.safe_dump({'version':'1.0','capabilities':{'abc.resolve':{'script':'resolve','operation':'resolve','arguments':True,'workspaces':['read-only']}}}))
+            data['input-resolver']={'uses':'abc-report-workflow','with':{'issue':'${{ inputs.issue }}'}}
+            self.external(path,data,{'issue':{'type':'string','description':'Issue'},'target':{'type':'string','description':'Target'}},['issue','target'])
+            result=self.run_cli(root,'runtime','recipe','plan','abc-recipe-flow','--adapter','codex','--input','issue=1')
+            self.assertEqual(0,result.returncode,result.stderr)
+            self.assertEqual('codex',(root/'resolver-adapter').read_text())
+            (root/'resolver-adapter').unlink()
+            result=self.run_cli(root,'runtime','recipe','plan','abc-recipe-flow','--adapter','unknown','--input','issue=1')
+            self.assertNotEqual(0,result.returncode)
+            self.assertIn('not enabled',result.stderr)
+            self.assertFalse((root/'resolver-adapter').exists())
+
+
 
 class NestedRecipeInputSchemaTest(unittest.TestCase):
     repository=foreach.RecipeForEachTest.repository

@@ -3144,7 +3144,7 @@ def cmd_recipe_recover(args: argparse.Namespace) -> None:
     print(json.dumps(report, ensure_ascii=True, indent=2))
 
 
-def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str]) -> dict[str, str]:
+def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str], *, adapter: str) -> dict[str, str]:
     """Run a deterministic recipe resolver before defaults and required-input checks."""
     assert root.recipe is not None
     from .input_contract import normalize_inputs
@@ -3174,7 +3174,8 @@ def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str
                 elif source[1] in explicit:
                     mapped[name] = explicit[source[1]]
             mapped = resolve_inputs(command.inputs, [f'{key}={value}' for key, value in mapped.items()])
-            arguments, stdin = script_invocation(snapshot(context, command), mapped)
+            arguments, stdin = script_invocation(snapshot(context, command), mapped,
+                context_values={'adapter': adapter, 'note_context': mapped.get('note_context', '')})
         try:
             invocation = subprocess.run(arguments, input=stdin, cwd=context.repo, text=True, capture_output=True, check=False)
         except OSError as exc:
@@ -3245,7 +3246,9 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
     root = context.registry.get(args.name)
     if not root or root.kind != "recipe" or root.internal:
         raise EvoError(f"unknown recipe {args.name}")
-    initial = resolve_recipe_inputs(context, root, explicit_inputs(root.inputs, args.input))
+    if args.adapter not in {target["adapter"] for target in context.config["targets"] if target["enabled"]}:
+        raise EvoError(f"adapter {args.adapter} is not enabled for this project")
+    initial = resolve_recipe_inputs(context, root, explicit_inputs(root.inputs, args.input), adapter=args.adapter)
     plan: list[dict[str, Any]] = []
     progress_weights: dict[str, int] = {}
     deep_steps: dict[str, str] = {}

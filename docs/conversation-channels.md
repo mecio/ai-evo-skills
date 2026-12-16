@@ -512,3 +512,15 @@ commands. When a catalog explicitly declares `output_adapter`, the runner valida
 and forwards its selected value. Execution failures before native artifacts exist
 are retained privately as `runner-failure.json`; Discord receives only the generic
 failure message, never raw subprocess diagnostics.
+
+The catalog's permanent `conversation-entry` scenario runs Discord normalization,
+thread binding, context buttons, `CatalogAgentRunner`, public runtime commands, the
+host supervisor and recipe 02 with actual catalog gates. Only native AI responses
+and Discord REST are fixtures. It proves the old metadata injection fails the same
+positive acceptance test, using a private mutant package, without reverting the
+live core checkout. See the catalog's `docs/local-workflow-tests.md`.
+
+Recipe input resolvers receive the selected enabled adapter as execution context,
+including a catalog-adapter override chosen by the conversation. Context references
+in direct script arguments must never be evaluated without that context. Unknown
+or disabled adapters fail before the resolver script starts.
