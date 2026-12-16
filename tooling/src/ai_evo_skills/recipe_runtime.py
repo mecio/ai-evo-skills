@@ -201,8 +201,8 @@ def instantiate_iteration_step(step: dict[str, Any], loop_id: str, index: int, i
     return instantiated
 
 
-def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = None) -> dict[str, Any]:
-    """Validate an ordered result journal and prepare exactly one next transition."""
+def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = None, *, validate_prefix: bool = False) -> dict[str, Any]:
+    """Validate the journal; optionally stop before preparing its unexecuted suffix."""
     validate_request(request)
     plan, results = request['plan'], request['results']
     if activity_coordinates is None:
@@ -218,6 +218,8 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
         nonlocal cursor
         sid = step['id']
         if cursor >= len(results):
+            if validate_prefix:
+                return {**transition, 'status': 'prefix-validated'}
             if not condition_matches(step, outputs):
                 return {**transition, 'status': 'skipped', 'result': {
                     'step': sid, 'status': 'skipped', 'output': skipped_output(sid),

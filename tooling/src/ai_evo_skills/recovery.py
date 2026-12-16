@@ -6,8 +6,7 @@ import json
 
 from .execution import ExecutionError
 from .recipe_runtime import advance_recipe, validate_request, validate_recipe_snapshot
-from .output_contract import strict_json
-from jsonschema import Draft202012Validator, FormatChecker
+from .output_contract import decode_result
 
 
 def fingerprint(value):
@@ -18,7 +17,7 @@ def fingerprint(value):
 def evidence_template(source, target):
     validate_request(source)
     validate_recipe_snapshot(target)
-    advance_recipe(source)
+    advance_recipe(source, validate_prefix=True)
     checks = []
     for result in source["results"]:
         if result["status"] != "succeeded":
@@ -101,8 +100,7 @@ def recover_prefix(source, target, evidence, *, session_parameter=None):
         contract = new_step["application"].get("output_contract")
         if contract:
             try:
-                value = strict_json(result["output"])
-                Draft202012Validator(contract["schema"], format_checker=FormatChecker()).validate(value)
+                decode_result(result["output"].encode("utf-8"), contract["schema"])
             except Exception as exc:
                 reason = f"saved output no longer satisfies its contract: {exc}"
                 break
@@ -111,8 +109,8 @@ def recover_prefix(source, target, evidence, *, session_parameter=None):
         reused.append({"step": result["step"], "output_sha256": fingerprint(result["output"]),
                        "source_step_sha256": fingerprint(old_step), "target_step_sha256": fingerprint(new_step),
                        "verification": deepcopy(check)})
-    # Detect invalid source suffixes as well; they must never become authority.
-    advance_recipe(source)
+    # Validate all recorded results without preparing the unexecuted source step.
+    advance_recipe(source, validate_prefix=True)
     transition = advance_recipe(candidate)
     return candidate, {"version": "1.0", "source_sha256": fingerprint(source),
                        "target_sha256": fingerprint(target), "reused": reused,

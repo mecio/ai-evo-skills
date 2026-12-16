@@ -27,6 +27,17 @@ class RecoveryTest(unittest.TestCase):
             {"step": "legacy", "status": "succeeded", "output": "passed"},
             {"step": "unit", "status": "failed", "exit_code": 1}]}
 
+    def test_json_looking_text_output_keeps_its_text_contract(self):
+        fixture = self.fixture()
+        with fixture.project() as (root, path, data):
+            plan = fixture.plan(root, path, data)
+            plan['execution']['steps'][0]['application']['output_contract'] = {
+                'format': 'text', 'schema': {'type': 'string', 'x-ai-evo-output-format': 'text'}}
+            source = {'plan': plan, 'results': [{'step': 'detect', 'status': 'succeeded', 'output': '{"items": []}'}]}
+            recovered, report = recover_prefix(source, plan, evidence(source, plan))
+            self.assertEqual(source['results'], recovered['results'])
+            self.assertEqual('legacy', report['next_step'])
+
     def test_array_output_is_revalidated_before_recovery(self):
         fixture = self.fixture()
         with fixture.project() as (root, path, data):
