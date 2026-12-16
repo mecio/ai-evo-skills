@@ -124,8 +124,10 @@ class SupervisorRuntimeTest(unittest.TestCase):
             self.assertEqual(('runtime','command','plan'),arguments[:3])
             self.assertIn(arguments[3],(roles['supervisor_assessment'],roles['supervisor_daily_report']))
             self.assertEqual(adapter,arguments[arguments.index('--adapter')+1])
-            return json.dumps({'uses':arguments[3],'with':kwargs['supplied']})
+            return json.dumps({'uses':arguments[3],'with':kwargs['supplied'],'application':{}})
         def model(step,path,index,timeout):
+            self.assertEqual({'response_language':'it','output_adapter':'discord'}, step['application']['conversation_presentation'])
+            self.assertNotIn('response_language', step['with'])
             if step['uses']==roles['supervisor_assessment']:
                 self.assertEqual('snapshot',json.loads(step['with']['snapshot'])['snapshot_id'])
                 return json.dumps(self.assess({},path))
@@ -137,7 +139,8 @@ class SupervisorRuntimeTest(unittest.TestCase):
             self.completed=False
             step={'uses':skill.name,'skill_path':str(skill.path),'with':self.request,
                 'application':{'working_directory':str(self.root),'execution_policy':policy,'output_contract':{'schema':schema},
-                    'profile':{'profile':'local'},'executor':adapter}}
+                    'profile':{'profile':'local'},'executor':adapter,
+                    'conversation_presentation':{'response_language':'it','output_adapter':'discord'}}}
             directory=self.root/('host-'+adapter)
             with patch('ai_evo_skills.supervisor_runtime.subprocess.run',side_effect=project_run), \
                     patch('ai_evo_skills.conversation_skill_runner._call',side_effect=plan), \

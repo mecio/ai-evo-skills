@@ -2215,12 +2215,12 @@ def cmd_command_execute(args: argparse.Namespace) -> None:
         )
     if coordinator:
         envelope["execution_scope"] = "recipe-coordinator"
-    response_language = step["with"].get("response_language")
+    response_language = application.get("conversation_presentation", {}).get("response_language", step["with"].get("response_language"))
     if response_language in {"en", "it"}:
         name = "English" if response_language == "en" else "Italian"
         envelope["instructions"].append(
             f"Write user-facing response prose in {name}. Preserve structured keys, identifiers, and quoted source text.")
-    output_adapter = step["with"].get("output_adapter")
+    output_adapter = application.get("conversation_presentation", {}).get("output_adapter", step["with"].get("output_adapter"))
     if output_adapter == "discord":
         schema = application.get("output_contract", {}).get("schema", {})
         properties = schema.get("properties", {}) if isinstance(schema, dict) else {}

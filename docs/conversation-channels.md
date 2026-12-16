@@ -504,3 +504,11 @@ After a button selection, Discord offers **Continue** for the exact explicit run
 profile or refinement command. Selecting a context does not start work or authorize
 publication. Manual `context <id>` remains supported; repeat the original command
 once the context is selected. Commands with a refinement reason are shown as text.
+
+
+Conversation language and adapter are core execution-plan metadata, separate from
+catalog inputs. Closed input schemas remain enforced for host, AI and script
+commands. When a catalog explicitly declares `output_adapter`, the runner validates
+and forwards its selected value. Execution failures before native artifacts exist
+are retained privately as `runner-failure.json`; Discord receives only the generic
+failure message, never raw subprocess diagnostics.

@@ -217,3 +217,14 @@ choices and preserves an explicitly requested command. `conversation_service.py`
 checks ownership and pending work; `conversation_context.py` remains responsible
 for eligible worktrees and evidence validation. Discord gateway/sink transport the
 choice buttons and explicit continuation without invoking the AI for selection.
+
+
+## Conversation presentation and catalog contracts
+
+Use `conversation_presentation.attach_presentation` for conversation language and
+output adapter metadata. It writes the validated `application.conversation_presentation`
+execution-plan field. Only properties explicitly declared in the catalog input
+schema are copied into `with`, and the complete inputs are validated again.
+The CLI consumes presentation metadata (falling back to legacy declared inputs);
+the host supervisor propagates it to semantic assessment and daily-report commands.
+Do not inject undeclared presentation fields into command or recipe inputs.

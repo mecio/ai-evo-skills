@@ -3266,8 +3266,10 @@ else:
     assert os.environ['AI_EVO_CATALOG_ADAPTER'] == 'claude'
     assert plan['application']['mode'] == 'delegated'
     assert plan['application']['cli_arguments'] == ['--model', 'gpt-fast', '-c', 'model_reasoning_effort="low"']
-    assert plan['with']['response_language'] == 'it'
-    assert plan['with']['output_adapter'] == 'discord'
+    assert plan['application']['conversation_presentation']['response_language'] == 'it'
+    assert 'response_language' not in plan['with']
+    assert plan['application']['conversation_presentation']['output_adapter'] == 'discord'
+    assert 'output_adapter' not in plan['with']
     assert '--conversation-origin' in sys.argv
     print(json.dumps({'status': 'answered', 'response': 'ok'}))
 """)

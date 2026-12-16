@@ -113,6 +113,14 @@
         "profile"
       ],
       "properties": {
+        "conversation_presentation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "response_language": {"enum": ["en", "it"]},
+            "output_adapter": {"enum": ["cli", "discord"]}
+          }
+        },
         "executor": {
           "type": "string",
           "minLength": 1

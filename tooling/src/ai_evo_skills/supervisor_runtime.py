@@ -160,6 +160,10 @@ def execute_host(context,step,*,artifacts_dir,timeout):
     def ai_command(name,inputs,directory):
         wire={k:v if isinstance(v,str) else json.dumps(v,ensure_ascii=False) for k,v in inputs.items()}
         plan=strict_json(_call(('runtime','command','plan',name,'--adapter',adapter,'--conversation-origin','--inputs-json-stdin'),supplied=wire))
+        from .conversation_presentation import attach_presentation
+        presentation = app.get('conversation_presentation', {})
+        if presentation:
+            attach_presentation(plan, presentation.get('response_language'), presentation.get('output_adapter'))
         directory.mkdir(mode=0o700,parents=True,exist_ok=True);_write_json(directory/'plan.json',plan)
         return strict_json(_execute_step(plan,directory,1,timeout))
     def execution(decision,directory):

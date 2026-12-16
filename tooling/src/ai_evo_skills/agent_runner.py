@@ -262,12 +262,8 @@ class CatalogAgentRunner:
                                 delegated[index + 1] = reasoning
                 application["cli_arguments"] = options
         if response_language is not None or output_adapter is not None:
-            if not isinstance(plan.get("with"), dict):
-                raise ConversationError("conversation command plan lacks inputs")
-            if response_language is not None:
-                plan["with"]["response_language"] = response_language
-            if output_adapter is not None:
-                plan["with"]["output_adapter"] = output_adapter
+            from .conversation_presentation import attach_presentation
+            attach_presentation(plan, response_language, output_adapter)
         if read_only:
             policy = application.get("execution_policy")
             if (not isinstance(policy, dict) or policy.get("workspace") != "read-only"
@@ -320,6 +316,10 @@ class CatalogAgentRunner:
         if on_finish is not None and process.returncode is not None and process.returncode >= 0 and birth is not None:
             on_finish(process.returncode)
         if process.returncode:
+            from .conversation_store import _write_json
+            artifacts.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _write_json(artifacts / "runner-failure.json", {
+                "exit_code": process.returncode, "stderr": stderr[-16000:]})
             recovered = _completed_supervisor_result(execution_root, artifacts, plan, inputs, turn_id)
             if recovered is not None:
                 self._mark_usage_available(adapter)

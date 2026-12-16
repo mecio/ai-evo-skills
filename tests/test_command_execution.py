@@ -220,3 +220,27 @@ class CommandExecutionTest(unittest.TestCase):
                     cmd_command_execute(SimpleNamespace(timeout=30,artifacts_dir=directory,conversation_origin=False))
             self.assertEqual(raw,recover_failed_delivery(directory,schema))
             self.assertEqual(1,record.call_count)
+
+    def test_presentation_metadata_preserves_closed_catalog_input_contract(self):
+        from ai_evo_skills.conversation_presentation import attach_presentation
+        with self.project() as (root, path, _, _):
+            self.prepare(path)
+            plan = self.plan(root)
+            before = copy.deepcopy(plan['with'])
+            attach_presentation(plan, 'it', 'discord')
+            self.assertEqual(before, plan['with'])
+            validate_plan(plan, allow_current=True)
+            self.assertEqual({'response_language':'it','output_adapter':'discord'}, plan['application']['conversation_presentation'])
+            plan['with']['response_language'] = 'it'
+            with self.assertRaisesRegex(ValueError, 'Additional properties'):
+                validate_plan(plan, allow_current=True)
+
+    def test_declared_output_adapter_is_validated_and_propagated(self):
+        from ai_evo_skills.conversation_presentation import attach_presentation
+        contract = {'input_schema': {'type':'object', 'additionalProperties':False,
+                    'properties':{'output_adapter':{'enum':['cli','discord']}}}, 'codecs':{}}
+        plan = {'with':{'output_adapter':'cli'},'application':{'input_contract':contract}}
+        attach_presentation(plan, 'it', 'discord')
+        self.assertEqual({'output_adapter':'discord'}, plan['with'])
+        with self.assertRaises(ValueError):
+            attach_presentation(plan, 'it', 'untrusted')

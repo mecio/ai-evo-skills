@@ -4,6 +4,7 @@ Questo registro conserva i percorsi che hanno prodotto risposte ripetute o decis
 
 | Caso | Sintomo | Controllo automatico |
 | --- | --- | --- |
+| [Metadati conversazione fuori contratto](issue-12986-conversation-input-contract.md) | Run rifiutato per `response_language` non dichiarato | Test mirati presentation/host/runner indicati nel caso |
 | [Richiesta operativa persa](conversation-request-lost.md) | Il supervisor riparte dalla domanda iniziale dopo una richiesta esplicita | `test_service_never_runs_other_issue_or_non_assignee_proposal` in `tests/test_conversation_core.py` |
 | [Scelta stacked non eseguibile](issue-12910-stacked-breakdown.md) | La 03 offre solo `single` o `review` e non registra lo stack | `test_issue_12910_stacked_breakdown_contract` in `specs-enabu/tests/test_conversation_catalog.py` |
 | [Perimetro inventato nella discussione](issue-12910-scope-drift.md) | Compare `OrderResult` benché assente dall'analisi 02 | Lo stesso test di catalogo verifica la mappa; serve ancora una prova end-to-end della risposta del modello |
