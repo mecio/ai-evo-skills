@@ -554,8 +554,12 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                     send(f"/revise-plan {'b' * 64} workspace_mode=current", 13)
                 with self.assertRaisesRegex(ConversationError, "Completa modalità workspace"):
                     send(f"/approve-plan {digest}", 14)
+                menu = send("/run", 15)
+                self.assertEqual(["!run supervised-local", "!run supervised-branch-only", "!run supervised-draft-prs"],
+                                 [action["command"] for action in menu.actions])
+                agent.run.assert_not_called()
                 with self.assertRaisesRegex(ConversationError, "impostazioni mancanti"):
-                    send("/run", 15)
+                    send("/run supervised-local", 16)
                 page = send("/revise-plan choices base_branch 1", 2)
                 self.assertIn("feature/foo", page.text)
                 self.assertEqual("feature/foo", page.actions[1]["label"])

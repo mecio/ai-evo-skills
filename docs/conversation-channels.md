@@ -540,3 +540,11 @@ Choosing an entrypoint is not publication approval. Assignee, channel ownership,
 attempt and pending-question guards continue to apply. A changed checkout or local
 history requires refreshing the question. A supervisor `run-NNN` is distinct from
 a workflow `attempt-NN`; neither label implies the other exists.
+
+
+`!run` without a profile is navigation: it opens Local / Branch only / Draft PR
+before context and plan-completion checks, without starting work or enabling
+autopilot. The explicit profile selection retains those execution checks.
+An `analysis-only` plan report is stage 02 evidence, not an incomplete stage-04
+plan; stage 03 and its catalog gates remain responsible for establishing the plan.
+Ready plans still require workspace mode, base branch and their existing approval.

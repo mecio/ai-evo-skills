@@ -196,6 +196,8 @@ class ConversationService:
             report = report_plan(self.contexts.project, coordinator, issue)
         except ConversationError:
             return False  # No canonical plan yet; the catalog controls earlier stages.
+        if report.get("status") == "analysis-only":
+            return False  # Stage 03 establishes the plan; this is not a stage-04 gate yet.
         markdown = report["markdown"]
         current = revision_current(report)
         return (not _plan_has_field(markdown, "workspace_mode")
@@ -2258,14 +2260,6 @@ class ConversationService:
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               command.argument or "")
         if command and command.name == "run":
-            if self.contexts is not None:
-                selected = self.contexts.bound_issue(binding.issue)
-                if selected is None and command.argument is not None:
-                    return self._context_menu(store, binding, message, developer.developer_id,
-                                              requested_command=message.text)
-                if selected is not None and self._plan_completion_required(
-                        binding.issue, Path(selected["coordinator_root"])):
-                    raise ConversationError("Il piano ha impostazioni mancanti: completa modalità workspace e branch base con /revise-plan prima della 04.")
             if not command.argument:
                 if message.language == "it":
                     text = ("Scegli la modalità di implementazione:\n"
@@ -2284,6 +2278,14 @@ class ConversationService:
                                 for label, profile in zip(labels, profiles))
                 return self._reply(message, "command_result", text,
                                    actions=actions if message.channel.adapter == "discord" else ())
+            if self.contexts is not None:
+                selected = self.contexts.bound_issue(binding.issue)
+                if selected is None and command.argument is not None:
+                    return self._context_menu(store, binding, message, developer.developer_id,
+                                              requested_command=message.text)
+                if selected is not None and self._plan_completion_required(
+                        binding.issue, Path(selected["coordinator_root"])):
+                    raise ConversationError("Il piano ha impostazioni mancanti: completa modalità workspace e branch base con /revise-plan prima della 04.")
             return self._supervise(store, binding, message, developer.developer_id,
                                    command.argument)
         if command and command.name == "resume":
