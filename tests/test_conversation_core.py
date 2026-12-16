@@ -1701,6 +1701,61 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
                 with self.assertRaisesRegex(ConversationError, "invalid supervisor next actions"):
                     service._supervise(self.store, binding, request, "alice", "supervised-local")
 
+    def test_sync_base_is_scoped_to_owner_and_draft_without_ai_or_plan_approval(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import discord_command_text
+        self.assertEqual('sync-base',parse_command(discord_command_text('!sync-base')).name)
+        with self.assertRaises(ConversationError): parse_command('/sync-base main')
+        digest='a'*64
+        for adapter in ('discord','cli','codex','claude'):
+            with self.subTest(adapter=adapter):
+                channel=ChannelRef(adapter,'terminal')
+                # Separate fixture state for each adapter.
+                work=self.root/adapter;work.mkdir();(work/'issue-42').mkdir()
+                store=IssueConversationStore(work,42);store.initialize_owner(channel.channel_key)
+                store.select_plan_revision_value(digest,'base_branch','main')
+                service=ConversationService(work,work/'identities.json',ConversationConfig('chat','supervise','codex'),Mock())
+                service.contexts=Mock(project=self.root)
+                service.contexts.bound_issue.return_value={'coordinator_root':str(self.root),'context_id':'php83'}
+                binding=IssueBinding(42,work/'issue-42',adapter,'terminal')
+                identities=Mock();identities.assignee.return_value=True
+                message=InboundMessage(channel,'sync','alice','/sync-base',NOW.isoformat(),language='it')
+                report={'markdown_sha256':digest,'attempt':1,'plan':{'base_branch':'da definire'}}
+                result={'issue':42,'attempt':1,'base_branch':'main','status':'updated',
+                        'previous_oid':'b'*40,'current_oid':'c'*40,'reason':'','response':'Select the base again'}
+                def send():
+                    return service._handle_authorized(store,binding,message,{'repository':'owner/repo','assignees':['alice']},
+                        identities,SimpleNamespace(developer_id='alice'))
+                with patch('ai_evo_skills.conversation_service.report_plan',return_value=report), \
+                     patch('ai_evo_skills.conversation_plan_validation.sync_plan_base',return_value=result) as sync:
+                    response=send()
+                    self.assertIn('updated',response.text)
+                    self.assertEqual({'issue':42,'attempt':1,'expected_sha256':digest,'base_branch':'main'},sync.call_args.args[2])
+                    self.assertEqual({'base_branch':'main'},store.plan_revision_draft(digest))
+                    self.assertFalse(any('confirm' in a['command'] for a in response.actions))
+                    if adapter=='discord': self.assertEqual('!revise-plan choices base_branch 1',response.actions[0]['command'])
+                    original_draft = store.plan_revision_draft
+                    def changed_draft(value):
+                        before = original_draft(value)
+                        store.select_plan_revision_value(value,'base_branch','another-base')
+                        return before
+                    with patch.object(store,'plan_revision_draft',side_effect=changed_draft):
+                        with self.assertRaisesRegex(ConversationError,'selection changed'):send()
+                    self.assertEqual(1,sync.call_count)
+                    store.select_plan_revision_value(digest,'base_branch','main')
+                    identities.assignee.return_value=False
+                    self.assertEqual('error',send().kind);self.assertEqual(1,sync.call_count)
+                    identities.assignee.return_value=True
+                    store.start_work(channel.channel_key,'alice','busy')
+                    with self.assertRaises(ConversationError):send()
+                    self.assertEqual(1,sync.call_count);store.finish_work('busy')
+                    with store.locked():
+                        state=store._read_control();state['owner_channel']='other';store._save(state)
+                    self.assertEqual('error',send().kind)
+                    self.assertEqual(1,sync.call_count)
+                service.agent.run.assert_not_called()
+
     def test_plan_revision_prepares_base_before_offering_one_confirmation(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -1776,6 +1831,7 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
             send(workspace_pick, "workspace-retry")
             blocked = send(branch_pick, "branch-unpublished")
             self.assertEqual("input_request", blocked.kind)
+            self.assertIn("!sync-base", [action["command"] for action in blocked.actions])
             self.assertIn("Motivo: base-not-published", blocked.text)
             self.assertIn("Il branch base non è pubblicato.", blocked.text)
             self.assertIn("il piano non è stato modificato", blocked.text)

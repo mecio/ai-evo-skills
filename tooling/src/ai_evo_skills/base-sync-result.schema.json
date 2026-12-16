@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "issue",
+    "attempt",
+    "base_branch",
+    "status",
+    "previous_oid",
+    "current_oid",
+    "reason",
+    "response"
+  ],
+  "properties": {
+    "issue": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "base_branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!-)[^\\s\\u0000]+$"
+    },
+    "status": {
+      "enum": [
+        "updated",
+        "unchanged",
+        "blocked"
+      ]
+    },
+    "previous_oid": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+    },
+    "current_oid": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "response": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "x-ai-evo-stop-statuses": [
+    "blocked"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "updated",
+              "unchanged"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "previous_oid": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+          },
+          "current_oid": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+          },
+          "reason": {
+            "const": ""
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "reason": {
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ]
+}

@@ -22,7 +22,7 @@ def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     """Resolve a configured local script in the bound coordinator checkout."""
     if role not in {"plan_validation", "implementation_plan", "plan_revision_choices",
                     "plan_revision_preflight", "plan_revision_base", "plan_revision_apply",
-                    "plan_content_preflight", "wip_adoption", "recipe_journal_recovery"}:
+                    "plan_content_preflight", "wip_adoption", "recipe_journal_recovery", "sync_base"}:
         raise ConversationError("unknown local handoff")
     index = project / ".ai-evo-prj/skills/config/conversations.yaml"
     try:
@@ -256,10 +256,10 @@ def revision_current(report: dict[str, Any]) -> dict[str, str]:
     return current
 
 
-def _call(script: Path, coordinator: Path, arguments: list[str], *, max_output: int = 64 * 1024) -> dict[str, Any]:
+def _call(script: Path, coordinator: Path, arguments: list[str], *, max_output: int = 64 * 1024, timeout: int = 30) -> dict[str, Any]:
     try:
         result = subprocess.run([str(script), *arguments], cwd=coordinator, capture_output=True,
-                                text=True, timeout=30, check=False)
+                                text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ConversationError("local handoff helper could not run") from exc
     if result.returncode:
@@ -338,3 +338,20 @@ def validate_plan(project: Path, coordinator: Path, issue: int, digest: str, act
         raise ConversationError("plan validation changed during verification")
     return {"issue": issue, "attempt": before["attempt"], "plan_sha256": digest,
             "already_approved": status == "approved"}
+
+
+def sync_plan_base(project: Path, coordinator: Path, request: dict) -> dict:
+    from jsonschema import validate, ValidationError
+    script = local_handoff_script(project, coordinator, 'sync_base')
+    value = _call(script, coordinator, ['sync', json.dumps(request)], timeout=120)
+    schema = json.loads(Path(__file__).with_name('base-sync-result.schema.json').read_text())
+    try:
+        validate(value, schema)
+    except ValidationError as exc:
+        raise ConversationError('invalid base sync response') from exc
+    if any(value[key] != request[key] for key in ('issue','attempt','base_branch')):
+        raise ConversationError('base sync response coordinates differ')
+    if (value['status']=='unchanged' and value['current_oid']!=value['previous_oid']
+            or value['status']=='updated' and value['current_oid']==value['previous_oid']):
+        raise ConversationError('base sync response has inconsistent OIDs')
+    return value

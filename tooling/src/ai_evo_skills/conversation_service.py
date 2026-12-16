@@ -1956,6 +1956,48 @@ class ConversationService:
                 raise ConversationError("plan-progress richiede un handoff implementation_plan local-script.")
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               name, kind=kind)
+        if command and command.name == "sync-base":
+            from .conversation_plan_validation import sync_plan_base
+            if self.contexts is None:
+                raise ConversationError('Catalog is not configured')
+            selected = self.contexts.bound_issue(binding.issue)
+            if selected is None:
+                raise ConversationError('Select the issue context before syncing its base')
+            coordinator = Path(selected['coordinator_root'])
+            report = report_plan(self.contexts.project, coordinator, binding.issue)
+            digest = report.get('markdown_sha256', report.get('plan_sha256'))
+            if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+                raise ConversationError('Invalid plan digest')
+            draft = store.plan_revision_draft(digest)
+            branch = draft.get('base_branch', revision_current(report).get('base_branch'))
+            if _plan_is_unset(branch):
+                raise ConversationError('Select a base with /revise-plan before /sync-base')
+            attempt = report.get('attempt')
+            if type(attempt) is not int or attempt < 1:
+                raise ConversationError('Invalid plan attempt')
+            request = {'issue': binding.issue, 'attempt': attempt,
+                       'expected_sha256': digest, 'base_branch': branch}
+            # Hold the conversation lock across the helper; no other turn can start.
+            with store.locked():
+                state = store._read_control()
+                if (state['owner_channel'] != message.channel.channel_key
+                        or state['active_work'] is not None or state['challenge'] is not None):
+                    raise ConversationError('Issue is owned or occupied by another conversation')
+                draft_path = store.state_dir / 'plan-revision-draft.json'
+                live = json.loads(draft_path.read_text()) if draft_path.exists() else {}
+                live_selection = live.get('selected', {}) if live.get('plan_sha256') == digest else {}
+                if live_selection != draft:
+                    raise ConversationError('Base selection changed; reopen the plan before syncing')
+                result = sync_plan_base(self.contexts.project, coordinator, request)
+            prefix = '!' if message.channel.adapter == 'discord' else '/'
+            text = (f"Base `{branch}`: {result['status']}\n"
+                    f"OID: {result['previous_oid'] or '—'} → {result['current_oid'] or '—'}\n"
+                    f"{result['reason']}\n{result['response']}\n"
+                    f"{prefix}revise-plan choices base_branch 1")
+            return self._reply(message, 'input_request' if result['status']=='blocked' else 'command_result', text,
+                actions=({'label': 'Rivedi base' if message.language=='it' else 'Review base',
+                          'command':'!revise-plan choices base_branch 1'},)
+                if message.channel.adapter=='discord' else ())
         if command and command.name == "revise-plan":
             italian = message.language == "it"
             def say(it: str, en: str) -> str:
@@ -2160,7 +2202,8 @@ class ConversationService:
                                                    "The selection remains a draft; the plan has not changed. ")
                                   + say(f"Dopo la correzione usa {prefix}revise-plan choices base_branch 1 e seleziona nuovamente la base per ripetere i controlli.",
                                         f"After correcting the problem, use {prefix}revise-plan choices base_branch 1 and select the base again to repeat the checks."))
-                        actions = ({"label": say("Rivedi base", "Review base"),
+                        actions = ({"label": say("Aggiorna base", "Sync base"), "command": "!sync-base"},
+                                   {"label": say("Rivedi base", "Review base"),
                                     "command": "!revise-plan choices base_branch 1"},
                                    {"label": say("Piano", "Plan"), "command": "!plan-info"})
                         return self._reply(message, "input_request", detail,

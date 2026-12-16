@@ -22,3 +22,9 @@ and availability of confirmation only after a new successful check. Catalog
 scenario `base-revision` exercises actual prepare/record scripts and Git with a
 local bare remote: mismatch blocks, controlled fixture fast-forward allows a
 fresh selection, and canonical plan bytes remain unchanged in both cases.
+
+A blocked base can now offer `!sync-base`, without requiring a terminal on the
+coordinator. This must not approve or replace the plan/base receipt. Core tests
+cover owner/Assignee/active-work rejection and adapter routing; catalog scenario
+`sync-base` exercises actual fast-forward, WIP preservation, locks, stale plans,
+Git conflicts/divergence and replay with local bare remotes only.

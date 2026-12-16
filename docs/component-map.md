@@ -250,3 +250,7 @@ free-form semantic decisions and never bypasses command/recipe contracts.
 | Describe a remote operation clearly | Catalog `handoffs.remote_effect_questions` JSON template | `remote-effect-questions.schema.json`; fixed placeholders, bilingual wording, explicit labels |
 | Freeze and present an exact authorization question | `remote_effect_presentation`, `RemoteEffectGate.prepare_question` | `remote-effect-presentation.schema.json`; immutable wording and mandatory gate coordinates |
 | Deliver the question in the active adapter | Native MCP, Discord gateway, conversation status | Native enum defaults to refusal; scoped Discord approve/revoke buttons; CLI commands. Existing authorization gates remain authoritative. |
+
+| Need | Component | Contract |
+| --- | --- | --- |
+| Fast-forward an explicitly selected base from any conversation adapter | `sync-base` router/help, `sync_plan_base`, catalog `handoffs.sync_base` | Assignee/owner and conversation lock; current draft/digest/attempt; `base-sync-result.schema.json`; catalog implements Git gates and returns structured output |

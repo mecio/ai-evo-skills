@@ -659,3 +659,27 @@ checkout while preserving local changes, then select the base again. A merged
 dependency may already be available on the current trunk: verify its contents
 before choosing a historical dependency branch. Catalog scripts own that semantic
 verification and the explanation; the core does not infer a replacement base.
+
+### Fast-forward the selected base
+
+Use `!sync-base` in the issue thread, or **Sync base** on a blocked base-selection
+reply. Conversation CLI supports `/sync-base`, including one-shot invocation:
+`ai-evo-skills work conversations cli --issue 321 --text '/sync-base'`.
+The command is routed without AI through the catalog's `sync_base` local-script
+mapping. Native clients can also use the catalog's direct command through the
+existing runtime/MCP command executor with explicit issue, attempt, plan digest
+and base inputs.
+
+The core requires the mapped Assignee and owning channel, holds the conversation
+lock, rejects active work/challenges and rechecks the draft selection. The catalog
+owns Git operations and validates the current plan/attempt and selected dependency.
+Its closed output is validated against `base-sync-result.schema.json`; inconsistent
+coordinates or success OIDs fail. No plan approval is inferred. Successful sync
+only offers **Review base**, which repeats the usual base-registration gates.
+
+Catalog implementations must allow fast-forward only, preserve non-conflicting
+local work, reject overwrites/divergence/in-progress Git/active supervisors and
+other checked-out worktrees, and serialize updates. No reset, autostash, rebase,
+checkout or push. Fetch may refresh remote-tracking data even when the update is
+blocked. Existing base receipts remain pinned. Restart the bridge after deploying
+both core and catalog; the old message cannot gain new buttons retroactively.
