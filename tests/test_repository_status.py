@@ -64,8 +64,9 @@ class RepositoryStatusTest(unittest.TestCase):
         checks = {c['id']:c for c in report['checks']}
         self.assertEqual(checks['catalog']['status'], 'ready')
         self.assertFalse(checks['discord-publisher']['required'])
-        self.assertTrue(report['git']['dirty'])
-        self.assertIn('MERGE_HEAD', report['git']['operations'])
+        self.assertNotIn('git', report)
+        self.assertNotIn('workflows', report)
+        self.assertFalse(any('git status' in action for action in report['next_steps']))
         self.assertEqual(before, self.snapshot())
 
     def test_required_provider_missing_and_invalid_manifest(self):
@@ -80,14 +81,20 @@ class RepositoryStatusTest(unittest.TestCase):
         report = json.loads(self.cli('info', '--format', 'json').stdout)
         self.assertEqual(next(c for c in report['checks'] if c['id'] == 'setup-manifest')['status'], 'invalid')
 
-    def test_issue_selection_does_not_start_conversations(self):
+    def test_info_ignores_issue_records_and_rejects_issue_filter(self):
         self.initialize()
-        for number in (42, 43): (self.root/f'.ai-evo-work/issue-{number}').mkdir()
+        before_info = self.cli('info', '--format', 'json')
+        work = self.root/'.ai-evo-work'
+        (work/'issue-42').symlink_to(self.root/'missing-issue')
+        (work/'archive').symlink_to(self.root/'missing-archive')
         before = self.snapshot()
-        result = self.cli('status', '--issue', '42', '--format', 'json')
+        result = self.cli('info', '--format', 'json')
         self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual([w['issue'] for w in report['workflows']], [42])
+        self.assertEqual(before_info.stdout, result.stdout)
+        readable = self.cli('info')
+        self.assertNotIn('Recorded workflows', readable.stdout)
+        self.assertNotIn('issue-42', readable.stdout)
+        self.assertEqual(self.cli('status', '--issue', '42').returncode, 2)
         self.assertEqual(before, self.snapshot())
 
     def test_stale_mcp_registration_and_secret_redaction(self):

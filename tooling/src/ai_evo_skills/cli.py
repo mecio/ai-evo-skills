@@ -3374,9 +3374,7 @@ def cmd_core_launcher_only(_: argparse.Namespace) -> None:
 
 def cmd_repository_status(args: argparse.Namespace) -> None:
     from .repository_status import collect_status, render_status
-    if args.issue is not None and args.issue < 1:
-        raise EvoError("issue must be positive")
-    report = collect_status(Path.cwd(), issue=args.issue)
+    report = collect_status(Path.cwd())
     print(json.dumps(report, ensure_ascii=False, indent=2) if args.format == "json" else render_status(report))
 
 
@@ -3390,10 +3388,9 @@ def parser() -> argparse.ArgumentParser:
     areas = root.add_subparsers(dest="area", required=True)
 
     status = areas.add_parser(
-        "status", aliases=["info"], help="show local repository readiness and recorded workflows",
-        description="Read-only local overview: required and optional setup, Git state and recorded workflows. No network or repairs.",
+        "status", aliases=["info"], help="show local installation and configuration readiness",
+        description="Read-only workspace configuration: installation, required setup and optional integrations. No work history, network or repairs.",
     )
-    status.add_argument("--issue", type=int, help="show one active local issue worklog")
     status.add_argument("--format", choices=("text", "json"), default="text")
     status.set_defaults(func=cmd_repository_status)
 

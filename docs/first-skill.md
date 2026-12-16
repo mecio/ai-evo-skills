@@ -1,7 +1,7 @@
 # From a reusable prompt to your first skill
 
-Returning to an existing repository? Run `.ai-evo/bin/ai-evo-skills status`
-(or `info`) for [local readiness and next steps](repository-status.md).
+Checking workspace installation and configuration? Run `.ai-evo/bin/ai-evo-skills status`
+(or `info`) for [required setup and optional integrations](repository-status.md).
 
 
 For guided installation, catalog selection and optional integrations, run

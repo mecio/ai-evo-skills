@@ -2,19 +2,15 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import tomllib
 
-from .conversation_activity_status import workflow_status
 from .conversation_models import ConversationError
-from .conversation_progress import station_progress
 from .conversation_progression import load_progression
 from .human_confirmation_setup import NAME
 from .setup_sync import load_requirements, _discord_inspect, SetupSyncError
-from .worklog_paths import discover_issue_worklogs, WorklogLayoutError
 
 
 def _git(root, *args):
@@ -38,15 +34,16 @@ def _mcp(project, adapter):
     return isinstance(servers, dict) and servers.get(NAME) == expected
 
 
-def collect_status(start: Path, *, issue: int | None = None):
+def collect_status(start: Path):
     from .cli import load_context
     report = {'schema_version': 1, 'scope': 'local-only', 'repository': None,
-              'git': {}, 'checks': [], 'workflows': [], 'next_steps': []}
+              'checks': [], 'next_steps': []}
 
     def check(name, required, status, detail, action=None):
         report['checks'].append(dict(id=name, required=required, status=status, detail=detail))
-        if status != 'ready' and action and action not in report['next_steps']:
-            report['next_steps'].append(action if required else 'Optional: '+action)
+        suggestion = action if required else 'Optional: '+action if action else None
+        if status != 'ready' and suggestion and suggestion not in report['next_steps']:
+            report['next_steps'].append(suggestion)
 
     result = _git(start, 'rev-parse', '--show-toplevel')
     if result.returncode:
@@ -54,21 +51,6 @@ def collect_status(start: Path, *, issue: int | None = None):
         return report
     project = Path(result.stdout.strip()).resolve()
     report['repository'] = str(project)
-    branch = _git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD')
-    changes = _git(project, 'status', '--porcelain=v1', '-z', '--untracked-files=normal')
-    if changes.returncode:
-        check('git', True, 'invalid', 'Cannot inspect local changes.', 'git status')
-    report['git'] = {'branch': branch.stdout.strip() if branch.returncode == 0 else '(detached HEAD)',
-                     'dirty': bool(changes.stdout) if changes.returncode == 0 else None,
-                     'operations': []}
-    for marker in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'BISECT_LOG'):
-        location = _git(project, 'rev-parse', '--git-path', marker)
-        if location.returncode == 0:
-            path = Path(location.stdout.strip())
-            if (path if path.is_absolute() else project/path).exists():
-                report['git']['operations'].append(marker)
-    if changes.stdout or report['git']['operations']:
-        report['next_steps'].append('git status  # inspect changes / interrupted operations before resuming')
     engine = project/'.ai-evo'
     linked = (engine/'bin/ai-evo-skills').is_file()
     check('core', True, 'ready' if linked else 'missing',
@@ -161,39 +143,17 @@ def collect_status(start: Path, *, issue: int | None = None):
     check('github-cli', False, 'ready' if shutil.which('gh') else 'missing',
           'Executable presence only; authentication not checked. Required by GitHub workflows.',
           'Install GitHub CLI if using GitHub workflows.')
-    if work.is_dir():
-        try:
-            entries = [e for e in discover_issue_worklogs(work) if e.active and (issue is None or e.issue == issue)]
-            for entry in entries:
-                report['workflows'].append({'issue': entry.issue,
-                    'status': workflow_status(work, entry.issue, 'en'),
-                    'progress': station_progress(entry.path, entry.issue, 'en', project=project) if progression else 'Progression unavailable.',
-                    'inspect': f'.ai-evo/bin/ai-evo-skills work conversations cli --issue {entry.issue} --text /status'})
-            if issue and not entries:
-                check('issue', False, 'unknown', f'No active local worklog for issue #{issue}.')
-        except (OSError, ValueError, ConversationError) as exc:
-            check('workflows', False, 'invalid', str(exc))
     return report
 
 
 def render_status(report):
     lines = ['Repository: '+(report['repository'] or 'not found'),
              'Local inspection only: no remote freshness, login or process-liveness checks.']
-    if report['git']:
-        state = report['git']
-        lines += [f"Git: {state['branch']}; local changes: {state['dirty']}"]
-        if state['operations']:
-            lines += ['Interrupted Git operations: '+', '.join(state['operations'])]
     for required, title in ((True, 'Required'), (False, 'Optional / workflow-specific')):
         lines += ['', title+':']
         for item in report['checks']:
             if item['required'] == required:
                 lines += [f"  {item['status'].upper():10} {item['id']}: {item['detail']}"]
-    lines += ['', 'Recorded workflows (shared work area; not necessarily this branch):']
-    for item in report['workflows']:
-        lines += [f"Issue #{item['issue']}", item['status'], item['progress'], '  Inspect: '+item['inspect']]
-    if not report['workflows']:
-        lines += ['  No active local issue records found. This does not prove there is no remote work.']
     lines += ['', 'Next steps:']
-    lines += ['  '+action for action in report['next_steps']] or ['  No local setup action detected. Inspect the relevant issue before resuming.']
+    lines += ['  '+action for action in report['next_steps']] or ['  No local setup action detected.']
     return '\n'.join(lines)
