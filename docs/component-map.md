@@ -10,6 +10,7 @@ Source code, schemas and focused tests remain authoritative.
 
 | Need | Use | Responsibility and boundary |
 |---|---|---|
+| Present a GitHub issue with an import action | `conversation_response_templates.issue_preview_response`, `templates/discord/issue_preview.json.tpl` | Core-owned localized preview and structured action; Discord sink renders the button and gateway routes a scoped click through the existing import authorization checks. |
 | Inspect repository readiness without side effects | [`repository_status.py`](../tooling/src/ai_evo_skills/repository_status.py), root `status` / `info` | Read-only installation and required/optional configuration checks. Reuses validators; never invokes setup or reads issue work records. |
 | Guide installation and optional integration setup | [`setup_wizard.py`](../tooling/src/ai_evo_skills/setup_wizard.py), CLI `core wizard`; [guide](setup-wizard.md) | Reoffers every choice, validates existing configuration and orchestrates existing install/init/setup/publish and connector commands. No persisted skip policy or implicit overwrite. |
 | Finalize native output from any command executor | [`output_contract.py`](../tooling/src/ai_evo_skills/output_contract.py): `prepare_result`, `persist_result`, `finalize_current`; CLI `runtime command finalize` | One validation/compilation/rendering pipeline. Current AI supplies an existing result; no task is re-executed. Recipe journals use compiled results and never reapply transformations. See [guide](command-outputs.md#finalize-current-ai-output). |

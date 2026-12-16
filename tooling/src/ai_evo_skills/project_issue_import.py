@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .conversation_response_templates import issue_preview_response
 from .connector_paths import discord_directory
 from .conversation_identity import IdentityDirectory
 from .conversation_models import ConversationError, InboundMessage, OutboundMessage
@@ -63,9 +64,9 @@ class ProjectIssueImportService:
         self.parent_id = parent_id
         self.client = discord_client
 
-    def _reply(self, message: InboundMessage, body: str) -> OutboundMessage:
+    def _reply(self, message: InboundMessage, body: str, *, actions: tuple[dict, ...] = ()) -> OutboundMessage:
         return OutboundMessage(message.channel, "command_result", redact_text(body),
-                               message.event_id + ":issue-import", message.event_id + ":issue-import")
+                               message.event_id + ":issue-import", message.event_id + ":issue-import", actions=actions)
 
     def handle(self, message: InboundMessage) -> list[OutboundMessage]:
         match = _COMMAND.fullmatch(message.text)
@@ -81,12 +82,9 @@ class ProjectIssueImportService:
         title, body = issue["title"], issue["body"]
         assignees = [item["login"] for item in issue["assignees"]]
         if action == "issue":
-            description = body.strip() or "(empty)"
-            if len(description) > 3000:
-                description = description[:3000] + "…"
-            return [self._reply(message, f"#{number} {title} ({issue['state']})\n"
-                                f"{issue['url']}\nAssignees: {', '.join(assignees) or 'none'}\n\n"
-                                f"{description}\n\nUse !import-issue {number} to create its Discord thread.")]
+            text, actions = issue_preview_response(issue, language=message.language,
+                                                   can_import=developer.role == "developer")
+            return [self._reply(message, text, actions=actions)]
 
         config = load_global_config(discord_directory(self.root) / "config.json")
         if config is None or not config["enabled"] or config["channel_id"] != self.parent_id:

@@ -412,3 +412,20 @@ current actor, session and request. No mandatory extra human command is introduc
 For local workflow acceptance, use the [test output adapter](test-conversation-adapter.md)
 with `work conversations start/run/status/stop/restart --adapter test`. This captures
 structured outbound messages and does not simulate inbound chat or human consent.
+
+
+### Issue preview import button
+
+In the project thread, `!issue N` renders the packaged
+`templates/discord/issue_preview.json.tpl` (Italian/English) and returns a
+structured `OutboundMessage.actions` entry for mapped developers. The Discord
+sink converts that action into the `!import-issue N` button; it never discovers
+commands by parsing the issue description. Text retains the typed-command fallback.
+Observers can preview the issue but are not offered an import action.
+
+The gateway accepts this button only on a bot-authored message in the configured
+project thread under the managed parent. A click re-enters the existing command
+router as the clicking user: identity, repository access, developer role, publisher
+configuration and archived-worklog checks run again. Repeated imports use the
+existing publisher/thread recovery behavior. Previewing alone creates no worklog
+or thread. The template supplies presentation, not authorization.

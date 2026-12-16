@@ -15,7 +15,7 @@ from .conversation_activity_status import completed_recipe_after_release
 from .conversation_skill_catalog import project_skill_names
 from .conversation_store import IssueConversationStore
 from .conversation_store import _private_directory, _read_json, _write_json
-from .discord_channel import (DiscordConversationSink, PROJECT_TOOLBAR_COMMANDS, ISSUE_TOOLBAR_COMMANDS,
+from .discord_channel import (DiscordConversationSink, PROJECT_TOOLBAR_COMMANDS, ISSUE_TOOLBAR_COMMANDS, PROJECT_IMPORT_ACTION,
                               discord_command_text, is_user_message, normalize_discord_message)
 from .discord_client import DiscordClientError, DiscordRestClient
 from .discord_publisher import PublisherError, StateError, load_state
@@ -53,7 +53,7 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
     command = custom_id[len("ai-evo:command:"):]
     if not (re.fullmatch(
             r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|approve [0-9a-f]{24}|approve-plan [0-9a-f]{64}|confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}|confirm-wip [0-9a-f]{32} (?:yes|no)|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
-            command) or command in PROJECT_TOOLBAR_COMMANDS and str(channel.id) == project_thread_id
+            command) or (command in PROJECT_TOOLBAR_COMMANDS or PROJECT_IMPORT_ACTION.fullmatch(command)) and str(channel.id) == project_thread_id
             or command in ISSUE_TOOLBAR_COMMANDS and str(channel.id) != project_thread_id):
         return None
     return {"_interaction": True,

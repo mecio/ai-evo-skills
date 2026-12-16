@@ -14,6 +14,7 @@ from .conversation_help import COMMAND_HELP
 _COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "clarify", "discuss-choice", "confirm-wip", "confirm-catalog"))
 _COMMAND = re.compile(rf"^!\s*({_COMMAND_NAMES})(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
+PROJECT_IMPORT_ACTION = re.compile(r"!import-issue [1-9][0-9]{0,17}\Z")
 PROJECT_TOOLBAR_COMMANDS = frozenset({
     "!issues", "!overview", "!usage", "!switch-ai-core", "!switch-ai-catalog", "!switch-ai-core codex", "!switch-ai-core claude", "!switch-ai-catalog codex", "!switch-ai-catalog claude", "!context", "!skill recipe", "!skill cmd",
     "!status", "!new-issue", "!help", "!language it", "!language en",
@@ -143,6 +144,7 @@ class DiscordConversationSink:
                                 or re.fullmatch(r"!confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}", command)
                                 or re.fullmatch(r"!confirm-wip [0-9a-f]{32} (?:yes|no)", command)
                                 or re.fullmatch(r"!run supervised-(?:local|branch-only|draft-prs)", command)
+                                or PROJECT_IMPORT_ACTION.fullmatch(command)
                                 or command in PROJECT_TOOLBAR_COMMANDS or command in ISSUE_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")
                 buttons.append({"type": 2, "style": 2 if command.startswith("!discuss-choice") else 1,

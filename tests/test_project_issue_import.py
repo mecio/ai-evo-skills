@@ -102,3 +102,69 @@ class ProjectIssueImportTest(unittest.TestCase):
             with self.assertRaisesRegex(ConversationError, "archived"):
                 self.service.handle(self.message(1, "/import-issue 51"))
         self.assertFalse((self.root / "issue-51").exists())
+
+    def test_preview_template_button_routes_to_existing_import_and_revalidates_identity(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import DiscordConversationSink, discord_command_text
+        from ai_evo_skills.discord_gateway import _decision_interaction_raw
+        self.issue['body'] = 'Description ${number} with !import-issue 999 and "quotes".'
+        with patch('ai_evo_skills.project_issue_import._github_issue', return_value=self.issue):
+            preview = self.service.handle(replace(self.message(1, '/issue 51'), language='it'))[0]
+        self.assertIn('Assegnatari:', preview.text)
+        self.assertIn('${number}', preview.text)
+        self.assertEqual(preview.actions, ({'label': '!import-issue 51', 'command': '!import-issue 51'},))
+        self.assertFalse((self.root/'issue-51').exists())
+        client = Mock()
+        client.find_message.return_value = None
+        client.send_message.return_value = '500'
+        DiscordConversationSink(client).send(preview)
+        button = client.send_message.call_args.kwargs['components'][0]['components'][0]
+        self.assertEqual(button['custom_id'], 'ai-evo:command:!import-issue 51')
+        channel_id = preview.channel.conversation_id
+        interaction = SimpleNamespace(
+            data={'custom_id': button['custom_id']},
+            message=SimpleNamespace(author=SimpleNamespace(id='bot')),
+            channel=SimpleNamespace(id=channel_id, parent_id=self.parent),
+            guild=SimpleNamespace(id=preview.channel.workspace_id), id='click-1',
+            user=SimpleNamespace(id='user-1', bot=False),
+            created_at=SimpleNamespace(isoformat=lambda: '2026-12-03T12:00:00+00:00'))
+        def raw():
+            return _decision_interaction_raw(interaction, parent_id=self.parent,
+                                             bot_user_id='bot', project_thread_id=channel_id)
+        command = raw()['content']
+        with patch('ai_evo_skills.project_issue_import._github_issue', return_value=self.issue):
+            reply = self.service.handle(self.message(2, discord_command_text(command)))[0]
+        self.assertIn('linked to Discord thread', reply.text)
+        interaction.channel.id = 'other-thread'
+        self.assertIsNone(raw())
+        interaction.channel.id = channel_id
+        interaction.message.author.id = 'foreign-bot'
+        self.assertIsNone(raw())
+        interaction.message.author.id = 'bot'
+        for invalid in ('!import-issue 0', '!import-issue -1', '!import-issue 51 extra', '!import-issue 51\n', '!import-issue 9999999999999999999'):
+            interaction.data['custom_id'] = 'ai-evo:command:'+invalid
+            self.assertIsNone(raw(), invalid)
+
+        identities = self.root/'identities.json'
+        value = json.loads(identities.read_text())
+        value['identities'][0]['role'] = 'observer'
+        _write_json(identities, value)
+        with patch('ai_evo_skills.project_issue_import._github_issue', return_value=self.issue) as lookup:
+            with self.assertRaisesRegex(ConversationError, 'mapped developer'):
+                self.service.handle(self.message(3, '/import-issue 51'))
+            lookup.assert_not_called()
+            observer = self.service.handle(self.message(4, '/issue 51'))[0]
+        self.assertEqual(observer.actions, ())
+        self.assertNotIn('Use !import-issue', observer.text)
+
+    def test_discord_sink_rejects_malformed_import_action(self):
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import DiscordConversationSink
+        sink = DiscordConversationSink(Mock())
+        for command in ('!import-issue 0', '!import-issue 51\n', '!import-issue 51; echo x'):
+            reply = self.service._reply(self.message(1, '/issue 51'), 'preview',
+                                        actions=({'label': 'Import', 'command': command},))
+            with self.assertRaisesRegex(ConversationError, 'invalid Discord decision action'):
+                sink.send(reply)
+        sink.client.send_message.assert_not_called()

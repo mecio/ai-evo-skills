@@ -21,3 +21,26 @@ def discord_response_templates(properties: dict) -> list[str]:
         f"Template for {field}:\n{root.joinpath(filename).read_text(encoding='utf-8')}"
         for field, filename in _TEMPLATES.items() if field in properties
     ]
+
+
+def issue_preview_response(issue: dict, *, language: str, can_import: bool) -> tuple[str, tuple[dict, ...]]:
+    """Render trusted template structure; issue text never becomes an action."""
+    import json
+    from string import Template
+    from .conversation_models import ConversationError
+
+    number = issue.get("number")
+    if type(number) is not int or not 1 <= number <= 999999999999999999:
+        raise ConversationError("invalid issue preview number")
+    path = files("ai_evo_skills").joinpath("templates", "discord", "issue_preview.json.tpl")
+    template = json.loads(path.read_text(encoding="utf-8"))[language]
+    description = issue["body"].strip() or template["empty"]
+    if len(description) > 3000:
+        description = description[:3000] + "…"
+    values = {"number": str(number), "title": issue["title"], "state": issue["state"],
+              "url": issue["url"], "description": description,
+              "assignees": ", ".join(item["login"] for item in issue["assignees"]) or template["unassigned"]}
+    values["instruction"] = Template(template["instruction"]).substitute(number=number) if can_import else template["observer_instruction"]
+    actions = ({key: Template(value).substitute(number=number)
+                for key, value in template["action"].items()},) if can_import else ()
+    return Template(template["text"]).substitute(values), actions
