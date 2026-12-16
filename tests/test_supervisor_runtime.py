@@ -154,3 +154,17 @@ class SupervisorRuntimeTest(unittest.TestCase):
             data.update(code='output-delivery-failed',exit_code=1);diagnostic.write_text(json.dumps(data))
             self.assertEqual(result['value'],recover_failed_delivery(directory,schema))
         self.assertEqual(2,self.executions);self.assertEqual(4,self.assessments);self.assertEqual(2,self.daily_calls)
+
+    def test_project_start_question_finishes_without_semantic_assessment(self):
+        def project(operation, value):
+            self.assertEqual('start', operation)
+            return {'context':{'assignment_id':'run-001'},'max_transitions':4,
+                    'result':{'status':'handoff-required','reason':'Choose an entrypoint'}}
+        loop=SupervisorLoop(self.root/'initial',self.request,'claude',project,self.assess,self.execute,
+                            lambda *args:None,self.daily)
+        result=loop.run()
+        self.assertEqual('handoff-required',result['status'])
+        self.assertEqual(result,loop.run())
+        self.assertEqual(0,self.assessments)
+        self.assertEqual(0,self.executions)
+        self.assertEqual(0,self.daily_calls)

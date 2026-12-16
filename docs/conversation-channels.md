@@ -524,3 +524,19 @@ Recipe input resolvers receive the selected enabled adapter as execution context
 including a catalog-adapter override chosen by the conversation. Context references
 in direct script arguments must never be evaluated without that context. Unknown
 or disabled adapters fail before the resolver script starts.
+
+
+### Structured workflow entry choices
+
+A catalog may return a deterministic initial question from its host lifecycle
+`start` result. The host persists this result and skips semantic AI assessment.
+A `decision_request.resolution` of kind `workflow-entry` binds the three option IDs
+`analyze`, `refine`, and `adopt` to a released `assignment_id` and evidence fingerprint.
+The core forwards the selected option as the typed `workflow_entry` command input;
+it does not turn it into free-form developer instructions or choose a recipe name.
+The catalog owns recipe mapping, fresh-evidence checks, consumption and policy.
+
+Choosing an entrypoint is not publication approval. Assignee, channel ownership,
+attempt and pending-question guards continue to apply. A changed checkout or local
+history requires refreshing the question. A supervisor `run-NNN` is distinct from
+a workflow `attempt-NN`; neither label implies the other exists.

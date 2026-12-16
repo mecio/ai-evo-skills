@@ -228,3 +228,10 @@ schema are copied into `with`, and the complete inputs are validated again.
 The CLI consumes presentation metadata (falling back to legacy declared inputs);
 the host supervisor propagates it to semantic assessment and daily-report commands.
 Do not inject undeclared presentation fields into command or recipe inputs.
+
+
+For deterministic initial workflow questions, `SupervisorLoop` accepts the catalog
+lifecycle's optional `start.result`. `ConversationService` validates the structured
+`workflow-entry` resolution and transports the choice as input, leaving recipe
+selection and receipt validation to the project catalog. This is separate from
+free-form semantic decisions and never bypasses command/recipe contracts.

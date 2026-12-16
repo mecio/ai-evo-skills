@@ -61,7 +61,11 @@ class SupervisorLoop:
             value=self.project('start',{'request':s['request'],'runtime_id':s['runtime_id']})
             if (not isinstance(value.get('context'),dict) or type(value.get('max_transitions')) is not int
                     or not 1<=value['max_transitions']<=1000):raise ValueError('invalid project supervisor start')
-            self.move('inspect',context=value['context'],limit=value['max_transitions'])
+            if 'result' in value:
+                if not isinstance(value['result'], dict):raise ValueError('invalid project start result')
+                self.move('done',context=value['context'],limit=value['max_transitions'],result=value['result'])
+            else:
+                self.move('inspect',context=value['context'],limit=value['max_transitions'])
         elif phase=='inspect':
             if s['index']>=s['limit']:
                 self.move('done',result=self.close_error('transition-limit-reached'));return

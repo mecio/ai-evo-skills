@@ -1814,6 +1814,14 @@ class ConversationService:
             option = next((item for item in request["options"] if item["id"] == option_id), None)
             if option is None:
                 return self._reply(message, "error", "Opzione non valida per la domanda corrente.")
+            resolution = request.get("resolution")
+            if resolution is not None:
+                if resolution.get("kind") != "workflow-entry":
+                    raise ConversationError("Unsupported structured choice resolution")
+                return self._supervise(store, binding, message, developer.developer_id,
+                                       notice["profile"], workflow_entry={
+                                           "assignment_id": resolution["assignment_id"],
+                                           "fingerprint": resolution["fingerprint"], "option": option_id})
             instructions = json.dumps({
                 "pending_question": request["question"], "selected_option": option,
                 "authenticated_developer_id": developer.developer_id,
@@ -2716,6 +2724,7 @@ class ConversationService:
                    overrides: dict[str, str] | None = None,
                    requested_action: str | None = None,
                    developer_instructions: str | None = None,
+                   workflow_entry: dict[str, str] | None = None,
                    _continued_segments: int = 0) -> OutboundMessage:
         if self.contexts is not None:
             selected = self.contexts.bound_issue(binding.issue)
@@ -2735,6 +2744,8 @@ class ConversationService:
                     raise ConversationError("Choose supervised-draft-prs or supervised-branch-only to activate autopilot.")
         inputs = {"issue": str(binding.issue), "profile": profile,
                   "response_language": message.language}
+        if workflow_entry is not None:
+            inputs["workflow_entry"] = json.dumps(workflow_entry, ensure_ascii=False)
         if developer_instructions is not None:
             inputs["developer_instructions"] = developer_instructions
         if overrides:
@@ -2808,7 +2819,7 @@ class ConversationService:
         decision = value.get("decision_request")
         if decision is not None:
             if (status != "handoff-required" or not isinstance(decision, dict)
-                    or set(decision) != {"question", "options"}
+                    or set(decision) not in ({"question", "options"}, {"question", "options", "resolution"})
                     or not isinstance(decision["question"], str)
                     or not 1 <= len(decision["question"]) <= 1000
                     or not isinstance(decision["options"], list)
@@ -2825,6 +2836,17 @@ class ConversationService:
                         or not 1 <= len(option["description"]) <= 300):
                     raise ConversationError("invalid supervisor decision option")
                 ids.add(option["id"])
+            resolution = decision.get("resolution")
+            if resolution is not None and (
+                    not isinstance(resolution, dict)
+                    or set(resolution) != {"kind", "assignment_id", "fingerprint"}
+                    or resolution.get("kind") != "workflow-entry"
+                    or not isinstance(resolution.get("assignment_id"), str)
+                    or not re.fullmatch(r"run-[0-9]{3,}", resolution["assignment_id"])
+                    or not isinstance(resolution.get("fingerprint"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", resolution["fingerprint"])
+                    or ids != {"analyze", "refine", "adopt"}):
+                raise ConversationError("Invalid workflow entry resolution")
             decision = {**decision, "id": uuid.uuid4().hex[:16]}
         if decision is not None and any(option["id"] == "adopt-wip" for option in decision["options"]):
             # A structured project request selects the human confirmation flow;
