@@ -239,3 +239,8 @@ free-form semantic decisions and never bypasses command/recipe contracts.
 | Need | Component | Contract |
 | --- | --- | --- |
 | Confirm a pending remote effect inside Claude/Codex | `native_remote_confirmation` + `human_confirmation_mcp.confirm_remote_effect` | Existing gate request, native human response, mapped Assignee, atomic snapshot comparison; no recipe execution or model-supplied consent. |
+
+
+| Need | Core component | Project responsibility |
+| --- | --- | --- |
+| Resume a verified recipe prefix from a conversation | `conversation_service` → mapped `recipe_journal_recovery` inspection → `supervisor_runtime` recovery phases → `conversation_skill_runner` / `recovery.recover_prefix` | Decide eligible recipe/checkpoint, validate lineage and dependencies, bind/reverify new assignment and complete worklog. Core never hardcodes catalog recipe names. |

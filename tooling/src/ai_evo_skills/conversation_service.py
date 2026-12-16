@@ -2298,6 +2298,25 @@ class ConversationService:
                 return self._reply(message, "error", "La richiesta di stop richiede recovery prima di /resume.")
             if store.get_pending() is not None:
                 return self._reply(message, "error", "Rispondi alla domanda pendente prima di /resume.")
+            if self.contexts is not None:
+                selected = self.contexts.bound_issue(binding.issue)
+                if selected is not None:
+                    from .conversation_plan_validation import local_handoff_script, _call
+                    try:
+                        script = local_handoff_script(self.contexts.project, Path(selected['coordinator_root']), 'recipe_journal_recovery')
+                    except ConversationError as exc:
+                        if str(exc) != 'project handoff is not configured: recipe_journal_recovery':
+                            raise
+                    else:
+                        recovery = _call(script, Path(selected['coordinator_root']), ['inspect', '--issue', str(binding.issue)])
+                        if recovery.get('status') == 'ready':
+                            if recovery.get('issue') != binding.issue or recovery.get('profile') not in {
+                                    'supervised-local', 'supervised-branch-only', 'supervised-draft-prs'}:
+                                raise ConversationError('invalid project journal recovery response')
+                            return self._supervise(store, binding, message, developer.developer_id,
+                                recovery['profile'], requested_action='resume-recipe-journal')
+                        if recovery.get('status') != 'not-applicable':
+                            raise ConversationError(recovery.get('reason') or 'journal recovery is blocked')
             try:
                 profile = self._resumable_supervisor_profile(store)
             except ConversationError:

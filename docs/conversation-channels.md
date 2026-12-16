@@ -582,3 +582,28 @@ Git repositories, simulating only the native client protocol. They cover both
 adapters, stale/changed/expired requests, changed identity/Assignee/attempt,
 rejection, missing capability, foreign responses and single consumption. A live
 Claude/Codex UI check is still required on the user's client version.
+
+
+### Recover a verified local recipe journal with `!resume`
+
+A project may map `handoffs.recipe_journal_recovery` to a local inspection script
+(protocol 1). On resume, the core queries it only after the existing conversation
+identity, ownership, active-turn and pending-question gates. `ready` identifies
+an issue/profile, not an authorization to skip checks. The supervisor receives
+`requested_action=resume-recipe-journal` and the catalog must bind the verified
+source to a new assignment, return a structured recovery descriptor, and recheck
+it before execution and again after planning.
+
+The host recompiles the same recipe with its original inputs. `recover_prefix`
+requires identical resolved successful steps, valid output contracts and verified
+dependency fingerprints. Validation of the old recorded prefix does not validate
+the pending step against its obsolete input schema; the new plan must validate
+that step. The entire expected prefix must be reusable, otherwise stop, never
+rerun its AI. The remaining steps must be direct commands with network disabled.
+Keep original plan/results immutable and write recovery evidence in the new run.
+No automatic publication or new workflow attempt is implied.
+
+The Enabu catalog currently enables only its local 03 at the checkpoint following
+breakdown. Other project workflows retain their existing resume guards. A crash
+inside recovered execution is preserved for reconciliation rather than blind
+retry. Update both repositories and restart an already-running bridge.

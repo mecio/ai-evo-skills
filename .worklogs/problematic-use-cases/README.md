@@ -41,3 +41,7 @@ python3 -m unittest tests.test_issue_implementation_plan_publication.Implementat
 - [Native remote-effect confirmation](issue-13016-native-remote-confirmation.md):
   a Claude publication required switching to conversation CLI; native MCP now
   transports the real pending gate (`test_native_remote_confirmation`).
+
+- [Local recipe journal resume](issue-12986-local-recipe-journal-resume.md):
+  completed breakdown followed by an obsolete recorder input schema; recover only
+  the exact verified prefix, with real Discord/catalog scenario `resume-local-breakdown`.

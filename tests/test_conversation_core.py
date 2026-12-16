@@ -320,6 +320,9 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
     def test_resume_accepts_verified_released_preparation_retry(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock
+        mapping = self.root / '.ai-evo-prj/skills/config/conversations.yaml'
+        mapping.parent.mkdir(parents=True)
+        mapping.write_text('handoffs: {}\n')
 
         run_root = self.root / "issue-42/supervisor/runs/run-005"
         run_root.mkdir(parents=True)

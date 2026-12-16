@@ -133,7 +133,7 @@ def _record_analysis_transition(transition: dict[str, Any], timeout: float) -> s
 
 
 def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
-                            directory: Path, timeout: float) -> str:
+                            directory: Path, timeout: float, *, recovery=None, verify_recovery=None) -> str:
     """Advance a selected recipe in the host process, outside an AI tool sandbox."""
     arguments = ("runtime", "recipe", "plan", name, "--adapter", adapter,
                  "--conversation-origin")
@@ -141,7 +141,31 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
     plan = json.loads(_call(arguments))
     _write_json(directory / "plan.json", plan)
     results: list[dict[str, Any]] = []
-    for index in range(1, 1001):
+    if recovery is not None:
+        from .recovery import evidence_template, recover_prefix
+        source = recovery['source']
+        evidence = evidence_template(source, plan)
+        for check in evidence['checks']:
+            check.update(valid=True, reason='Project verified worklog checkpoints, source journal and unchanged dependencies',
+                         source_dependencies=recovery['dependencies'], current_dependencies=recovery['dependencies'])
+        state, report = recover_prefix(source, plan, evidence)
+        if ([entry['step'] for entry in state['results']] != recovery['expected_steps']
+                or report['next_step'] != recovery['next_step']):
+            raise RuntimeError('journal recovery cannot reuse the exact verified prefix: '+report['stop_reason'])
+        from .cli import catalog_skill_role, validated_context
+        worklog_command = catalog_skill_role(validated_context(), 'save_worklog_output')
+        pending = plan['execution']['steps'][len(state['results']):]
+        if not pending or any('for_each' in step or (
+                'script_execution' not in step.get('application', {}) and step.get('uses') != worklog_command)
+                or step['application']['execution_policy']['network'] != 'disabled' for step in pending):
+            raise RuntimeError('journal recovery suffix must contain only direct offline commands or host worklog checkpoints')
+        # Never retry AI or silently accept a shorter prefix.
+        if verify_recovery is None or verify_recovery().get('ready') is not True:
+            raise RuntimeError('project must reverify recovery dependencies before execution')
+        results = state['results']
+        _write_json(directory / 'recovery.json', report)
+        _write_json(directory / 'results.json', {'results': results})
+    for index in range(len(results) + 1, 1001):
         transition = json.loads(_call(("runtime", "recipe", "advance"),
                                       supplied={"plan": plan, "results": results}))
         if transition["status"] == "complete":

@@ -61,11 +61,24 @@ class SupervisorLoop:
             value=self.project('start',{'request':s['request'],'runtime_id':s['runtime_id']})
             if (not isinstance(value.get('context'),dict) or type(value.get('max_transitions')) is not int
                     or not 1<=value['max_transitions']<=1000):raise ValueError('invalid project supervisor start')
-            if 'result' in value:
+            if 'recovery' in value:
+                self.move('resume', context=value['context'], limit=value['max_transitions'], recovery=value['recovery'], recipe_inflight=False)
+            elif 'result' in value:
                 if not isinstance(value['result'], dict):raise ValueError('invalid project start result')
                 self.move('done',context=value['context'],limit=value['max_transitions'],result=value['result'])
             else:
                 self.move('inspect',context=value['context'],limit=value['max_transitions'])
+        elif phase=='resume':
+            if s.get('recipe_inflight'):
+                raise RuntimeError('journal recovery was interrupted; preserve recovered artifacts for reconciliation')
+            checked = self.project('resume-verify', self.payload(recovery=s['recovery']))
+            if checked.get('ready') is not True: raise ValueError('recovery evidence no longer valid')
+            self.move('resume', recipe_inflight=True)
+            execution = self.execute(s['recovery'], self.directory/'host-recipe-000')
+            self.move('resume-outcome', execution=execution)
+        elif phase=='resume-outcome':
+            result = self.project('resume-outcome', self.payload(recovery=s['recovery'], execution=s['execution']))
+            self.move('done', result=result)
         elif phase=='inspect':
             if s['index']>=s['limit']:
                 self.move('done',result=self.close_error('transition-limit-reached'));return
@@ -175,7 +188,9 @@ def execute_host(context,step,*,artifacts_dir,timeout):
         if target is None or target.kind!='recipe':raise ValueError('decision names an unknown recipe')
         directory.mkdir(mode=0o700,parents=True,exist_ok=True)
         _write_json(directory/'decision.json',decision)
-        raw=execute_resolved_recipe(decision['recipe'],adapter,decision['inputs'],directory,timeout)
+        raw=execute_resolved_recipe(decision['recipe'],adapter,decision['inputs'],directory,timeout,
+                                    **({'recovery': decision['recovery'], 'verify_recovery': lambda: project('resume-verify', loop.payload(recovery=decision))}
+                                       if 'recovery' in decision else {}))
         try:output=strict_json(raw)
         except ValueError:output=raw
         status='paused' if isinstance(output,dict) and output.get('status')=='paused' else 'complete'
