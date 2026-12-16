@@ -40,6 +40,23 @@ EOF
     esac
 }
 
+if [[ $# -eq 0 ]]; then
+    cat <<'EOF'
+AI Evo Skills — where to start
+  status / info    show repository readiness, missing setup and recorded workflows
+  core wizard      guide installation and optional configuration
+  --help           list all command areas
+
+Try: .ai-evo/bin/ai-evo-skills status
+EOF
+    exit 0
+fi
+
+if [[ ( "${1:-}" == status || "${1:-}" == info ) && ! -x "${skills_root}/.venv/bin/ai-evo-skills" ]]; then
+    echo "Core environment missing. Run: ${skills_root}/bin/ai-evo-skills core wizard" >&2
+    exit 1
+fi
+
 if [[ "${1:-}" == core ]]; then
     case "${2:-}" in
         wizard)

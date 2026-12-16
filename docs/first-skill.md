@@ -1,5 +1,9 @@
 # From a reusable prompt to your first skill
 
+Returning to an existing repository? Run `.ai-evo/bin/ai-evo-skills status`
+(or `info`) for [local readiness and next steps](repository-status.md).
+
+
 For guided installation, catalog selection and optional integrations, run
 `bin/ai-evo-skills core wizard`. See the [setup wizard guide](setup-wizard.md);
 rerun it at any time to configure previously skipped options.

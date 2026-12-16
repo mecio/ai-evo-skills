@@ -3372,6 +3372,14 @@ def cmd_core_launcher_only(_: argparse.Namespace) -> None:
     raise EvoError("core install, core update and core wizard must be invoked through .ai-evo/bin/ai-evo-skills")
 
 
+def cmd_repository_status(args: argparse.Namespace) -> None:
+    from .repository_status import collect_status, render_status
+    if args.issue is not None and args.issue < 1:
+        raise EvoError("issue must be positive")
+    report = collect_status(Path.cwd(), issue=args.issue)
+    print(json.dumps(report, ensure_ascii=False, indent=2) if args.format == "json" else render_status(report))
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         prog="ai-evo-skills",
@@ -3380,6 +3388,14 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--version", action="version", version=f"%(prog)s {__version__}",
                       help="show the installed AI Evo Skills version and exit")
     areas = root.add_subparsers(dest="area", required=True)
+
+    status = areas.add_parser(
+        "status", aliases=["info"], help="show local repository readiness and recorded workflows",
+        description="Read-only local overview: required and optional setup, Git state and recorded workflows. No network or repairs.",
+    )
+    status.add_argument("--issue", type=int, help="show one active local issue worklog")
+    status.add_argument("--format", choices=("text", "json"), default="text")
+    status.set_defaults(func=cmd_repository_status)
 
     core = areas.add_parser(
         "core", help="install or update the reusable .ai-evo core",
@@ -3884,6 +3900,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     try:
+        if len(sys.argv) == 1:
+            parser().print_help()
+            print("\nStart here: ai-evo-skills status (or info). Configure: ai-evo-skills core wizard.")
+            return
         args = parser().parse_args()
         if os.environ.get("AI_EVO_EXECUTION_HANDOFF") == "resolved":
             coordinator = os.environ.get("AI_EVO_EXECUTION_SCOPE") == "recipe-coordinator"
