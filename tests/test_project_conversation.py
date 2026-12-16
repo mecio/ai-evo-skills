@@ -34,6 +34,48 @@ class ProjectConversationTest(unittest.TestCase):
             block = f"`{key}` — obbligatorio: {inputs[key]['description'].strip()}"
             self.assertTrue(any(block in content for content, _ in parts), key)
 
+    def test_language_menu_buttons_render_route_and_persist_only_after_choice(self):
+        from dataclasses import replace
+        from ai_evo_skills.discord_channel import DiscordConversationSink, discord_command_text
+        from ai_evo_skills.discord_gateway import _decision_interaction_raw
+        self.service.config = replace(self.service.config, project_thread_id='123')
+        channel = ChannelRef('discord', '123')
+        binding = ProjectBinding('discord', '123')
+        request = InboundMessage(channel, 'language-menu', 'user-1', '/language',
+                                 '2026-12-02T12:00:00+00:00')
+        store = ProjectConversationStore(self.root)
+        menu = self.service.handle(binding, request)[0]
+        self.assertEqual(menu.kind, 'command_result')
+        self.assertEqual(store.language(channel), 'en')
+        self.assertEqual(menu.actions, ({'label': 'Italiano', 'command': '!language it'},
+                                        {'label': 'English', 'command': '!language en'}))
+        self.assertEqual(menu.actions, self.service.handle(binding, request)[0].actions)
+        client = Mock()
+        client.find_message.return_value = None
+        client.send_message.return_value = '500'
+        DiscordConversationSink(client).send(menu)
+        buttons = client.send_message.call_args.kwargs['components'][0]['components']
+        interaction = SimpleNamespace(data={'custom_id': buttons[0]['custom_id']},
+            message=SimpleNamespace(author=SimpleNamespace(id='bot')),
+            channel=SimpleNamespace(id='123', parent_id='456'), guild=SimpleNamespace(id='789'),
+            id='click', user=SimpleNamespace(id='user-1', bot=False),
+            created_at=SimpleNamespace(isoformat=lambda: request.received_at))
+        def raw():
+            return _decision_interaction_raw(interaction, parent_id='456', bot_user_id='bot', project_thread_id='123')
+        command = raw()['content']
+        self.service.handle(binding, replace(request, message_id='chosen', text=discord_command_text(command)))
+        self.assertEqual(store.language(channel), 'it')
+        italian = self.service.handle(binding, replace(request, message_id='menu-again'))[0]
+        self.assertIn('Scegli la lingua', italian.text)
+        interaction.channel.id = 'issue-thread'
+        self.assertEqual(raw()['content'], '!language it')
+        interaction.data['custom_id'] = 'ai-evo:command:!language fr'
+        self.assertIsNone(raw())
+        cli = self.send('/language')
+        self.assertIn('/language it', cli.text)
+        self.assertEqual(cli.actions, ())
+        self.agent.run.assert_not_called()
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

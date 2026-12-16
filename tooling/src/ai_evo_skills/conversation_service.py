@@ -1242,6 +1242,11 @@ class ConversationService:
         if command and command.name == "command-help":
             return self._command_help(message, command.argument)
         if command and command.name == "language":
+            if command.argument is None:
+                from .conversation_response_templates import command_choice_response
+                text, actions = command_choice_response("language", language=message.language,
+                                                        adapter=message.channel.adapter)
+                return self._reply(message, "command_result", text, actions=actions)
             store.set_language(message.channel, command.argument or "en")
             message = replace(message, language=command.argument or "en")
             return self._reply(message, "command_result", f"Language set to {command.argument} for this conversation.")

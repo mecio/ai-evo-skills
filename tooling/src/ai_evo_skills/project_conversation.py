@@ -322,6 +322,10 @@ def handle_project(service, binding, message):
                 if binding.adapter == "discord":
                     actions = tuple({"label": f"!{switch} {name}",
                                      "command": f"!{switch} {name}"} for name in ("codex", "claude"))
+        elif text == "/language":
+            from .conversation_response_templates import command_choice_response
+            response, actions = command_choice_response("language", language=message.language,
+                                                        adapter=message.channel.adapter)
         elif text.startswith("/language "):
             store.set_language(message.channel, text.split(maxsplit=1)[1])
             response = "Language updated."

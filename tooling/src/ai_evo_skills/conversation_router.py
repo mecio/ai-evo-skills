@@ -54,6 +54,8 @@ def parse_command(text: str) -> LocalCommand | None:
         if not REFERENCE.fullmatch(value):
             raise ConversationError("invalid /context identifier")
         return LocalCommand("context", value)
+    if text == "/language":
+        return LocalCommand("language")
     if text.startswith("/language"):
         if text in {"/language en", "/language it"}:
             return LocalCommand("language", text[10:])

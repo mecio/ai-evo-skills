@@ -429,3 +429,20 @@ router as the clicking user: identity, repository access, developer role, publis
 configuration and archived-worklog checks run again. Repeated imports use the
 existing publisher/thread recovery behavior. Previewing alone creates no worklog
 or thread. The template supplies presentation, not authorization.
+
+
+### Finite command choices
+
+`!language` without arguments presents **Italiano** and **English** buttons in
+project and issue threads; it does not change the conversation language until a
+choice is submitted. The same selection on CLI lists `/language it` and
+`/language en`. Unsupported explicit values remain errors.
+
+Core-owned finite choices belong in `templates/discord/command_choices.json.tpl`
+and are rendered by `command_choice_response` as text plus structured actions.
+Use this pattern when a command has explicit supported choices; do not infer
+executable buttons from free-form response text. The adapter renders actions and
+routes clicks through the same command handling and authorization as typed input.
+Adding a choice also requires validating its command in the adapter's allowed
+routing and testing its effect and replay. No generic arbitrary command button
+execution is introduced.

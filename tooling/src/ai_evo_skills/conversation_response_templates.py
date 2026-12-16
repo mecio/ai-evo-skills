@@ -44,3 +44,16 @@ def issue_preview_response(issue: dict, *, language: str, can_import: bool) -> t
     actions = ({key: Template(value).substitute(number=number)
                 for key, value in template["action"].items()},) if can_import else ()
     return Template(template["text"]).substitute(values), actions
+
+
+def command_choice_response(name: str, *, language: str, adapter: str) -> tuple[str, tuple[dict, ...]]:
+    """Present finite core command choices as text plus adapter actions."""
+    import json
+    path = files("ai_evo_skills").joinpath("templates", "discord", "command_choices.json.tpl")
+    template = json.loads(path.read_text(encoding="utf-8"))[name]
+    prefix = "!" if adapter == "discord" else "/"
+    choices = tuple({"label": item["label"], "command": prefix + item["command"]}
+                    for item in template["choices"])
+    text = template["prompt"][language] + "\n" + "\n".join(
+        f"- {item['label']}: `{item['command']}`" for item in choices)
+    return text, choices if adapter == "discord" else ()

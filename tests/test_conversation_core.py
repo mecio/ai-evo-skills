@@ -49,6 +49,26 @@ NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 
 
 class ConversationCoreTest(unittest.TestCase):
+    def test_issue_language_menu_does_not_change_language_before_selection(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from ai_evo_skills.conversation_binding import IssueBinding
+        service = ConversationService(self.root, self.root/'identities.json',
+                                      ConversationConfig('chat', 'supervise', 'codex'), Mock())
+        channel = ChannelRef('discord', 'thread-42')
+        message = InboundMessage(channel, 'language-menu', 'user-1', '/language', NOW.isoformat())
+        self.assertIsNone(parse_command('/language').argument)
+        # This handler is reached after the existing identity gate in handle().
+        menu = service._handle_authorized(self.store, Mock(), message, {}, Mock(), Mock())
+        self.assertEqual(menu.kind, 'command_result')
+        self.assertEqual([a['command'] for a in menu.actions], ['!language it', '!language en'])
+        self.assertEqual(self.store.language(channel), 'en')
+        service._handle_authorized(self.store, Mock(), replace(message, text='/language it'), {}, Mock(), Mock())
+        self.assertEqual(self.store.language(channel), 'it')
+        self.assertEqual(self.store.language(ChannelRef('discord', 'other-thread')), 'en')
+        with self.assertRaises(ConversationError): parse_command('/language fr')
+        service.agent.run.assert_not_called()
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
