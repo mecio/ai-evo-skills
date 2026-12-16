@@ -548,3 +548,37 @@ autopilot. The explicit profile selection retains those execution checks.
 An `analysis-only` plan report is stage 02 evidence, not an incomplete stage-04
 plan; stage 03 and its catalog gates remain responsible for establishing the plan.
 Ready plans still require workspace mode, base branch and their existing approval.
+
+
+### Remote effects in the active native adapter
+
+The existing `ai-evo-human-input` MCP server also exposes
+`confirm_remote_effect(issue, request_id)`. Call it for a pending gate returned by
+a publication step. It reads the structured request from the core store and
+presents its effect, target, attempt, content/resource digest and expiry in the
+current Claude/Codex client. No extra user command or second CLI conversation is
+required. CLI and Discord continue using their existing conversation approvals.
+
+Only the native elicitation response can approve. Tool arguments cannot contain
+consent, identity or a resource digest. The local Git email must resolve to an
+enabled developer allowed on the repository and assigned to the issue, as for the
+conversation CLI. This mapping is rechecked after the human answers. The receipt
+records developer, adapter, server session and local OS identity in `approved_by`.
+The gate atomically checks the original pending snapshot and expiry before approval;
+its ordinary consume step still checks attempt/target/version and prevents replay.
+Expiry limits when the user may answer, preserving existing gate semantics.
+
+Approval does not execute a remote write or resume a recipe. The caller resumes
+the suspended step via the ordinary recipe runtime with original inputs and
+checkpoints. No transport fields are injected into catalog input/output schemas.
+An expired request must be prepared again; changed content needs a fresh request.
+A declined/cancelled/disconnected or unsupported client cannot authorize. Do not
+infer authorization from free chat or launch a worker-owned MCP server.
+
+After updating, reconnect/reload the MCP server in an already-open native client.
+Existing workspace setup registration is reusable. Tests in
+`test_native_remote_confirmation.py` use real gates, private identity storage and
+Git repositories, simulating only the native client protocol. They cover both
+adapters, stale/changed/expired requests, changed identity/Assignee/attempt,
+rejection, missing capability, foreign responses and single consumption. A live
+Claude/Codex UI check is still required on the user's client version.

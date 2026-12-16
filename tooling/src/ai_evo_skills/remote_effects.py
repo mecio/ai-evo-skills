@@ -263,7 +263,8 @@ class RemoteEffectGate:
             self._save(value)
             return value
 
-    def approve(self, request_id: str, developer_id: str, *, now: datetime | None = None) -> dict[str, Any]:
+    def approve(self, request_id: str, developer_id: str, *, now: datetime | None = None,
+                expected: dict[str, Any] | None = None) -> dict[str, Any]:
         if not developer_id or not request_id:
             raise ConversationError("confirmation actor and reference are required")
         now = now or _now()
@@ -275,6 +276,8 @@ class RemoteEffectGate:
             if _date(value["expires_at"]) <= now:
                 raise ConversationError("remote confirmation expired")
             self._check(value["attempt"], value["effect"], value["target"], value["resource_version"])
+            if expected is not None and value != expected:
+                raise ConversationError("remote confirmation changed while awaiting the human")
             value["status"] = "approved"
             value["approved_by"] = developer_id
             self._save(value)

@@ -13,6 +13,7 @@ from .human_confirmation import prepare_wip, question_text, resolve_wip
 PROTOCOLS = ('2025-06-18', '2025-11-25')
 TOOL = 'confirm_wip_adoption'
 COMMAND_TOOL = 'execute_catalog_command'
+EFFECT_TOOL = 'confirm_remote_effect'
 
 
 def unique(pairs):
@@ -55,12 +56,12 @@ class HumanInputServer:
         self.send({'id': identity, 'result': result})
         return result
 
-    def ask(self, call_id, request):
+    def ask(self, call_id, request, *, message=None, title=None):
         identity = 'human-' + request['id']
         self.send({'id': identity, 'method': 'elicitation/create', 'params': {
-            'mode': 'form', 'message': question_text(request),
+            'mode': 'form', 'message': message if message is not None else question_text(request),
             'requestedSchema': {'type': 'object', 'properties': {
-                'confirm': {'type': 'boolean', 'title': 'Adopt this exact WIP?', 'default': False}},
+                'confirm': {'type': 'boolean', 'title': title or 'Adopt this exact WIP?', 'default': False}},
                 'required': ['confirm']}}})
         while True:
             message = self.read()
@@ -122,6 +123,7 @@ class HumanInputServer:
         elif method == 'ping': self.send({'id': identity, 'result': {}})
         elif not self.initialized: self.error(identity, -32000, 'Initialize first')
         elif method == 'tools/list':
+            from .native_remote_confirmation import OUTPUT_SCHEMA
             self.send({'id': identity, 'result': {'tools': [{
                 'name': TOOL, 'description': 'Ask the human in this Codex/Claude interface to adopt verified preexisting WIP. Never supplies consent from model arguments. No automatic resume.',
                 'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['issue'],
@@ -130,7 +132,15 @@ class HumanInputServer:
                 'name': COMMAND_TOOL, 'description': 'Core wrapper: execute a direct catalog command with validated inputs, present any structured human question in this active adapter, and return formatted validated output.',
                 'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['command', 'inputs'],
                     'properties': {'command': {'type': 'string'}, 'inputs': {'type': 'object', 'additionalProperties': {'type': 'string'}}}},
-                'annotations': {'readOnlyHint': False, 'destructiveHint': True}}]}})
+                'annotations': {'readOnlyHint': False, 'destructiveHint': True}}, {
+                'name': EFFECT_TOOL,
+                'outputSchema': OUTPUT_SCHEMA,
+                'description': 'Present an existing pending remote-effect gate in this native adapter. Only the human client response authorizes it. Does not publish or resume a recipe; resume the suspended step through the ordinary runtime after approval.',
+                'inputSchema': {'type': 'object', 'additionalProperties': False,
+                    'required': ['issue', 'request_id'], 'properties': {
+                        'issue': {'type': 'integer', 'minimum': 1},
+                        'request_id': {'type': 'string', 'pattern': '^[0-9a-f]{24}$'}}},
+                'annotations': {'readOnlyHint': False, 'destructiveHint': False}}]}})
         elif method == 'tools/call':
             if not isinstance(identity, (str, int)) or isinstance(identity, bool): raise ValueError('invalid request ID')
             if identity in self.completed:
@@ -138,14 +148,33 @@ class HumanInputServer:
                 if previous != params: self.error(identity, -32600, 'Request ID reused with different arguments')
                 else: self.send({'id': identity, 'result': result})
                 return
-            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL}: raise ValueError('unknown core wrapper tool')
+            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL}: raise ValueError('unknown core wrapper tool')
             args = params.get('arguments')
             if params['name'] == TOOL:
                 if not isinstance(args, dict) or set(args) != {'issue'} or type(args['issue']) is not int or args['issue'] < 1:
                     raise ValueError('tool accepts only a positive issue; consent and actor are not model inputs')
+            elif params['name'] == EFFECT_TOOL:
+                import re
+                if (not isinstance(args, dict) or set(args) != {'issue', 'request_id'}
+                        or type(args['issue']) is not int or args['issue'] < 1
+                        or not isinstance(args['request_id'], str)
+                        or not re.fullmatch(r'[0-9a-f]{24}', args['request_id'])):
+                    raise ValueError('remote confirmation accepts only issue and request_id; never consent or actor')
             elif (not isinstance(args, dict) or set(args) != {'command', 'inputs'}):
                 raise ValueError('catalog wrapper accepts only command and inputs')
             try:
+                if params['name'] == EFFECT_TOOL:
+                    if not self.form_supported:
+                        raise ConversationError('This client does not support native form elicitation; no authorization was recorded.')
+                    from .native_remote_confirmation import prepare, resolve, question
+                    gate, request, developer = prepare(self.workspace, args['issue'], args['request_id'])
+                    accepted = self.ask(identity, {'id': uuid.uuid4().hex},
+                                        message=question(request), title='Authorize this exact remote effect?')
+                    value = resolve(self.workspace, gate, request, developer, accepted=accepted,
+                                    adapter=self.adapter, session=self.session, actor=self.actor)
+                    result = self.result(identity, value)
+                    self.completed[identity] = (params, result)
+                    return
                 from .native_catalog import execute_command
                 presentation = None
                 command_result = None

@@ -3670,6 +3670,12 @@ else:
 
     def test_gateway_remote_push_question_has_scoped_approval_button(self) -> None:
         from types import SimpleNamespace
+        # Catalog questions also resolve the project/worklog layout during the tick.
+        project = self.root
+        (project / '.ai-evo').mkdir()
+        self.root = project / '.ai-evo-work'
+        self.root.mkdir()
+        (self.root / 'issue-42').mkdir()
         parent, guild = "22222222222222222", "11111111111111111"
         issue_root = self.root / "issue-42"
         (issue_root / "attempt-01").mkdir(exist_ok=True)

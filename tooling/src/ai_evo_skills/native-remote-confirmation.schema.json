@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "issue",
+        "request_id"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "approved",
+            "declined"
+          ]
+        },
+        "issue": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{24}$"
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "const": "blocked"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    }
+  ]
+}

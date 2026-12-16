@@ -133,3 +133,13 @@ session and actor, expire after 30 minutes and are invalidated when evidence cha
 The catalog receives only the recorded selection and rechecks evidence before acting.
 `tests/test_catalog_confirmation.py` covers this generic boundary; WIP confirmation
 keeps its existing specialized protocol.
+
+
+When a recipe pauses for a pending remote-effect gate in native Claude/Codex,
+invoke the configured core MCP tool `confirm_remote_effect(issue, request_id)`.
+The core presents the exact request in that adapter and accepts only the native
+human response. Do not infer consent from chat or require the user to switch to
+conversation CLI/Discord. After `approved`, resume the suspended step through the
+ordinary recipe runtime and checkpoints; the tool itself neither publishes nor
+executes recipes. Expired requests require fresh preparation, changed content a
+fresh confirmation. See [native remote confirmations](docs/conversation-channels.md#remote-effects-in-the-active-native-adapter).

@@ -37,3 +37,7 @@ cd /home/devel/Documenti/git/repo/evolvendo/specs-enabu
 python3 -m unittest tests.test_conversation_catalog.ConversationCatalogTest.test_issue_12910_stacked_breakdown_contract tests.test_issue_implementation_plan_publication.ImplementationPlanPublicationTest.test_stacked_items_record_as_layers_and_feed_canonical_plan
 python3 -m unittest tests.test_issue_implementation_plan_publication.ImplementationPlanPublicationTest.test_local_revision_apply_is_deterministic_and_retryable tests.test_issue_implementation_plan_publication.ImplementationPlanPublicationTest.test_ordinary_revision_apply_delegates_before_writing
 ```
+
+- [Native remote-effect confirmation](issue-13016-native-remote-confirmation.md):
+  a Claude publication required switching to conversation CLI; native MCP now
+  transports the real pending gate (`test_native_remote_confirmation`).

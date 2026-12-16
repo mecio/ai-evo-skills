@@ -235,3 +235,7 @@ lifecycle's optional `start.result`. `ConversationService` validates the structu
 `workflow-entry` resolution and transports the choice as input, leaving recipe
 selection and receipt validation to the project catalog. This is separate from
 free-form semantic decisions and never bypasses command/recipe contracts.
+
+| Need | Component | Contract |
+| --- | --- | --- |
+| Confirm a pending remote effect inside Claude/Codex | `native_remote_confirmation` + `human_confirmation_mcp.confirm_remote_effect` | Existing gate request, native human response, mapped Assignee, atomic snapshot comparison; no recipe execution or model-supplied consent. |
