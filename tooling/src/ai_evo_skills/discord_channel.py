@@ -11,7 +11,7 @@ from .discord_client import DiscordRestClient
 from .conversation_help import COMMAND_HELP
 
 
-_COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "clarify", "discuss-choice", "confirm-wip", "confirm-catalog"))
+_COMMAND_NAMES = "|".join(re.escape(name) for name in (*COMMAND_HELP, "choose", "clarify", "discuss-choice", "confirm-wip", "confirm-catalog", "choose-context"))
 _COMMAND = re.compile(rf"^!\s*({_COMMAND_NAMES})(?=\s|$)")
 _DISPLAY_COMMAND = re.compile(rf"(?<![A-Za-z0-9_])/({_COMMAND_NAMES})\b")
 PROJECT_IMPORT_ACTION = re.compile(r"!import-issue [1-9][0-9]{0,17}\Z")
@@ -145,6 +145,7 @@ class DiscordConversationSink:
                                 or re.fullmatch(r"!confirm-wip [0-9a-f]{32} (?:yes|no)", command)
                                 or re.fullmatch(r"!run supervised-(?:local|branch-only|draft-prs)", command)
                                 or re.fullmatch(r"!switch-ai-catalog (?:codex|claude)", command)
+                                or re.fullmatch(r"!choose-context [0-9a-f]{32} [1-9][0-9]{0,3}", command)
                                 or PROJECT_IMPORT_ACTION.fullmatch(command)
                                 or command in PROJECT_TOOLBAR_COMMANDS or command in ISSUE_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")

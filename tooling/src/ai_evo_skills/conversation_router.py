@@ -49,6 +49,11 @@ def parse_command(text: str) -> LocalCommand | None:
         if match is None:
             raise ConversationError("use /skill recipe [name] or /skill cmd [name]")
         return LocalCommand("skill", f"{match.group(1)} {match.group(2) or ''}".strip())
+    if text.startswith("/choose-context "):
+        argument = text[len("/choose-context "):]
+        if not re.fullmatch(r"[0-9a-f]{32} [1-9][0-9]{0,3}", argument):
+            raise ConversationError("invalid context choice")
+        return LocalCommand("choose-context", argument)
     if text.startswith("/context "):
         value = text[9:]
         if not REFERENCE.fullmatch(value):

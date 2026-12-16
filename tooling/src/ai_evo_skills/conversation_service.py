@@ -1234,6 +1234,26 @@ class ConversationService:
                 raise ConversationError(str(exc)) from exc
         return self._reply(message, "command_result", text)
 
+    @staticmethod
+    def _context_change_allowed(store):
+        if (store.snapshot()["active_work"] is not None or store.get_pending() is not None
+                or store.human_confirmation() is not None or store.chat_clarification() is not None
+                or store.cancel_request() is not None):
+            raise ConversationError("Resolve active work, pending questions or stop before choosing a context.")
+
+    def _context_menu(self, store, binding, message, actor, *, requested_command=None, can_select=True):
+        from .conversation_context_selection import prepare, presentation
+        if can_select:
+            self._context_change_allowed(store)
+            current, request = prepare(store, self.contexts, message, actor, requested_command=requested_command)
+        else:
+            current = self.contexts.bound_issue(binding.issue)
+            request = {"id": "", "choices": self.contexts.candidates(), "requested_command": None}
+        text, actions = presentation(binding.issue, current, request, message.language,
+                                     message.channel.adapter)
+        return self._reply(message, "input_request" if can_select else "command_result", text,
+                           actions=actions if can_select else ())
+
     def _handle_authorized(self, store: IssueConversationStore, binding: IssueBinding,
                            message: InboundMessage, metadata: dict[str, Any],
                            identities: IdentityDirectory, developer: Any,
@@ -1316,31 +1336,25 @@ class ConversationService:
                         f"Catalog AI for this issue: {selected}. The transcript remains available to future turns.")
             return self._reply(message, "command_result", response,
                                actions=actions if message.channel.adapter == "discord" else ())
-        if command and command.name == "context":
+        if command and command.name in {"context", "choose-context"}:
             if self.contexts is None:
                 return self._reply(message, "error", "La scelta del contesto non è configurata.")
-            if command.argument is None:
-                current = self.contexts.bound_issue(binding.issue)
-                choices = self.contexts.candidates()
-                names = ", ".join(item["context_id"] for item in choices)
-                if message.language == "it":
-                    text = (f"Contesto issue #{binding.issue}: "
-                            f"{current['context_id'] if current else 'da scegliere'}. "
-                            f"Disponibili: {names or 'nessuno'}. Usa /context <id> per scegliere.")
-                else:
-                    text = (f"Issue #{binding.issue} context: "
-                            f"{current['context_id'] if current else 'not selected'}. "
-                            f"Available: {names or 'none'}. Use /context <id> to select one.")
-                return self._reply(message, "command_result", text)
+            if command.name == "context" and command.argument is None:
+                return self._context_menu(store, binding, message, developer.developer_id,
+                                          can_select=is_assignee and owner == message.channel.channel_key)
             if not is_assignee or owner != message.channel.channel_key:
                 return self._reply(message, "error", "Solo l'Assignee titolare può scegliere il contesto.")
-            selected = self.contexts.choose_issue(binding.issue, command.argument,
-                                                  developer.developer_id, message.channel.channel_key)
-            label = "Contesto issue" if message.language == "it" else "Issue"
-            suffix = "" if message.language == "it" else " context"
-            return self._reply(message, "command_result",
-                               f"{label} #{binding.issue}{suffix}: {selected['context_id']} "
-                               f"({selected['trunk_ref']}).")
+            self._context_change_allowed(store)
+            from .conversation_context_selection import select, continuation
+            requested = None
+            if command.name == "choose-context":
+                token, index = command.argument.split(" ")
+                selected, requested = select(store, self.contexts, message, developer.developer_id, token, int(index))
+            else:
+                selected = self.contexts.choose_issue(binding.issue, command.argument,
+                                                      developer.developer_id, message.channel.channel_key)
+            text, actions = continuation(selected, binding.issue, requested, message.language, message.channel.adapter)
+            return self._reply(message, "command_result", text, actions=actions)
         if command and command.name == "autopilot":
             if command.argument != "status" and (not is_assignee or owner != message.channel.channel_key):
                 return self._reply(message, "error",
@@ -2225,6 +2239,9 @@ class ConversationService:
             kind, name = project_handoff_skill(self.contexts.project, "issue_refinement")
             if kind != "recipe":
                 raise ConversationError("issue_refinement must map to a recipe")
+            if self.contexts.bound_issue(binding.issue) is None:
+                return self._context_menu(store, binding, message, developer.developer_id,
+                                          requested_command=message.text)
             inputs = ({"new_workflow_attempt": "true", "reason": command.argument}
                       if command.argument is not None else None)
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
@@ -2235,6 +2252,9 @@ class ConversationService:
         if command and command.name == "run":
             if self.contexts is not None:
                 selected = self.contexts.bound_issue(binding.issue)
+                if selected is None and command.argument is not None:
+                    return self._context_menu(store, binding, message, developer.developer_id,
+                                              requested_command=message.text)
                 if selected is not None and self._plan_completion_required(
                         binding.issue, Path(selected["coordinator_root"])):
                     raise ConversationError("Il piano ha impostazioni mancanti: completa modalità workspace e branch base con /revise-plan prima della 04.")

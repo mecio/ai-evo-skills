@@ -81,13 +81,14 @@ class ConversationRefineTest(unittest.TestCase):
         self.assertEqual(self.send('!refine').kind,'error')
         self.mapping()
         self.contexts.bound_issue = lambda _: None
-        self.assertEqual(self.send('!refine').kind,'error')
+        self.contexts.candidates = lambda: []
+        self.assertEqual(self.send('!refine').kind,'input_request')
         self.agent.invoke_skill.assert_not_called()
 
     def test_non_assignee_other_channel_and_pending_question_cannot_refine(self):
         self.assertEqual(self.send('!refine',user='bob').kind,'error')
         self.store.initialize_owner('discord')
-        self.assertEqual(self.send('!refine',adapter='cli',conversation='cli-42').kind,'error')
+        self.assertEqual(self.send('/refine',adapter='cli',conversation='cli-42').kind,'error')
         with patch.object(IssueConversationStore,'get_pending',return_value={'kind':'supervisor_input'}):
             self.assertEqual(self.send('!refine').kind,'error')
         self.agent.invoke_skill.assert_not_called()

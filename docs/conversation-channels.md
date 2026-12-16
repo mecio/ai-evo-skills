@@ -488,3 +488,19 @@ The issue toolbar includes `!refine`. To stay within Discord's 25-button limit,
 the catalog-AI selector opens its existing submenu instead of duplicating both
 AI choices in the main toolbar. CLI help and Discord `!refine --help` describe
 the same command.
+
+
+### Guided issue context selection
+
+When `!run <profile>` or `!refine` has no bound issue context, the core asks for
+an eligible checkout instead of returning a missing-context error. Discord renders
+up to 25 context buttons; CLI and other adapters show `context <id>` instructions.
+`!context` also opens the chooser. Existing conflicting evidence still blocks selection.
+
+Each button belongs to the requesting developer, adapter, thread and issue, expires
+in 30 minutes and is consumed once. The core rechecks ownership, Assignee, pending
+work/questions, the existing binding and the eligible checkout before binding it.
+After a button selection, Discord offers **Continue** for the exact explicit run
+profile or refinement command. Selecting a context does not start work or authorize
+publication. Manual `context <id>` remains supported; repeat the original command
+once the context is selected. Commands with a refinement reason are shown as text.

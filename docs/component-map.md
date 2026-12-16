@@ -208,3 +208,12 @@ Use `examples/acme/install` for fresh local ACME adoption, and `examples/acme/te
 for selected offline acceptance. `acme-recipe-local-inspection` demonstrates direct script execution,
 host checkpoint recording and compiled output through the public runtime. The example supervisor
 remains an explicit AI procedure; adopting the durable host supervisor needs its project lifecycle protocol.
+
+
+## Guided context selection
+
+`conversation_context_selection.py` persists expiring, actor/thread-scoped context
+choices and preserves an explicitly requested command. `conversation_service.py`
+checks ownership and pending work; `conversation_context.py` remains responsible
+for eligible worktrees and evidence validation. Discord gateway/sink transport the
+choice buttons and explicit continuation without invoking the AI for selection.
