@@ -40,6 +40,37 @@ class NativeHumanConfirmationTest(unittest.TestCase):
             'protocolVersion':'2025-11-25','capabilities':{'elicitation':{'form':{}}} if supported else {}}})
         return server,client
 
+    def test_investigated_error_uses_native_confirmation_without_model_consent(self):
+        preview = {'id': 'preview', 'status': 'ready', 'issue': 321, 'attempt': 1,
+                   'summary': 'Correct a stale plan', 'base_branch': 'main', 'base_oid': 'a'*40,
+                   'snapshot_id': 'b'*64,
+                   'changes': [{'field': 'risks', 'old': 'Missing fixture', 'new': 'Fixture integrated'}]}
+        for adapter in ('codex', 'claude'):
+            with self.subTest(adapter=adapter), \
+                 patch('ai_evo_skills.native_investigation_resolution.prepare', return_value=preview), \
+                 patch('ai_evo_skills.native_investigation_resolution.resolve',
+                       return_value={'schema_version': 1, 'issue': 321, 'status': 'applied'}) as resolve:
+                server, client = self.server(adapter)
+                server.handle({'id': 2, 'method': 'tools/call', 'params': {
+                    'name': 'resolve_investigated_error', 'arguments': {'issue': 321}}})
+                question = next(m for m in client.messages if m.get('method') == 'elicitation/create')
+                self.assertIn('Missing fixture', question['params']['message'])
+                self.assertIn('Fixture integrated', question['params']['message'])
+                self.assertFalse(question['params']['requestedSchema']['properties']['confirm']['default'])
+                self.assertTrue(resolve.call_args.args[-1])
+                self.assertEqual('applied', client.messages[-1]['result']['structuredContent']['status'])
+
+    def test_native_investigation_rechecks_snapshot_after_human_answer(self):
+        from ai_evo_skills.native_investigation_resolution import resolve
+        preview = {'snapshot_id': 'a'*64}
+        with patch('ai_evo_skills.native_investigation_resolution.prepare',
+                   return_value={'snapshot_id': 'b'*64}), \
+             patch('ai_evo_skills.native_investigation_resolution.investigation_resolution') as apply:
+            with self.assertRaisesRegex(ConversationError, 'changed while awaiting confirmation'):
+                resolve(Path('/work'), 321, preview, True)
+            apply.assert_not_called()
+            self.assertEqual('declined', resolve(Path('/work'), 321, preview, False)['status'])
+
     def test_codex_and_claude_receive_native_question_and_only_client_answer_authorizes(self):
         for adapter in ('codex','claude'):
             with self.subTest(adapter=adapter), patch('ai_evo_skills.human_confirmation.wip_adoption',side_effect=[PREVIEW,{'status':'adopted'}]) as handoff:

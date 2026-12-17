@@ -148,6 +148,7 @@ class DiscordConversationSink:
                                 or re.fullmatch(r"!switch-ai-catalog (?:codex|claude)", command)
                                 or re.fullmatch(r"!choose-context [0-9a-f]{32} [1-9][0-9]{0,3}", command)
                                 or PROJECT_IMPORT_ACTION.fullmatch(command)
+                                or re.fullmatch(r"!resolve-error [0-9a-f]{24} (?:preview|yes|no)", command)
                                 or command in ISSUE_TOOLBAR_NAVIGATION
                                 or command in PROJECT_TOOLBAR_COMMANDS or command in ISSUE_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")

@@ -788,6 +788,27 @@ class IssueConversationStore:
             _write_json(self.state_dir / "chat-clarification.json", {
                 "schema_version": 1, "issue": self.issue, "request": request})
 
+    def investigation_resolution(self) -> dict[str, Any] | None:
+        with self.locked():
+            value = _read_json(self.state_dir / "investigation-resolution.json")
+            if value is None:
+                return None
+            request = value.get("request")
+            if (value.get("schema_version") != 1 or value.get("issue") != self.issue
+                    or request is not None and (not isinstance(request, dict)
+                        or not isinstance(request.get("id"), str)
+                        or not re.fullmatch(r"[0-9a-f]{24}", request["id"])
+                        or not isinstance(request.get("snapshot_id"), str)
+                        or not re.fullmatch(r"[0-9a-f]{64}", request["snapshot_id"]))):
+                raise ConversationError("invalid investigation resolution state")
+            return request
+
+    def set_investigation_resolution(self, request: dict[str, Any] | None) -> None:
+        with self.locked():
+            _private_directory(self.state_dir)
+            _write_json(self.state_dir / "investigation-resolution.json", {
+                "schema_version": 1, "issue": self.issue, "request": request})
+
     def plan_revision_draft(self, digest: str) -> dict[str, str]:
         """Return selections for the current canonical plan only."""
         with self.locked():

@@ -22,7 +22,8 @@ def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     """Resolve a configured local script in the bound coordinator checkout."""
     if role not in {"plan_validation", "implementation_plan", "plan_revision_choices",
                     "plan_revision_preflight", "plan_revision_base", "plan_revision_apply",
-                    "plan_content_preflight", "wip_adoption", "recipe_journal_recovery", "sync_base"}:
+                    "plan_content_preflight", "wip_adoption", "recipe_journal_recovery", "sync_base",
+                    "investigation_resolution"}:
         raise ConversationError("unknown local handoff")
     index = project / ".ai-evo-prj/skills/config/conversations.yaml"
     try:
@@ -91,6 +92,48 @@ def report_plan(project: Path, coordinator: Path, issue: int) -> dict[str, Any]:
                 for key in ("markdown_sha256", "plan_json_sha256")))):
         raise ConversationError("plan report helper returned an invalid schema")
     return value
+
+
+def investigation_resolution(project: Path, coordinator: Path, issue: int,
+                             snapshot_id: str | None = None) -> dict[str, Any]:
+    """Use a project-owned script for a verified resolution; never execute AI prose."""
+    script = local_handoff_script(project, coordinator, "investigation_resolution")
+    args = ["inspect" if snapshot_id is None else "apply", "--issue", str(issue)]
+    if snapshot_id is not None:
+        if not SHA.fullmatch(snapshot_id):
+            raise ConversationError("invalid investigation resolution snapshot")
+        args += ["--snapshot-id", snapshot_id]
+    result = _call(script, coordinator, args, max_output=256 * 1024)
+    status = result.get("status")
+    if (result.get("schema_version") != 1 or result.get("issue") != issue
+            or status not in ({"ready", "unavailable"} if snapshot_id is None else {"applied"})):
+        raise ConversationError("investigation resolution returned an invalid schema")
+    if status == "ready" and (
+            type(result.get("attempt")) is not int or result["attempt"] < 1
+            or not isinstance(result.get("summary"), str) or not 1 <= len(result["summary"]) <= 2000
+            or not isinstance(result.get("base_branch"), str)
+            or not 1 <= len(result["base_branch"]) <= 256
+            or not isinstance(result.get("base_oid"), str)
+            or re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", result["base_oid"]) is None
+            or any(not isinstance(result.get(key), str) or not SHA.fullmatch(result[key])
+                   for key in ("snapshot_id",))
+            or not isinstance(result.get("changes"), list) or not 1 <= len(result["changes"]) <= 8
+            or any(not isinstance(item, dict) or set(item) != {"field", "old", "new"}
+                   or item["field"] not in {"risks", "implementation_proposal"}
+                   or not isinstance(item["old"], str) or not 1 <= len(item["old"]) <= 8000
+                   or not isinstance(item["new"], str) or not 1 <= len(item["new"]) <= 8000
+                   for item in result["changes"])):
+        raise ConversationError("investigation resolution preview is invalid")
+    if status == "unavailable" and (
+            not isinstance(result.get("reason"), str) or not 1 <= len(result["reason"]) <= 2000):
+        raise ConversationError("investigation resolution unavailability is invalid")
+    if status == "applied" and (
+            type(result.get("attempt")) is not int or result["attempt"] < 1
+            or any(not isinstance(result.get(key), str) or not SHA.fullmatch(result[key])
+                   for key in ("plan_sha256", "plan_json_sha256"))
+            or result.get("next_command") != "!plan-info"):
+        raise ConversationError("investigation resolution receipt is invalid")
+    return result
 
 
 def _valid_structured_plan(value: Any) -> bool:

@@ -552,6 +552,28 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIsNone(_decision_interaction_raw(interaction, parent_id="456",
                                                     bot_user_id="999", project_thread_id="124"))
 
+    def test_investigation_resolution_buttons_route_only_in_issue_thread(self):
+        from ai_evo_skills.discord_channel import DiscordConversationSink
+        from ai_evo_skills.discord_gateway import _decision_interaction_raw
+        from ai_evo_skills.conversation_models import OutboundMessage
+        token = 'a' * 24
+        actions = ({'label': 'Confirm correction', 'command': f'!resolve-error {token} yes', 'style': 3},
+                   {'label': 'Cancel', 'command': f'!resolve-error {token} no', 'style': 2})
+        client = Mock(); client.find_message.return_value = None; client.send_message.return_value = '500'
+        DiscordConversationSink(client).send(OutboundMessage(ChannelRef('discord', '123'),
+            'approval_request', 'Exact correction', 'resolution', 'resolution', actions=actions))
+        rows = client.send_message.call_args.kwargs['components']
+        self.assertEqual([3, 2], [button['style'] for row in rows for button in row['components']])
+        interaction = SimpleNamespace(data={'custom_id': 'ai-evo:command:' + actions[0]['command']},
+            message=SimpleNamespace(author=SimpleNamespace(id=999)),
+            channel=SimpleNamespace(id=123, parent_id=456), guild=SimpleNamespace(id=789),
+            id=600, user=SimpleNamespace(id=111, bot=False),
+            created_at=SimpleNamespace(isoformat=lambda: '2026-12-17T12:00:00+00:00'))
+        self.assertEqual(actions[0]['command'], _decision_interaction_raw(
+            interaction, parent_id='456', bot_user_id='999', project_thread_id='124')['content'])
+        self.assertIsNone(_decision_interaction_raw(
+            interaction, parent_id='456', bot_user_id='999', project_thread_id='123'))
+
     def test_project_toolbar_buttons_route_only_in_project_thread_and_replay(self):
         from dataclasses import replace
         from unittest.mock import AsyncMock

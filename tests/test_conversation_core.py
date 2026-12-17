@@ -2180,6 +2180,100 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertTrue(discuss.call_args.kwargs['inquiry_only'])
         self.assertIsNone(self.store.snapshot()['active_work'])
 
+    def test_investigation_resolution_requires_preview_and_fresh_confirmation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import discord_command_text
+        contexts = SimpleNamespace(project=self.root,
+                                   bound_issue=lambda _: {'coordinator_root': str(self.root)})
+        service = ConversationService(self.root, self.root/'identities.json',
+                                      ConversationConfig('chat', 'supervise', 'codex'), Mock(), contexts)
+        channel = ChannelRef('discord', 'thread')
+        binding = IssueBinding(42, self.root/'issue-42', 'discord', 'thread')
+        identities = Mock(); identities.assignee.return_value = True
+        developer = SimpleNamespace(developer_id='alice')
+        self.store.initialize_owner(channel.channel_key)
+        preview = {'schema_version': 1, 'status': 'ready', 'issue': 42, 'attempt': 1,
+                   'snapshot_id': 'a'*64, 'base_branch': 'main', 'base_oid': 'b'*40,
+                   'changes': [{'field': 'risks', 'old': 'old', 'new': 'new'}], 'summary': 'Correct stale plan'}
+        applied = {'schema_version': 1, 'status': 'applied', 'issue': 42, 'attempt': 1,
+                   'plan_json_sha256': 'c'*64, 'plan_sha256': 'd'*64, 'next_command': '!plan-info'}
+        def send(command, number):
+            message = InboundMessage(channel, str(number), 'alice', discord_command_text(command), NOW.isoformat())
+            return service._handle_authorized(self.store, binding, message,
+                {'repository': 'owner/repo', 'assignees': ['alice']}, identities, developer)
+        with patch.object(service, '_current_supervisor_notice', return_value={
+                 'reason': 'finding is not grounded', 'attempt': 'attempt-01', 'profile': 'supervised-draft-prs'}), \
+             patch.object(service, '_discuss', return_value=OutboundMessage(channel, 'assistant_response',
+                 'Diagnosis', 'investigate', 'result')), \
+             patch('ai_evo_skills.conversation_service.investigation_resolution',
+                   side_effect=[preview, preview, preview, preview, applied]) as resolution:
+            diagnosis = send('!investigate-error', 1)
+            self.assertIn('Azione verificata', diagnosis.text)
+            action = diagnosis.actions[0]['command']
+            identity = action.split()[1]
+            with self.assertRaises(ConversationError):
+                send(f'!resolve-error {identity} yes', 2)
+            question = send(action, 3)
+            self.assertIn('Prima: old', question.text)
+            self.assertEqual(2, len(question.actions))
+            result = send(f'!resolve-error {identity} yes', 4)
+        self.assertIn('digest JSON', result.text)
+        self.assertIsNone(self.store.investigation_resolution())
+        self.assertIsNone(self.store.snapshot()['active_work'])
+        self.assertEqual('a'*64, resolution.call_args.args[-1])
+
+    def test_investigation_resolution_rejects_changed_snapshot(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import discord_command_text
+        contexts = SimpleNamespace(project=self.root,
+                                   bound_issue=lambda _: {'coordinator_root': str(self.root)})
+        service = ConversationService(self.root, self.root/'identities.json',
+                                      ConversationConfig('chat', 'supervise', 'codex'), Mock(), contexts)
+        channel = ChannelRef('discord', 'thread')
+        binding = IssueBinding(42, self.root/'issue-42', 'discord', 'thread')
+        identities = Mock(); identities.assignee.return_value = True
+        self.store.initialize_owner(channel.channel_key)
+        self.store.set_investigation_resolution({'id': 'e'*24, 'snapshot_id': 'a'*64,
+            'adapter': 'discord', 'session': 'thread', 'actor': 'alice', 'previewed': True,
+            'expires_at': (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()})
+        message = InboundMessage(channel, 'stale', 'alice',
+            discord_command_text('!resolve-error ' + 'e'*24 + ' yes'), NOW.isoformat())
+        with patch('ai_evo_skills.conversation_service.investigation_resolution',
+                   return_value={'status': 'ready', 'snapshot_id': 'b'*64}) as resolution:
+            with self.assertRaisesRegex(ConversationError, 'base o il piano sono cambiati'):
+                service._handle_authorized(self.store, binding, message,
+                    {'repository': 'owner/repo', 'assignees': ['alice']}, identities,
+                    SimpleNamespace(developer_id='alice'))
+        self.assertEqual(1, resolution.call_count)
+        self.assertIsNone(self.store.investigation_resolution())
+
+    def test_investigation_resolution_rejects_expired_confirmation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import discord_command_text
+        contexts = SimpleNamespace(project=self.root,
+                                   bound_issue=lambda _: {'coordinator_root': str(self.root)})
+        service = ConversationService(self.root, self.root/'identities.json',
+                                      ConversationConfig('chat', 'supervise', 'codex'), Mock(), contexts)
+        channel = ChannelRef('discord', 'thread')
+        binding = IssueBinding(42, self.root/'issue-42', 'discord', 'thread')
+        identities = Mock(); identities.assignee.return_value = True
+        self.store.initialize_owner(channel.channel_key)
+        self.store.set_investigation_resolution({'id': 'e'*24, 'snapshot_id': 'a'*64,
+            'adapter': 'discord', 'session': 'thread', 'actor': 'alice', 'previewed': True,
+            'expires_at': (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()})
+        message = InboundMessage(channel, 'expired', 'alice',
+            discord_command_text('!resolve-error ' + 'e'*24 + ' yes'), NOW.isoformat())
+        with patch('ai_evo_skills.conversation_service.investigation_resolution') as resolution:
+            with self.assertRaisesRegex(ConversationError, 'scaduta'):
+                service._handle_authorized(self.store, binding, message,
+                    {'repository': 'owner/repo', 'assignees': ['alice']}, identities,
+                    SimpleNamespace(developer_id='alice'))
+            resolution.assert_not_called()
+        self.assertIsNone(self.store.investigation_resolution())
+
     def test_issue_toolbar_categories_fit_discord(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

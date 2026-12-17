@@ -39,6 +39,9 @@ def parse_command(text: str) -> LocalCommand | None:
             return LocalCommand(name, adapter)
     if text in {"/toolbar status", "/toolbar plan", "/toolbar execution", "/toolbar settings"}:
         return LocalCommand("toolbar", text.partition(" ")[2])
+    match = re.fullmatch(r"/resolve-error ([0-9a-f]{24}) (preview|yes|no)", text)
+    if match:
+        return LocalCommand("resolve-error", match.group(1) + " " + match.group(2))
     if text == "/autopilot" or text.startswith("/autopilot "):
         argument = text.partition(" ")[2] or "status"
         if argument not in {"enable", "disable", "status"}:

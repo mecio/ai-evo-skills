@@ -6,6 +6,7 @@ from difflib import get_close_matches
 # Syntax, Italian description, English description, example arguments.
 COMMAND_HELP = {
     "investigate-error": ("", "Esamina in sola lettura l’ultimo blocco del supervisor e suggerisce passi verificabili.", "Read the latest supervisor failure and suggest verified next steps without changing state.", ""),
+    "resolve-error": ("<riferimento> preview|yes|no", "Mostra e conferma una correzione verificata proposta dall'indagine; richiede una nuova approvazione del piano se ne cambia il digest.", "Preview and confirm a verified correction proposed by an investigation; a changed plan digest requires new approval.", ""),
     "toolbar": ("", "Mostra Stato, Piano, Esecuzione e Impostazioni come pulsanti Discord. Apri una categoria per scegliere un comando; i riferimenti si scrivono nel thread.", "Show Status, Plan, Execution and Settings as Discord buttons. Open a category to choose a command; type references in the thread.", ""),
     "issues": ("[tag ...]", "Elenca le issue aperte assegnate a te. Ogni tag deve comparire nel titolo o nella milestone; usa le virgolette per una frase. Disponibile in issue-project senza selezionare un checkout.", "List open issues assigned to you. Every tag must appear in the title or milestone; quote a phrase to keep it together. Available in issue-project without selecting a checkout.", "parser login"),
     "overview": ("", "Nel thread issue-project elenca le issue locali del repository con stato del supervisor salvato, percentuale delle stazioni completate e verifica attuale del PID IA. Non richiede un checkout.", "In issue-project list local repository issues with saved supervisor status, completed station percentage and a current AI PID check. No checkout required.", ""),
@@ -79,7 +80,7 @@ def command_help(name: str, *, language: str, prefix: str) -> str:
 
 
 ISSUE_COMMAND_ORDER = (
-    "status", "progress", "progressbar", "investigate-error", "plan-info", "plan-progress", "sync-base", "revise-plan", "approve-plan", "adopt-wip", "queue", "context", "refine", "run", "resume", "rebase-branch",
+    "status", "progress", "progressbar", "investigate-error", "resolve-error", "plan-info", "plan-progress", "sync-base", "revise-plan", "approve-plan", "adopt-wip", "queue", "context", "refine", "run", "resume", "rebase-branch",
     "skill", "autopilot", "take", "oppose", "stop", "approve", "revoke",
     "language", "switch-ai-catalog", "help",
 )

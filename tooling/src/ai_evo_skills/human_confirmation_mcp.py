@@ -14,6 +14,7 @@ PROTOCOLS = ('2025-06-18', '2025-11-25')
 TOOL = 'confirm_wip_adoption'
 COMMAND_TOOL = 'execute_catalog_command'
 EFFECT_TOOL = 'confirm_remote_effect'
+RESOLUTION_TOOL = 'resolve_investigated_error'
 
 
 def unique(pairs):
@@ -142,6 +143,11 @@ class HumanInputServer:
                     'required': ['issue', 'request_id'], 'properties': {
                         'issue': {'type': 'integer', 'minimum': 1},
                         'request_id': {'type': 'string', 'pattern': '^[0-9a-f]{24}$'}}},
+                'annotations': {'readOnlyHint': False, 'destructiveHint': False}}, {
+                'name': RESOLUTION_TOOL,
+                'description': 'Present the exact verified correction for a stopped issue in this native adapter, then apply it only after the human accepts. Plan approval and workflow resume remain separate.',
+                'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['issue'],
+                                'properties': {'issue': {'type': 'integer', 'minimum': 1}}},
                 'annotations': {'readOnlyHint': False, 'destructiveHint': False}}]}})
         elif method == 'tools/call':
             if not isinstance(identity, (str, int)) or isinstance(identity, bool): raise ValueError('invalid request ID')
@@ -150,9 +156,9 @@ class HumanInputServer:
                 if previous != params: self.error(identity, -32600, 'Request ID reused with different arguments')
                 else: self.send({'id': identity, 'result': result})
                 return
-            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL}: raise ValueError('unknown core wrapper tool')
+            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL, RESOLUTION_TOOL}: raise ValueError('unknown core wrapper tool')
             args = params.get('arguments')
-            if params['name'] == TOOL:
+            if params['name'] in {TOOL, RESOLUTION_TOOL}:
                 if not isinstance(args, dict) or set(args) != {'issue'} or type(args['issue']) is not int or args['issue'] < 1:
                     raise ValueError('tool accepts only a positive issue; consent and actor are not model inputs')
             elif params['name'] == EFFECT_TOOL:
@@ -165,6 +171,17 @@ class HumanInputServer:
             elif (not isinstance(args, dict) or set(args) != {'command', 'inputs'}):
                 raise ValueError('catalog wrapper accepts only command and inputs')
             try:
+                if params['name'] == RESOLUTION_TOOL:
+                    if not self.form_supported:
+                        raise ConversationError('This client does not support native form elicitation; no correction was applied.')
+                    from .native_investigation_resolution import prepare, question, resolve
+                    preview = prepare(self.workspace, args['issue'])
+                    accepted = self.ask(identity, {'id': uuid.uuid4().hex},
+                                        message=question(preview), title='Apply this exact plan correction?')
+                    value = resolve(self.workspace, args['issue'], preview, accepted)
+                    result = self.result(identity, value)
+                    self.completed[identity] = (params, result)
+                    return
                 if params['name'] == EFFECT_TOOL:
                     if not self.form_supported:
                         raise ConversationError('This client does not support native form elicitation; no authorization was recorded.')

@@ -8,7 +8,7 @@ import re
 import signal
 import stat
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -35,6 +35,7 @@ from .catalog_description import CatalogDescriptionError, project_catalog_descri
 from .conversation_recipe_presentation import recipe_presentations
 from .conversation_command_presentation import command_presentations
 from .conversation_plan_validation import (report_plan, validate_plan, revision_choices, revision_current,
+                                           investigation_resolution,
                                            preflight_plan_revision, prepare_plan_revision_base,
                                            apply_plan_revision, preflight_plan_content)
 from .conversation_context import ConversationContexts
@@ -1690,6 +1691,67 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name == 'resolve-error':
+            if not is_assignee:
+                raise ConversationError('Only the issue Assignee may confirm a resolution.')
+            identity, choice = command.argument.split(' ', 1)
+            pending = store.investigation_resolution()
+            if (pending is None or pending['id'] != identity
+                    or pending.get('adapter') != message.channel.adapter
+                    or pending.get('session') != message.channel.conversation_id
+                    or pending.get('actor') != developer.developer_id):
+                raise ConversationError('Questa proposta non appartiene alla sessione attiva; ripeti /investigate-error.')
+            try:
+                expires = datetime.fromisoformat(pending['expires_at'])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ConversationError('La conferma della correzione non è valida; ripeti /investigate-error.') from exc
+            if expires.tzinfo is None or datetime.now(timezone.utc) >= expires:
+                store.set_investigation_resolution(None)
+                raise ConversationError('La proposta è scaduta; ripeti /investigate-error.')
+            if choice == 'no':
+                store.set_investigation_resolution(None)
+                return self._reply(message, 'command_result', 'Correzione annullata; piano e workflow invariati.')
+            if choice == 'yes' and not pending.get('previewed'):
+                raise ConversationError('Leggi prima la correzione con /resolve-error <riferimento> preview.')
+            if (self.contexts is None or store.snapshot()['active_work'] is not None
+                    or store.get_pending() is not None or store.cancel_request() is not None
+                    or store.human_confirmation() is not None or store.chat_clarification() is not None):
+                raise ConversationError('Risolvi il lavoro o la domanda pendente prima della correzione.')
+            selected = self.contexts.bound_issue(binding.issue)
+            if not selected:
+                raise ConversationError('Contesto della issue non disponibile; ripeti /context.')
+            coordinator = Path(selected['coordinator_root'])
+            current = investigation_resolution(self.contexts.project, coordinator, binding.issue)
+            if current.get('status') != 'ready' or current['snapshot_id'] != pending['snapshot_id']:
+                store.set_investigation_resolution(None)
+                raise ConversationError('La base o il piano sono cambiati; ripeti /investigate-error.')
+            if choice == 'preview':
+                pending['previewed'] = True
+                store.set_investigation_resolution(pending)
+                lines = [current['summary'], '', f"Base verificata: {current['base_branch']} ({current['base_oid']}).",
+                         'Correzioni proposte:']
+                for change in current['changes']:
+                    lines += [f"- {change['field']}:\n  Prima: {change['old']}\n  Dopo: {change['new']}"]
+                lines += ['', 'Confermi la correzione del piano? Il nuovo digest richiederà approvazione separata.']
+                actions = ({'label': 'Conferma correzione', 'command': f'!resolve-error {identity} yes', 'style': 3},
+                           {'label': 'Annulla', 'command': f'!resolve-error {identity} no', 'style': 2})
+                return self._reply(message, 'approval_request', '\n'.join(lines),
+                                   actions=actions if message.channel.adapter == 'discord' else ())
+            turn_id = uuid.uuid4().hex
+            store.start_work(message.channel.channel_key, developer.developer_id, turn_id)
+            try:
+                applied = investigation_resolution(self.contexts.project, coordinator, binding.issue,
+                                                   pending['snapshot_id'])
+                store.set_investigation_resolution(None)
+            finally:
+                store.finish_work(turn_id)
+            prefix = '!' if message.channel.adapter == 'discord' else '/'
+            return self._reply(message, 'workflow_result',
+                               f"Piano corretto per l'attempt {applied['attempt']}; digest JSON: {applied['plan_json_sha256']}. "
+                               f"Rileggilo con {prefix}plan-info e approva il nuovo digest con {prefix}approve-plan. "
+                               'Nessuna recipe è stata riavviata.',
+                               actions=({'label': 'Rivedi piano', 'command': '!plan-info'},)
+                               if message.channel.adapter == 'discord' else ())
         if command and command.name == 'investigate-error':
             notice = self._current_supervisor_notice(store)
             if not isinstance(notice, dict) or not isinstance(notice.get('reason'), str):
@@ -1712,13 +1774,65 @@ class ConversationService:
                             artifact = store.issue_root / 'conversations/artifacts' / turn / 'supervisor-runtime/assessment-000/step-001/output.json'
                             if artifact.is_file() and not artifact.is_symlink() and artifact.stat().st_size < 128_000:
                                 evidence['assessment'] = {'path': str(artifact), 'result': _json.loads(artifact.read_text())}
+            verified_resolution = None
+            if (is_assignee and self.contexts is not None
+                    and store.snapshot()['active_work'] is None and store.get_pending() is None
+                    and store.cancel_request() is None and store.human_confirmation() is None
+                    and store.chat_clarification() is None):
+                selected = self.contexts.bound_issue(binding.issue)
+                if selected:
+                    try:
+                        verified_resolution = investigation_resolution(self.contexts.project,
+                            Path(selected['coordinator_root']), binding.issue)
+                    except ConversationError:
+                        pass
+            if verified_resolution and verified_resolution['status'] == 'ready':
+                evidence['verified_resolution'] = {key: verified_resolution[key] for key in
+                    ('summary', 'base_branch', 'base_oid', 'snapshot_id')}
             evidence['worklog_path'] = str(store.issue_root)
             prompt = ("Spiega l'ultimo blocco della issue usando solo queste prove registrate. "
                       "Distingui causa tecnica, affermazioni da riverificare e passi successivi dal thread. "
                       "Cita i file e non trattare un piano storico come stato corrente. "
+                      "Se verified_resolution è presente, usa la sua verifica della base come stato corrente; "
+                      "non suggerire di scegliere di nuovo una dipendenza già integrata. "
                       "Nessuna modifica o ripresa del workflow. Prove: " + _json.dumps(evidence, ensure_ascii=False))
-            return self._discuss(store, binding, replace(message, text=prompt), developer.developer_id,
-                                 metadata['repository'], may_operate=False, inquiry_only=True)
+            try:
+                diagnosis = self._discuss(store, binding, replace(message, text=prompt), developer.developer_id,
+                                          metadata['repository'], may_operate=False, inquiry_only=True)
+            except ConversationError:
+                if not verified_resolution or verified_resolution['status'] != 'ready':
+                    raise
+                diagnosis = self._reply(message, 'assistant_response',
+                    'La spiegazione IA non è disponibile. La correzione seguente è stata verificata dallo script del catalogo.')
+            if (not verified_resolution or verified_resolution['status'] != 'ready'
+                    or not is_assignee or self.contexts is None
+                    or store.snapshot()['active_work'] is not None or store.get_pending() is not None
+                    or store.cancel_request() is not None or store.human_confirmation() is not None
+                    or store.chat_clarification() is not None):
+                return diagnosis
+            selected = self.contexts.bound_issue(binding.issue)
+            if not selected:
+                return diagnosis
+            try:
+                resolution = investigation_resolution(self.contexts.project,
+                    Path(selected['coordinator_root']), binding.issue)
+            except ConversationError:
+                return diagnosis
+            if (resolution['status'] != 'ready'
+                    or resolution['snapshot_id'] != verified_resolution['snapshot_id']):
+                return diagnosis
+            identity = uuid.uuid4().hex[:24]
+            store.set_investigation_resolution({'id': identity,
+                'snapshot_id': resolution['snapshot_id'], 'adapter': message.channel.adapter,
+                'session': message.channel.conversation_id, 'actor': developer.developer_id,
+                'expires_at': (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(),
+                'previewed': False})
+            prefix = '!' if message.channel.adapter == 'discord' else '/'
+            actions = ({'label': 'Correggi piano', 'command': f'!resolve-error {identity} preview'},)
+            return replace(diagnosis,
+                text=diagnosis.text + '\n\nAzione verificata dal catalogo: ' + resolution['summary']
+                     + f'\nPer vedere il testo esatto: {prefix}resolve-error {identity} preview.',
+                actions=actions if message.channel.adapter == 'discord' else ())
         if command and command.name == 'confirm-catalog':
             from .catalog_confirmation import answer as answer_catalog
             identity, choice = command.argument.split(' ')
