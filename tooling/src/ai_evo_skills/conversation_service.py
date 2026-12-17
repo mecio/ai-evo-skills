@@ -1300,7 +1300,7 @@ class ConversationService:
                 text = f"{title_it if message.language == 'it' else title_en} · {text}"
                 actions = tuple({"label": value, "command": value,
                                  "style": (4 if value in {"!stop", "!oppose", "!autopilot disable"}
-                                           else 3 if value in {"!approve-plan", "!adopt-wip", "!autopilot enable"}
+                                           else 3 if value == "!autopilot enable"
                                            else 2 if category == "settings" else 1)}
                                 for value in values)
                 actions += ({"label": "← Categorie" if message.language == "it" else "← Categories",
@@ -2018,7 +2018,7 @@ class ConversationService:
                     report.get("markdown_sha256", ""), report.get("plan_json_sha256", "")) if eligible else None
                 if content_gate and content_gate["status"] == "clarification-required":
                     eligible = False
-                actions = ({"label": "Conferma approvazione", "command": f"!approve-plan {digest}"},) if (
+                actions = ({"label": "Conferma approvazione", "command": f"!approve-plan {digest}", "style": 3},) if (
                     message.channel.adapter == "discord" and eligible) else ()
                 status = report["validation"]["status"]
                 settings = revision_current(report)

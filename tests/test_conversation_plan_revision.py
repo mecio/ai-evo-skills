@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from ai_evo_skills.conversation_models import ConversationError
 from ai_evo_skills.conversation_router import parse_command
-from ai_evo_skills.discord_channel import discord_command_text
+from ai_evo_skills.discord_channel import DiscordConversationSink, discord_command_text
 from ai_evo_skills.conversation_plan_validation import revision_choices, revision_current
 from ai_evo_skills.conversation_binding import IssueBinding
 from ai_evo_skills.conversation_models import ChannelRef, InboundMessage
@@ -138,8 +138,13 @@ class PlanRevisionRoutingTests(unittest.TestCase):
                                                     identities, SimpleNamespace(developer_id="alice"))
             self.assertEqual("Piano #12907, tentativo 1: validazione required.\n"
                              "Premi Conferma approvazione.\nDettagli: !plan-info", result.text)
-            self.assertEqual(({"label": "Conferma approvazione", "command": "!approve-plan " + digest},),
+            self.assertEqual(({"label": "Conferma approvazione", "command": "!approve-plan " + digest, "style": 3},),
                              result.actions)
+            client = Mock()
+            client.find_message.return_value = None
+            client.send_message.return_value = 'sent'
+            DiscordConversationSink(client).send(result)
+            self.assertEqual(3, client.send_message.call_args.kwargs['components'][0]['components'][0]['style'])
             report["validation"]["status"] = "approved"
             with patch("ai_evo_skills.conversation_service.report_plan", return_value=report), patch(
                     "ai_evo_skills.conversation_service.preflight_plan_content", return_value=None):
