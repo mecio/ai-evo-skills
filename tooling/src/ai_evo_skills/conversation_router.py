@@ -29,7 +29,7 @@ def parse_command(text: str) -> LocalCommand | None:
         raise ConversationError("invalid help command")
     if text in {"/status", "/progress", "/progressbar", "/queue", "/stop", "/take", "/help", "/toolbar", "/oppose", "/context", "/resume",
                 "/usage", "/switch-ai", "/switch-ai-core", "/switch-ai-catalog",
-                "/sync-base", "/rebase-branch", "/plan-info", "/plan-progress"}:
+                "/sync-base", "/investigate-error", "/rebase-branch", "/plan-info", "/plan-progress"}:
         return LocalCommand(text[1:])
     for name in ("switch-ai-core", "switch-ai-catalog", "switch-ai"):
         if text.startswith(f"/{name} "):

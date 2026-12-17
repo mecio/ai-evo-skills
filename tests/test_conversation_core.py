@@ -2159,6 +2159,27 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertEqual(question, payload["pending_question"])
         self.assertEqual("Caratterizza l'Error attuale", payload["developer_reply"])
 
+    def test_investigate_error_reads_notice_and_never_starts_work(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import discord_command_text
+        service=ConversationService(self.root,self.root/'identities.json',
+                                    ConversationConfig('chat','supervise','codex'),Mock())
+        channel=ChannelRef('discord','thread')
+        binding=IssueBinding(42,self.root/'issue-42','discord','thread')
+        identities=Mock();identities.assignee.return_value=True
+        self.store.initialize_owner(channel.channel_key)
+        message=InboundMessage(channel,'investigate','alice',discord_command_text('!investigate-error'),NOW.isoformat())
+        with patch.object(service,'_current_supervisor_notice',return_value={'reason':'finding is not grounded','attempt':'attempt-01','profile':'supervised-draft-prs'}), \
+             patch.object(service,'_discuss',return_value=OutboundMessage(channel,'assistant_response','Diagnosis','investigate','result')) as discuss:
+            reply=service._handle_authorized(self.store,binding,message,
+                {'repository':'owner/repo','assignees':['alice']},identities,SimpleNamespace(developer_id='alice'))
+        self.assertEqual('assistant_response',reply.kind)
+        self.assertIn('finding is not grounded',discuss.call_args.args[2].text)
+        self.assertFalse(discuss.call_args.kwargs['may_operate'])
+        self.assertTrue(discuss.call_args.kwargs['inquiry_only'])
+        self.assertIsNone(self.store.snapshot()['active_work'])
+
     def test_issue_toolbar_pages_fit_discord_and_include_sync_base(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

@@ -1682,6 +1682,35 @@ class ConversationService:
         if owner != message.channel.channel_key:
             return self._reply(message, "error",
                                f"Il dialogo della issue è sul canale {owner}. Usa /take per chiedere il bastone.")
+        if command and command.name == 'investigate-error':
+            notice = self._current_supervisor_notice(store)
+            if not isinstance(notice, dict) or not isinstance(notice.get('reason'), str):
+                return self._reply(message, 'command_result', 'Nessun blocco del supervisor registrato per questa issue.')
+            import json as _json
+            evidence = {'issue': binding.issue, 'reason': notice['reason'],
+                        'attempt': notice.get('attempt'), 'profile': notice.get('profile')}
+            supervisor = store.issue_root / 'supervisor/state.json'
+            if supervisor.is_file() and not supervisor.is_symlink():
+                state = _json.loads(supervisor.read_text())
+                assignment_id = state.get('current_assignment')
+                if isinstance(assignment_id, str) and re.fullmatch(r'run-[0-9]{3,}', assignment_id):
+                    assignment = store.issue_root / 'supervisor/runs' / assignment_id / 'assignment.json'
+                    if assignment.is_file() and not assignment.is_symlink():
+                        record = _json.loads(assignment.read_text())
+                        evidence['assignment'] = {key: record.get(key) for key in
+                            ('assignment_id', 'status', 'release_reason', 'turn_id')}
+                        turn = record.get('turn_id')
+                        if isinstance(turn, str) and re.fullmatch(r'[0-9a-f]{32}', turn):
+                            artifact = store.issue_root / 'conversations/artifacts' / turn / 'supervisor-runtime/assessment-000/step-001/output.json'
+                            if artifact.is_file() and not artifact.is_symlink() and artifact.stat().st_size < 128_000:
+                                evidence['assessment'] = {'path': str(artifact), 'result': _json.loads(artifact.read_text())}
+            evidence['worklog_path'] = str(store.issue_root)
+            prompt = ("Spiega l'ultimo blocco della issue usando solo queste prove registrate. "
+                      "Distingui causa tecnica, affermazioni da riverificare e passi successivi dal thread. "
+                      "Cita i file e non trattare un piano storico come stato corrente. "
+                      "Nessuna modifica o ripresa del workflow. Prove: " + _json.dumps(evidence, ensure_ascii=False))
+            return self._discuss(store, binding, replace(message, text=prompt), developer.developer_id,
+                                 metadata['repository'], may_operate=False, inquiry_only=True)
         if command and command.name == 'confirm-catalog':
             from .catalog_confirmation import answer as answer_catalog
             identity, choice = command.argument.split(' ')

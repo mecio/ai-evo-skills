@@ -685,3 +685,7 @@ blocked. Existing base receipts remain pinned. Restart the bridge after deployin
 both core and catalog; the old message cannot gain new buttons retroactively.
 
 The issue `!toolbar` is paginated at 24 commands plus one navigation button per message, respecting Discord’s 25-button limit. `!toolbar 2` returns the remaining commands; `!sync-base` is available on the first page.
+
+### Investigate a stopped supervisor run
+
+`!investigate-error` in an issue thread (or `/investigate-error` in conversation CLI) reads the latest supervisor notice, assignment and recorded assessment when available. The core sends bounded, issue-scoped evidence to the catalog discussion command on its read-only inquiry route. The answer should separate the gate error from the underlying semantic problem and cite checked files. It cannot resume or approve a workflow. If no stopped run is recorded, it says so. There is one public command and one toolbar button.
