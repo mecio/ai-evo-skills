@@ -518,7 +518,7 @@ class ProjectConversationTest(unittest.TestCase):
         self.agent.run.assert_not_called()
 
     def test_issue_toolbar_buttons_render_and_route(self):
-        from ai_evo_skills.discord_channel import ISSUE_TOOLBAR_COMMANDS, DiscordConversationSink
+        from ai_evo_skills.discord_channel import ISSUE_TOOLBAR_CATEGORIES, ISSUE_TOOLBAR_COMMANDS, ISSUE_TOOLBAR_NAVIGATION, DiscordConversationSink
         from ai_evo_skills.discord_gateway import _decision_interaction_raw
         from ai_evo_skills.conversation_models import OutboundMessage
         self.assertIn("!switch-ai-catalog", ISSUE_TOOLBAR_COMMANDS)
@@ -526,18 +526,19 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertNotIn("!switch-ai-catalog codex", ISSUE_TOOLBAR_COMMANDS)
         self.assertNotIn("!switch-ai-catalog claude", ISSUE_TOOLBAR_COMMANDS)
         self.assertNotIn("!queue", ISSUE_TOOLBAR_COMMANDS)
-        self.assertEqual(25, len(ISSUE_TOOLBAR_COMMANDS))
+        self.assertEqual(27, len(ISSUE_TOOLBAR_COMMANDS))
         self.assertFalse(any(command.startswith("!switch-ai-core") for command in ISSUE_TOOLBAR_COMMANDS))
         client = Mock()
         client.find_message.return_value = None
         client.send_message.return_value = "500"
-        actions = tuple({"label": command, "command": command} for command in ISSUE_TOOLBAR_COMMANDS)
+        actions = tuple({"label": command, "command": command, "style": 2}
+                        for command in ISSUE_TOOLBAR_CATEGORIES['execution'][2])
         reply = OutboundMessage(ChannelRef("discord", "123"), "command_result",
                                 "Choose a command", "toolbar", "toolbar", actions=actions)
         DiscordConversationSink(client).send(reply)
         rows = client.send_message.call_args.kwargs["components"]
         self.assertEqual(len(actions), sum(len(row["components"]) for row in rows))
-        for command in ISSUE_TOOLBAR_COMMANDS:
+        for command in (*ISSUE_TOOLBAR_COMMANDS, *ISSUE_TOOLBAR_NAVIGATION):
             interaction = SimpleNamespace(
                 data={"custom_id": "ai-evo:command:" + command},
                 message=SimpleNamespace(author=SimpleNamespace(id=999)),
@@ -547,6 +548,9 @@ class ProjectConversationTest(unittest.TestCase):
             raw = _decision_interaction_raw(interaction, parent_id="456",
                                             bot_user_id="999", project_thread_id="124")
             self.assertEqual(command, raw["content"])
+        interaction.data = {"custom_id": "ai-evo:command:!toolbar 2"}
+        self.assertIsNone(_decision_interaction_raw(interaction, parent_id="456",
+                                                    bot_user_id="999", project_thread_id="124"))
 
     def test_project_toolbar_buttons_route_only_in_project_thread_and_replay(self):
         from dataclasses import replace

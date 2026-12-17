@@ -46,6 +46,6 @@ python3 -m unittest tests.test_issue_implementation_plan_publication.Implementat
   completed breakdown followed by an obsolete recorder input schema; recover only
   the exact verified prefix, with real Discord/catalog scenario `resume-local-breakdown`.
 
-- [Issue toolbar over Discord limit](issue-toolbar-button-limit.md): adding sync-base made the issue toolbar 27 buttons; `test_issue_toolbar_pages_fit_discord_and_include_sync_base` checks pagination and delivery.
+- [Issue toolbar over Discord limit](issue-toolbar-button-limit.md): adding sync-base made the issue toolbar 27 buttons; `test_issue_toolbar_categories_fit_discord` checks category delivery.
 
 - [Opaque supervisor stop](issue-12986-opaque-supervisor-stop.md): the `finding is not grounded` stop lacked an explanation; `test_investigate_error_reads_notice_and_never_starts_work` covers read-only diagnosis.

@@ -1289,18 +1289,26 @@ class ConversationService:
                 return self._discuss(store, binding, message, developer.developer_id,
                                      metadata["repository"], may_operate=False, diagnostics=evidence)
         if command and command.name == "toolbar":
-            from .discord_channel import ISSUE_TOOLBAR_COMMANDS
+            from .discord_channel import ISSUE_TOOLBAR_CATEGORIES
             text = ("Scegli un comando. I comandi che richiedono un riferimento si scrivono nel thread."
                     if message.language == "it" else
                     "Choose a command. Type commands that require a reference in the thread.")
-            page = int(command.argument or "1")
-            pages = [ISSUE_TOOLBAR_COMMANDS[index:index + 24]
-                     for index in range(0, len(ISSUE_TOOLBAR_COMMANDS), 24)]
-            actions = tuple({"label": value, "command": value} for value in pages[page - 1])
-            if len(pages) > 1:
-                text += f" Pagina {page} di {len(pages)}."
-                actions += ({"label": "Successivi →" if page == 1 else "← Precedenti",
-                             "command": f"!toolbar {2 if page == 1 else 1}"},)
+            if command.argument in ISSUE_TOOLBAR_CATEGORIES:
+                category = command.argument
+                title_it, title_en, values = ISSUE_TOOLBAR_CATEGORIES[category]
+                text = f"{title_it if message.language == 'it' else title_en} · {text}"
+                actions = tuple({"label": value, "command": value,
+                                 "style": (4 if value in {"!stop", "!oppose", "!autopilot disable"}
+                                           else 3 if value in {"!approve-plan", "!adopt-wip", "!autopilot enable"}
+                                           else 2 if category == "settings" else 1)}
+                                for value in values)
+                actions += ({"label": "← Categorie" if message.language == "it" else "← Categories",
+                             "command": "!toolbar", "style": 2},)
+            else:
+                actions = tuple({"label": title_it if message.language == "it" else title_en,
+                                 "command": f"!toolbar {category}",
+                                 "style": 1 if category == "execution" else 2}
+                                for category, (title_it, title_en, _) in ISSUE_TOOLBAR_CATEGORIES.items())
             return self._reply(message, "command_result", text,
                                actions=actions if message.channel.adapter == "discord" else ())
         if command and command.name == "help":

@@ -37,8 +37,8 @@ def parse_command(text: str) -> LocalCommand | None:
             if adapter not in {"codex", "claude"}:
                 raise ConversationError(f"use /{name} [codex|claude]")
             return LocalCommand(name, adapter)
-    if text in {"/toolbar 1", "/toolbar 2"}:
-        return LocalCommand("toolbar", text[-1])
+    if text in {"/toolbar status", "/toolbar plan", "/toolbar execution", "/toolbar settings"}:
+        return LocalCommand("toolbar", text.partition(" ")[2])
     if text == "/autopilot" or text.startswith("/autopilot "):
         argument = text.partition(" ")[2] or "status"
         if argument not in {"enable", "disable", "status"}:

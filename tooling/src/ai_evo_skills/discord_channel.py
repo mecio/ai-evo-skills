@@ -19,13 +19,14 @@ PROJECT_TOOLBAR_COMMANDS = frozenset({
     "!issues", "!overview", "!usage", "!switch-ai-core", "!switch-ai-catalog", "!switch-ai-core codex", "!switch-ai-core claude", "!switch-ai-catalog codex", "!switch-ai-catalog claude", "!context", "!skill recipe", "!skill cmd",
     "!status", "!new-issue", "!help", "!language it", "!language en",
 })
-ISSUE_TOOLBAR_COMMANDS = (
-    "!status", "!progress", "!progressbar", "!investigate-error", "!plan-info", "!plan-progress", "!approve-plan", "!adopt-wip", "!revise-plan", "!sync-base",
-    "!context", "!refine", "!run", "!resume", "!stop", "!take", "!oppose",
-    "!autopilot status", "!autopilot enable", "!autopilot disable",
-    "!switch-ai-catalog", "!skill recipe", "!skill cmd",
-    "!help", "!language it", "!language en", "!rebase-branch",
-)
+ISSUE_TOOLBAR_CATEGORIES = {
+    "status": ("Stato", "Status", ("!status", "!progress", "!progressbar", "!investigate-error")),
+    "plan": ("Piano", "Plan", ("!plan-info", "!plan-progress", "!approve-plan", "!revise-plan", "!sync-base", "!context", "!refine")),
+    "execution": ("Esecuzione", "Execution", ("!run", "!resume", "!stop", "!take", "!oppose", "!adopt-wip", "!rebase-branch", "!skill recipe", "!skill cmd")),
+    "settings": ("Impostazioni", "Settings", ("!autopilot status", "!autopilot enable", "!autopilot disable", "!switch-ai-catalog", "!language it", "!language en", "!help")),
+}
+ISSUE_TOOLBAR_COMMANDS = tuple(command for _, _, commands in ISSUE_TOOLBAR_CATEGORIES.values() for command in commands)
+ISSUE_TOOLBAR_NAVIGATION = frozenset({"!toolbar", *(f"!toolbar {category}" for category in ISSUE_TOOLBAR_CATEGORIES)})
 _KIND_SYMBOL = {
     "activity": "🔵", "assistant_response": "🔵", "command_result": "🔵",
     "workflow_result": "🟦", "handoff_result": "🟦",
@@ -147,10 +148,13 @@ class DiscordConversationSink:
                                 or re.fullmatch(r"!switch-ai-catalog (?:codex|claude)", command)
                                 or re.fullmatch(r"!choose-context [0-9a-f]{32} [1-9][0-9]{0,3}", command)
                                 or PROJECT_IMPORT_ACTION.fullmatch(command)
-                                or re.fullmatch(r"!toolbar [12]", command)
+                                or command in ISSUE_TOOLBAR_NAVIGATION
                                 or command in PROJECT_TOOLBAR_COMMANDS or command in ISSUE_TOOLBAR_COMMANDS)):
                     raise ConversationError("invalid Discord decision action")
-                buttons.append({"type": 2, "style": 2 if command.startswith("!discuss-choice") else 1,
+                style = action.get("style", 2 if command.startswith("!discuss-choice") else 1)
+                if type(style) is not int or style not in (1, 2, 3, 4):
+                    raise ConversationError("invalid Discord button style")
+                buttons.append({"type": 2, "style": style,
                                 "label": label, "custom_id": "ai-evo:command:" + command})
             components = [{"type": 1, "components": buttons[index:index + 5]}
                           for index in range(0, len(buttons), 5)]

@@ -500,10 +500,9 @@ recommendation stops planning instead of executing another recipe. Refinement
 runs the mapped recipe; it does not start the supervisor, enable autopilot, or
 authorize issue edits. Use `!run` afterwards when ready to proceed.
 
-The issue toolbar includes `!refine`. To stay within Discord's 25-button limit,
-the catalog-AI selector opens its existing submenu instead of duplicating both
-AI choices in the main toolbar. CLI help and Discord `!refine --help` describe
-the same command.
+The issue toolbar offers `!refine` under **Plan**. The catalog-AI selector
+opens its existing submenu under **Settings**. CLI help and Discord
+`!refine --help` describe the same command.
 
 
 ### Guided issue context selection
@@ -684,7 +683,7 @@ checkout or push. Fetch may refresh remote-tracking data even when the update is
 blocked. Existing base receipts remain pinned. Restart the bridge after deploying
 both core and catalog; the old message cannot gain new buttons retroactively.
 
-The issue `!toolbar` is paginated at 24 commands plus one navigation button per message, respecting Discord’s 25-button limit. `!toolbar 2` returns the remaining commands; `!sync-base` is available on the first page.
+The issue `!toolbar` opens four categories: **Status**, **Plan**, **Execution** and **Settings**. The Settings category includes Autopilot, catalog AI and language. Open a category to see its command buttons; `!sync-base` is under Plan. The labels follow the conversation language. Gray buttons navigate and show settings, blue buttons start ordinary actions, green buttons confirm or enable, and red buttons stop, oppose or disable. Each message stays below Discord's 25-button limit.
 
 ### Investigate a stopped supervisor run
 

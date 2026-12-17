@@ -103,8 +103,8 @@ class ConversationRefineTest(unittest.TestCase):
     def test_help_and_toolbar_expose_refine_without_running_it(self):
         help_reply = self.send('!refine --help')
         self.assertIn('--new-attempt',help_reply.text)
-        toolbar = self.send('!toolbar')
-        self.assertIn({'label':'!refine','command':'!refine'},toolbar.actions)
+        toolbar = self.send('!toolbar plan')
+        self.assertTrue(any(action['command'] == '!refine' for action in toolbar.actions))
         self.assertLessEqual(len(toolbar.actions),25)
         self.agent.invoke_skill.assert_not_called()
 

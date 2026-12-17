@@ -2180,30 +2180,38 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertTrue(discuss.call_args.kwargs['inquiry_only'])
         self.assertIsNone(self.store.snapshot()['active_work'])
 
-    def test_issue_toolbar_pages_fit_discord_and_include_sync_base(self):
+    def test_issue_toolbar_categories_fit_discord(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from ai_evo_skills.discord_channel import ISSUE_TOOLBAR_COMMANDS, discord_command_text
+        from ai_evo_skills.discord_channel import ISSUE_TOOLBAR_CATEGORIES, ISSUE_TOOLBAR_COMMANDS, discord_command_text
         service = ConversationService(self.root, self.root/'identities.json',
                                       ConversationConfig('chat','supervise','codex'), Mock())
         channel = ChannelRef('discord','thread')
         binding = IssueBinding(42,self.root/'issue-42','discord','thread')
         identities = Mock(); identities.assignee.return_value = True
         responses = []
-        for number, content in enumerate(('!toolbar','!toolbar 2'), 1):
+        requests = ('!toolbar', *(f'!toolbar {category}' for category in ISSUE_TOOLBAR_CATEGORIES))
+        for number, content in enumerate(requests, 1):
             message = InboundMessage(channel,str(number),'alice',discord_command_text(content),NOW.isoformat())
             response = service._handle_authorized(self.store,binding,message,
                 {'repository':'owner/repo','assignees':['alice']},identities,SimpleNamespace(developer_id='alice'))
             self.assertLessEqual(len(response.actions),25)
             responses.append(response)
-        commands = [action['command'] for response in responses for action in response.actions]
-        self.assertEqual(set(ISSUE_TOOLBAR_COMMANDS),set(commands)-{'!toolbar 1','!toolbar 2'})
+        self.assertEqual({f'!toolbar {category}' for category in ISSUE_TOOLBAR_CATEGORIES},
+                         {action['command'] for action in responses[0].actions})
+        commands = [action['command'] for response in responses[1:] for action in response.actions]
+        self.assertEqual(set(ISSUE_TOOLBAR_COMMANDS),set(commands)-{'!toolbar'})
         self.assertIn('!sync-base',commands)
-        self.assertEqual('toolbar',parse_command('/toolbar 2').name)
+        self.assertIn('!autopilot enable', [action['command'] for action in responses[4].actions])
+        self.assertEqual(4, next(action['style'] for action in responses[3].actions if action['command']=='!stop'))
+        self.assertEqual(2, next(action['style'] for action in responses[4].actions if action['command']=='!toolbar'))
+        self.assertEqual('settings',parse_command('/toolbar settings').argument)
+        with self.assertRaises(ConversationError):
+            parse_command('/toolbar 2')
         client=Mock();client.find_message.return_value=None;client.send_message.return_value='sent'
         sink=DiscordConversationSink(client)
         for response in responses: sink.send(response)
-        self.assertEqual(2,client.send_message.call_count)
+        self.assertEqual(len(requests),client.send_message.call_count)
 
     def test_discord_sink_attaches_guided_buttons_only_to_last_part(self):
         from unittest.mock import Mock
