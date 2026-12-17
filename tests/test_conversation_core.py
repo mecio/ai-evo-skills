@@ -2159,6 +2159,31 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertEqual(question, payload["pending_question"])
         self.assertEqual("Caratterizza l'Error attuale", payload["developer_reply"])
 
+    def test_issue_toolbar_pages_fit_discord_and_include_sync_base(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import ISSUE_TOOLBAR_COMMANDS, discord_command_text
+        service = ConversationService(self.root, self.root/'identities.json',
+                                      ConversationConfig('chat','supervise','codex'), Mock())
+        channel = ChannelRef('discord','thread')
+        binding = IssueBinding(42,self.root/'issue-42','discord','thread')
+        identities = Mock(); identities.assignee.return_value = True
+        responses = []
+        for number, content in enumerate(('!toolbar','!toolbar 2'), 1):
+            message = InboundMessage(channel,str(number),'alice',discord_command_text(content),NOW.isoformat())
+            response = service._handle_authorized(self.store,binding,message,
+                {'repository':'owner/repo','assignees':['alice']},identities,SimpleNamespace(developer_id='alice'))
+            self.assertLessEqual(len(response.actions),25)
+            responses.append(response)
+        commands = [action['command'] for response in responses for action in response.actions]
+        self.assertEqual(set(ISSUE_TOOLBAR_COMMANDS),set(commands)-{'!toolbar 1','!toolbar 2'})
+        self.assertIn('!sync-base',commands)
+        self.assertEqual('toolbar',parse_command('/toolbar 2').name)
+        client=Mock();client.find_message.return_value=None;client.send_message.return_value='sent'
+        sink=DiscordConversationSink(client)
+        for response in responses: sink.send(response)
+        self.assertEqual(2,client.send_message.call_count)
+
     def test_discord_sink_attaches_guided_buttons_only_to_last_part(self):
         from unittest.mock import Mock
         client = Mock()

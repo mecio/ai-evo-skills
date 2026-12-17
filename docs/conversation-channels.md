@@ -683,3 +683,5 @@ other checked-out worktrees, and serialize updates. No reset, autostash, rebase,
 checkout or push. Fetch may refresh remote-tracking data even when the update is
 blocked. Existing base receipts remain pinned. Restart the bridge after deploying
 both core and catalog; the old message cannot gain new buttons retroactively.
+
+The issue `!toolbar` is paginated at 24 commands plus one navigation button per message, respecting Discord’s 25-button limit. `!toolbar 2` returns the remaining commands; `!sync-base` is available on the first page.

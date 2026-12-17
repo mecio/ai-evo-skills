@@ -45,3 +45,5 @@ python3 -m unittest tests.test_issue_implementation_plan_publication.Implementat
 - [Local recipe journal resume](issue-12986-local-recipe-journal-resume.md):
   completed breakdown followed by an obsolete recorder input schema; recover only
   the exact verified prefix, with real Discord/catalog scenario `resume-local-breakdown`.
+
+- [Issue toolbar over Discord limit](issue-toolbar-button-limit.md): adding sync-base made the issue toolbar 27 buttons; `test_issue_toolbar_pages_fit_discord_and_include_sync_base` checks pagination and delivery.

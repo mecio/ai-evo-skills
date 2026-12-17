@@ -1293,7 +1293,14 @@ class ConversationService:
             text = ("Scegli un comando. I comandi che richiedono un riferimento si scrivono nel thread."
                     if message.language == "it" else
                     "Choose a command. Type commands that require a reference in the thread.")
-            actions = tuple({"label": value, "command": value} for value in ISSUE_TOOLBAR_COMMANDS)
+            page = int(command.argument or "1")
+            pages = [ISSUE_TOOLBAR_COMMANDS[index:index + 24]
+                     for index in range(0, len(ISSUE_TOOLBAR_COMMANDS), 24)]
+            actions = tuple({"label": value, "command": value} for value in pages[page - 1])
+            if len(pages) > 1:
+                text += f" Pagina {page} di {len(pages)}."
+                actions += ({"label": "Successivi →" if page == 1 else "← Precedenti",
+                             "command": f"!toolbar {2 if page == 1 else 1}"},)
             return self._reply(message, "command_result", text,
                                actions=actions if message.channel.adapter == "discord" else ())
         if command and command.name == "help":
