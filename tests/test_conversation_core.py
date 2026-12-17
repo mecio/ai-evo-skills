@@ -1694,12 +1694,45 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
             identities, SimpleNamespace(developer_id="alice"))
         self.assertEqual(reply.actions, status.actions)
         self.assertIn("Passo disponibile", status.text)
+        with patch.object(service, "_run", return_value={**output, "next_actions": ["sync_base"]}):
+            sync = service._supervise(self.store, binding, request, "alice", "supervised-local")
+        self.assertEqual(({"label": "Aggiorna base", "command": "!sync-base"},), sync.actions)
+        unsupported = {**output}
+        unsupported.pop("next_actions")
+        unsupported["decision_request"] = {"question": "Quale base?", "options": [
+            {"id": "reconcile_remote", "label": "Riconcilia", "description": "Verifica i ref"},
+            {"id": "accept_local_head", "label": "Usa HEAD", "description": "Procedi"}]}
+        with patch.object(service, "_run", return_value=unsupported):
+            with self.assertRaisesRegex(ConversationError, "unsupported supervisor decision option"):
+                service._supervise(self.store, binding, request, "alice", "supervised-local")
         for invalid in (["revise_plan", "revise_plan"], ["approve_plan"],
                         ["plan_info", {"command": "!run"}]):
             with self.subTest(invalid=invalid), patch.object(service, "_run", return_value={
                     **output, "next_actions": invalid}):
                 with self.assertRaisesRegex(ConversationError, "invalid supervisor next actions"):
                     service._supervise(self.store, binding, request, "alice", "supervised-local")
+
+    def test_old_local_head_choice_cannot_start_supervisor_without_validated_command(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        self.store.initialize_owner("discord")
+        self.store.set_supervisor_notice("Quale base?", waiting=True, profile="supervised-local",
+                                         decision_request={"id": "673a57c8d6ff4299", "question": "Quale base?",
+                                           "options": [{"id": "accept_local_head", "label": "Usa HEAD", "description": "Continua"}]})
+        message = InboundMessage(ChannelRef("discord", "thread"), "old-choice", "alice",
+                                 discord_command_text("!choose 673a57c8d6ff4299 accept_local_head"),
+                                 NOW.isoformat(), language="it")
+        identities = Mock(); identities.assignee.return_value = True
+        with patch.object(service, "_supervise") as resume:
+            reply = service._handle_authorized(self.store, IssueBinding(42, self.root / "issue-42", "discord", "thread"),
+                                               message, {"repository": "owner/repo", "assignees": ["alice"]},
+                                               identities, SimpleNamespace(developer_id="alice"))
+        resume.assert_not_called()
+        self.assertEqual("error", reply.kind)
+        self.assertFalse(reply.actions)
+        self.assertIn("!run", reply.text)
 
     def test_sync_base_is_scoped_to_owner_and_draft_without_ai_or_plan_approval(self):
         from types import SimpleNamespace

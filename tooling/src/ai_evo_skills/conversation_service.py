@@ -319,11 +319,11 @@ class ConversationService:
     @staticmethod
     def _supervisor_next_actions(names: list[str], language: str) -> tuple[dict[str, str], ...]:
         labels = ({"plan_info": "Piano", "revise_plan": "Completa piano",
-                   "run_menu": "Avvia workflow", "status": "Stato"} if language == "it" else
+                   "run_menu": "Avvia workflow", "status": "Stato", "sync_base": "Aggiorna base"} if language == "it" else
                   {"plan_info": "Plan", "revise_plan": "Complete plan",
-                   "run_menu": "Start workflow", "status": "Status"})
+                   "run_menu": "Start workflow", "status": "Status", "sync_base": "Sync base"})
         commands = {"plan_info": "!plan-info", "revise_plan": "!revise-plan",
-                    "run_menu": "!run", "status": "!status"}
+                    "run_menu": "!run", "status": "!status", "sync_base": "!sync-base"}
         return tuple({"label": labels[name], "command": commands[name]} for name in names)
 
     @staticmethod
@@ -1978,6 +1978,8 @@ class ConversationService:
             option = next((item for item in request["options"] if item["id"] == option_id), None)
             if option is None:
                 return self._reply(message, "error", "Opzione non valida per la domanda corrente.")
+            if option_id == "accept_local_head" and request.get("resolution") is None:
+                return self._reply(message, "error", "Questa scelta non dispone di un comando validato. Usa !run per rivalutare la base; se è solo indietro, il supervisor proporrà !sync-base dopo i controlli Git.")
             resolution = request.get("resolution")
             if resolution is not None:
                 if resolution.get("kind") != "workflow-entry":
@@ -3072,6 +3074,8 @@ class ConversationService:
                         or not 1 <= len(option["description"]) <= 300):
                     raise ConversationError("invalid supervisor decision option")
                 ids.add(option["id"])
+            if "accept_local_head" in ids:
+                raise ConversationError("unsupported supervisor decision option: accept_local_head")
             resolution = decision.get("resolution")
             if resolution is not None and (
                     not isinstance(resolution, dict)
@@ -3093,7 +3097,7 @@ class ConversationService:
                 status != "handoff-required" or decision is not None
                 or not isinstance(next_actions, list) or not 1 <= len(next_actions) <= 3
                 or any(not isinstance(item, str) or item not in {
-                    "plan_info", "revise_plan", "run_menu", "status"} for item in next_actions)
+                    "plan_info", "revise_plan", "run_menu", "status", "sync_base"} for item in next_actions)
                 or len(set(next_actions)) != len(next_actions)):
             raise ConversationError("invalid supervisor next actions")
         if (requested_action == "resume-interrupted-implementation"

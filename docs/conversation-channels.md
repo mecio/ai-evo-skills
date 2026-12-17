@@ -203,6 +203,14 @@ question open. The CLI displays the same options with `/choose <question-id> <op
 reply shows the current question and each option's consequence. Supervisors without
 `decision_request` retain their existing text handoff. Plan validation and remote effects still
 pass their specific gates.
+For a registered base that is only behind its local remote-tracking ref, the catalog
+can return `next_actions: ["sync_base"]`; the active adapter shows **Sync base**
+(`!sync-base` on Discord). The direct command rechecks the plan, attempt, ownership,
+Git state, and fast-forward condition. A supervisor question cannot offer
+`accept_local_head` without a validated command to consume it; clicks on older
+versions of that choice are rejected before starting a new supervisor run; `!run`
+reevaluates the base and offers the guarded action only when the local Git evidence
+supports it.
 
 ### Context selection
 
