@@ -2782,6 +2782,25 @@ def cmd_recipe_advance(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_resolution_candidate(args: argparse.Namespace) -> None:
+    from .outcome_resolution_cache import propose, verify, review_bundle
+    worklog = resolve_worklog_root(Path.cwd())
+    try:
+        if args.resolution_command == 'propose':
+            path = Path(args.proposal)
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
+                raise ValueError('proposal must be a regular JSON file up to 64 KiB')
+            proposal = strict_json(path.read_text(encoding='utf-8'))
+            result = propose(worklog, args.issue, args.attempt, Path(args.source), proposal)
+        elif args.resolution_command == 'verify':
+            result = verify(worklog, args.issue, args.attempt, args.candidate_id, Path(args.after), args.action_evidence)
+        else:
+            result = review_bundle(worklog, args.issue, args.attempt, args.candidate_id)
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise EvoError(str(exc)) from exc
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
+
+
 def cmd_activity_note(args: argparse.Namespace) -> None:
     if args.context:
         supplied = [args.issue, args.session, args.recipe, args.command]
@@ -3774,6 +3793,27 @@ def parser() -> argparse.ArgumentParser:
     derived.add_argument("--link-resource-version", required=True)
     derived.add_argument("--relation-digest", required=True)
     derived.set_defaults(func=cmd_autopilot)
+    resolutions = work_sub.add_parser('resolutions', help='record evidence-backed outcome resolution candidates')
+    resolution_sub = resolutions.add_subparsers(dest='resolution_command', required=True)
+    proposal = resolution_sub.add_parser('propose', help='record an AI-proposed route for a fallback or unmapped outcome')
+    proposal.add_argument('--issue', type=int, required=True)
+    proposal.add_argument('--attempt', required=True)
+    proposal.add_argument('--source', required=True, help='runtime artifact directory with a fallback or unmapped resolution')
+    proposal.add_argument('--proposal', required=True, help='JSON file matching the proposal schema')
+    proposal.set_defaults(func=cmd_resolution_candidate)
+    verification = resolution_sub.add_parser('verify', help='replay a later result and record an observed postcondition')
+    verification.add_argument('--issue', type=int, required=True)
+    verification.add_argument('--attempt', required=True)
+    verification.add_argument('--candidate-id', required=True)
+    verification.add_argument('--after', required=True, help='later runtime artifact directory')
+    verification.add_argument('--action-evidence', required=True,
+                              help='relative JSON receipt under the issue attempt for the attempted action')
+    verification.set_defaults(func=cmd_resolution_candidate)
+    review = resolution_sub.add_parser('review-bundle', help='export a verified candidate and inactive catalog rule for code review')
+    review.add_argument('--issue', type=int, required=True)
+    review.add_argument('--attempt', required=True)
+    review.add_argument('--candidate-id', required=True)
+    review.set_defaults(func=cmd_resolution_candidate)
     activity_root = work_sub.add_parser(
         "activity", help="record structured issue-worklog activity",
         description="Append best-effort progress, completion, waiting or failure notes to an issue worklog.",

@@ -90,8 +90,8 @@ trusted context fields. The current command and recipe runners pass only the
 validated output; integrations that provide context must verify its provenance.
 The core derives `reason_code` and `next_actions` without
 reading the human `reason`. It writes `resolution.json` beside command artifacts;
-the public command JSON and existing wire protocol remain unchanged. An unmatched
-status produces `mapping: unmapped` and no action. Actions are navigation hints,
+the public command JSON and existing wire protocol remain unchanged. A generic rule marked `fallback: true` remains eligible for investigation; an
+unmatched status produces `mapping: unmapped` and no action. Actions are navigation hints,
 never grants to write, publish, approve, or bypass a gate. The target command must
 revalidate its normal preconditions.
 
@@ -100,3 +100,5 @@ The reusable resolver is `outcome_resolution.py`; its sidecar contract is
 resolution must be verified against current evidence and reviewed as a catalog
 change before it can become a reusable rule. A local history of attempts is not
 an authority source.
+
+For fallback or unmapped outcomes, see the [resolution candidate cache](outcome-resolution-cache.md).
