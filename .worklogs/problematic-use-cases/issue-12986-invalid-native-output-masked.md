@@ -24,3 +24,17 @@ checks the visible error and proves the recovery helper is not called. The
 adjacent `test_host_recovers_valid_native_output_when_only_delivery_failed`
 and `test_output_contract.OutputContractTest.test_recovers_completed_native_output_after_broken_delivery_only`
 preserve valid broken-pipe recovery.
+
+## Released run without a recovery checkpoint
+
+After the catalog accepted the single-issue output and recognized the saved
+native artifact, two `!resume` requests still failed with a preparation error.
+The core routing accepted a released run only through an existing recovery
+checkpoint, WIP adoption or failed workspace preparation. The original 04 had
+none of these: it stopped after producing a commit but before recording step 3.
+The project now maps its local recovery report and recovery recipe. The core
+checks that the report describes the current issue/session/profile and mapped
+recipe, then routes to the existing supervisor recovery action. Catalog gates
+are rechecked before work. `test_resume_uses_project_verified_recovery_for_released_native_output`
+protects the routing, while the catalog's saved-native recovery test exercises
+report, inspect, test receipt, checkpoint and finalize on local repositories.

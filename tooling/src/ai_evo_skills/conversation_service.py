@@ -812,6 +812,44 @@ class ConversationService:
             raise ConversationError("Non risulta una preparazione interrotta verificata per questa issue.") from exc
         return assignment["profile"]
 
+    def _released_implementation_recovery_profile(self, store: IssueConversationStore) -> str | None:
+        """Use a project-verified recovery report for a released 04 without a checkpoint."""
+        if self.contexts is None or self.config.supervisor_control_script is None:
+            return None
+        selected = self.contexts.bound_issue(store.issue)
+        if selected is None:
+            return None
+        from .conversation_plan_validation import local_handoff_script, _call
+        coordinator = Path(selected["coordinator_root"])
+        try:
+            script = local_handoff_script(self.contexts.project, coordinator, "implementation_recovery")
+        except ConversationError as exc:
+            if str(exc) == "project handoff is not configured: implementation_recovery":
+                return None  # Older catalogs keep their existing resume behavior.
+            raise
+        report = _call(script, coordinator, ["report", "--issue", str(store.issue)])
+        if report.get("status") != "implementation-recovery-required":
+            return None
+        kind, recipe = project_handoff_skill(self.contexts.project, "implementation_recovery_recipe")
+        resolved = report.get("resolved_inputs")
+        session = report.get("worklog_session_name")
+        if (kind != "recipe" or report.get("recommended_recipe") != recipe
+                or report.get("schema_version") != 1 or report.get("issue") != store.issue
+                or report.get("missing_inputs") != [] or not isinstance(resolved, dict)
+                or resolved.get("issue") != str(store.issue)
+                or not isinstance(session, str)
+                or re.fullmatch(rf"issue-{store.issue}/attempt-[0-9]{{2,}}/04-implement-attempt-[0-9]{{2,}}", session) is None
+                or resolved.get("worklog_session_name") != session
+                or resolved.get("profile") not in {"supervised-local", "supervised-branch-only", "supervised-draft-prs"}):
+            raise ConversationError("Il report di recupero della 04 non coincide con la issue o con la recipe mappata.")
+        control = ProjectSupervisorControl(coordinator, self.worklog_root,
+                                           self.config.supervisor_control_script)
+        assignment = control.inspect(store.issue)
+        if (assignment is None or assignment.get("status") != "released"
+                or assignment.get("profile") != resolved["profile"]):
+            raise ConversationError("L'assegnazione rilasciata non coincide con il recupero verificato della 04.")
+        return resolved["profile"]
+
     def _status_recovery_hint(self, store: IssueConversationStore, state: dict[str, Any],
                               message: InboundMessage, *, is_assignee: bool) -> str:
         """Recommend a next step only when the recorded state supports it."""
@@ -2537,7 +2575,9 @@ class ConversationService:
             try:
                 profile = self._resumable_supervisor_profile(store)
             except ConversationError:
-                profile = self._released_preparation_profile(store)
+                profile = self._released_implementation_recovery_profile(store)
+                if profile is None:
+                    profile = self._released_preparation_profile(store)
             return self._supervise(store, binding, message, developer.developer_id, profile,
                                    requested_action=(None if self._ordinary_reentry_after_interruption(store)
                                                      else "resume-interrupted-implementation"))

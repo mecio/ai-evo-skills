@@ -317,6 +317,72 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         with self.assertRaises(ConversationError):
             ConversationService._unstarted_recovery_profile(self.store)
 
+    def test_resume_uses_project_verified_recovery_for_released_native_output(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        project = self.root / '.ai-evo-prj'
+        mapping = project / 'skills/config/conversations.yaml'
+        mapping.parent.mkdir(parents=True)
+        mapping.write_text('handoffs:\n'
+            '  implementation_recovery: {kind: local-script, path: scripts/recovery-report, protocol: 1}\n'
+            '  implementation_recovery_recipe: {kind: recipe, name: example-recover}\n')
+        recipe = project / 'skills/catalog/recipes/example-recover'
+        recipe.mkdir(parents=True)
+        (recipe / 'SKILL.md').write_text('---\nname: example-recover\nmetadata: {ai-evo-kind: recipe}\n---\n')
+        script = project / 'scripts/recovery-report'
+        script.parent.mkdir()
+        script.write_text('''#!/usr/bin/env python3
+from pathlib import Path
+import sys
+if sys.argv[1:] != ['report', '--issue', '42']:
+    raise SystemExit(2)
+print(Path(__file__).with_name('recovery-report.json').read_text())
+''')
+        script.chmod(0o700)
+        report_path = script.with_name('recovery-report.json')
+        report = {'schema_version': 1, 'issue': 42, 'status': 'implementation-recovery-required',
+                  'recommended_recipe': 'example-recover', 'missing_inputs': [],
+                  'worklog_session_name': 'issue-42/attempt-01/04-implement-attempt-01',
+                  'resolved_inputs': {'issue': '42', 'profile': 'supervised-draft-prs',
+                                      'worklog_session_name': 'issue-42/attempt-01/04-implement-attempt-01'}}
+        report_path.write_text(json.dumps(report))
+        contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {
+            'coordinator_root': str(self.root)})
+        service = ConversationService(self.root, self.root / 'identities.json',
+            ConversationConfig('chat', 'supervise', 'codex',
+                               supervisor_control_script='scripts/supervisor'), Mock(), contexts)
+        control = Mock()
+        control.inspect.return_value = {'assignment_id': 'run-015', 'status': 'released',
+                                        'profile': 'supervised-draft-prs'}
+        self.store.initialize_owner('discord')
+        message = InboundMessage(ChannelRef('discord', 'thread-42'), 'resume', 'user-1',
+                                 '/resume', NOW.isoformat())
+        identities = Mock(); identities.assignee.return_value = True
+        expected = OutboundMessage(message.channel, 'workflow_result', 'resumed', 'resume', 'resume')
+        with patch('ai_evo_skills.conversation_service.ProjectSupervisorControl', return_value=control), \
+             patch.object(service, '_resumable_supervisor_profile', side_effect=ConversationError('no checkpoint')), \
+             patch.object(service, '_released_preparation_profile') as preparation, \
+             patch.object(service, '_supervise', return_value=expected) as supervise:
+            result = service._handle_authorized(self.store, IssueBinding(
+                42, self.root / 'issue-42', 'discord', 'thread-42'), message,
+                {'repository': 'owner/repo', 'assignees': ['alice']}, identities,
+                SimpleNamespace(developer_id='alice'))
+            self.assertIs(result, expected)
+            self.assertEqual('supervised-draft-prs', supervise.call_args.args[4])
+            self.assertEqual('resume-interrupted-implementation',
+                             supervise.call_args.kwargs['requested_action'])
+            preparation.assert_not_called()
+            report['recommended_recipe'] = 'another-recipe'
+            report_path.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ConversationError, 'recipe mappata'):
+                service._released_implementation_recovery_profile(self.store)
+            report['recommended_recipe'] = 'example-recover'
+            report_path.write_text(json.dumps(report))
+            control.inspect.return_value['status'] = 'active'
+            with self.assertRaisesRegex(ConversationError, 'assegnazione rilasciata'):
+                service._released_implementation_recovery_profile(self.store)
+
     def test_resume_accepts_verified_released_preparation_retry(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock

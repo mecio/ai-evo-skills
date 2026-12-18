@@ -23,7 +23,7 @@ def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     if role not in {"plan_validation", "implementation_plan", "plan_revision_choices",
                     "plan_revision_preflight", "plan_revision_base", "plan_revision_apply",
                     "plan_content_preflight", "wip_adoption", "recipe_journal_recovery", "sync_base",
-                    "investigation_resolution"}:
+                    "investigation_resolution", "implementation_recovery"}:
         raise ConversationError("unknown local handoff")
     index = project / ".ai-evo-prj/skills/config/conversations.yaml"
     try:

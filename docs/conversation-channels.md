@@ -615,6 +615,18 @@ rejection, missing capability, foreign responses and single consumption. A live
 Claude/Codex UI check is still required on the user's client version.
 
 
+### Resume a released implementation before its first checkpoint
+
+A project may map `handoffs.implementation_recovery` to its local workflow report
+and `handoffs.implementation_recovery_recipe` to the corresponding recovery recipe.
+When a released supervisor run has no recovery checkpoint, `!resume` asks the
+project report whether the original implementation is recoverable. The core
+checks the issue, mapped recipe, original session, profile and released
+assignment before passing `requested_action=resume-interrupted-implementation`
+to the supervisor. The catalog then revalidates the native output, Git state,
+remote branch and test evidence under its normal gates. The preparation retry
+path remains available for a distinct, verified preparation failure.
+
 ### Recover a verified local recipe journal with `!resume`
 
 A project may map `handoffs.recipe_journal_recovery` to a local inspection script

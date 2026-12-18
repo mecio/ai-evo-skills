@@ -244,6 +244,7 @@ free-form semantic decisions and never bypasses command/recipe contracts.
 
 | Need | Core component | Project responsibility |
 | --- | --- | --- |
+| Resume a released implementation before its first checkpoint | `conversation_service` → mapped `implementation_recovery` report and `implementation_recovery_recipe` → project supervisor | Bind the released assignment and original session; catalog scripts revalidate native output, Git, remote state and test receipts. |
 | Resume a verified recipe prefix from a conversation | `conversation_service` → mapped `recipe_journal_recovery` inspection → `supervisor_runtime` recovery phases → `conversation_skill_runner` / `recovery.recover_prefix` | Decide eligible recipe/checkpoint, validate lineage and dependencies, bind/reverify new assignment and complete worklog. Core never hardcodes catalog recipe names. |
 
 | Need | Component | Contract |
