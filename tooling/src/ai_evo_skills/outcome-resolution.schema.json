@@ -2,16 +2,47 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "mapping", "outcome_status", "reason_code", "next_actions"],
+  "required": [
+    "schema_version",
+    "mapping",
+    "outcome_status",
+    "reason_code",
+    "next_actions"
+  ],
   "properties": {
-    "schema_version": {"const": 1},
-    "mapping": {"enum": ["mapped", "unmapped"]},
-    "outcome_status": {"type": "string", "minLength": 1},
-    "reason_code": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,95}$"},
+    "schema_version": {
+      "const": 1
+    },
+    "mapping": {
+      "enum": [
+        "mapped",
+        "fallback",
+        "unmapped"
+      ]
+    },
+    "outcome_status": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason_code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,95}$"
+    },
     "next_actions": {
-      "type": "array", "maxItems": 3, "uniqueItems": true,
-      "items": {"enum": ["status", "plan_info", "revise_plan", "run_menu",
-                         "sync_base", "resume", "investigate_error"]}
+      "type": "array",
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "status",
+          "plan_info",
+          "revise_plan",
+          "run_menu",
+          "sync_base",
+          "resume",
+          "investigate_error"
+        ]
+      }
     }
   }
 }

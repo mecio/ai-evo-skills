@@ -27,8 +27,9 @@ def validate_policy(policy: Any) -> None:
     if not isinstance(rules, list) or not rules:
         raise ValueError('outcome resolution policy requires rules')
     for rule in rules:
-        if (not isinstance(rule, dict) or set(rule) - {'status', 'reason_code', 'next_actions', 'when'}
+        if (not isinstance(rule, dict) or set(rule) - {'status', 'reason_code', 'next_actions', 'when', 'fallback'}
                 or set(rule) & {'status', 'reason_code', 'next_actions'} != {'status', 'reason_code', 'next_actions'}
+                or ('fallback' in rule and type(rule['fallback']) is not bool)
                 or not isinstance(rule['status'], str) or not rule['status']
                 or not isinstance(rule['reason_code'], str)
                 or not 1 <= len(rule['reason_code']) <= 96
@@ -64,7 +65,7 @@ def resolve(schema: dict[str, Any], value: Any, *, context: dict[str, Any] | Non
                 ('output', value), ('context', context))
                 for key, expected in when.get(group, {}).items()):
             continue
-        result = {'schema_version': 1, 'mapping': 'mapped',
+        result = {'schema_version': 1, 'mapping': 'fallback' if rule.get('fallback') else 'mapped',
                   'outcome_status': value['status'],
                   'reason_code': rule['reason_code'],
                   'next_actions': rule['next_actions']}
