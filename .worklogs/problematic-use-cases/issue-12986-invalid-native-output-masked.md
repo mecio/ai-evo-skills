@@ -71,3 +71,20 @@ waiting or failed and records the exact `outcome_status` without reading the
 free-text reason. Supervisor receipts and the catalog report still decide whether
 the workflow may advance.
 `test_typed_input_required_is_waiting_not_completed` protects the projection.
+
+## Interrupted recovery ancestor hidden by status
+
+After run-016 was interrupted following its begin receipt, run-017 recorded the
+consolidation test checkpoint and was released. `!status` showed no next step:
+the core rejected the ancestry because it assumed every interrupted recovery
+ancestor had no begin receipt and every released origin required WIP adoption.
+The current chain instead starts at run-015's failed native output. The core now
+accepts this exact shape only when the interrupted begin matches the attempt,
+turn, origin, branch, OIDs and status digest, has no test/finalize receipt, and
+the released origin records an implementation decision and runtime stop.
+A verified checkpoint supersedes generic advice from an older pause and exposes
+`!resume` in Discord. The catalog still validates the checkpoint and Git state
+before execution. Focused regressions:
+`test_released_recovery_checkpoint_accepts_verified_interrupted_begin_origin`,
+`test_status_offers_resume_for_verified_released_checkpoint`, and
+`test_resume_delegates_only_consistent_interrupted_assignment`.

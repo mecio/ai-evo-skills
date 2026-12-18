@@ -636,6 +636,12 @@ assignment before passing `requested_action=resume-interrupted-implementation`
 to the supervisor. The catalog then revalidates the native output, Git state,
 remote branch and test evidence under its normal gates. The preparation retry
 path remains available for a distinct, verified preparation failure.
+A later recovery checkpoint may follow an interrupted segment that already has
+an exact begin receipt. The core validates that segment's attempt, turn, branch,
+Git OIDs and status digest against the current checkpoint and its released
+origin. `!status` then offers `!resume` to the owning Assignee; stale generic
+pause advice cannot override the verified checkpoint. The resume command still
+rechecks all project gates before continuing.
 
 ### Recover a verified local recipe journal with `!resume`
 

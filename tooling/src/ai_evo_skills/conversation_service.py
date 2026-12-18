@@ -569,6 +569,7 @@ class ConversationService:
                     raise ValueError("implementation already completed")
 
             previous = assignment.get("previous_assignment")
+            verified_interrupted_begin = False
             seen = {assignment_id}
             for _ in range(100):
                 if not isinstance(previous, str) or re.fullmatch(r"run-[0-9]{3,}", previous) is None or previous in seen:
@@ -589,15 +590,46 @@ class ConversationService:
                     event = read(prior_root / "001-event.json").get("event")
                     decision = event.get("decision") if isinstance(event, dict) else None
                     report = event.get("report") if isinstance(event, dict) else None
-                    if (not isinstance(decision, dict)
+                    prior_begin_path = prior_root / "implementation-recovery-begin.json"
+                    report_status = (report.get("status") if isinstance(report, dict)
+                                     else decision.get("workflow_status") if isinstance(decision, dict) else None)
+                    if (prior_run.get("events") != 1 or not isinstance(decision, dict)
                             or decision.get("action") != "execute-recipe"
-                            or not isinstance(report, dict)
-                            or report.get("status") != "implementation-recovery-required"
-                            or (prior_root / "implementation-recovery-begin.json").exists()):
+                            or (event.get("type") == "prepared-transition"
+                                and (decision.get("issue") != store.issue
+                                     or decision.get("profile") != profile))
+                            or report_status != "implementation-recovery-required"):
                         raise ValueError("unverified interrupted recovery segment")
+                    if prior_begin_path.exists() or prior_begin_path.is_symlink():
+                        prior_begin = read(prior_begin_path)
+                        if (prior_begin.get("kind") != "implementation-recovery-begin"
+                                or prior_begin.get("issue") != store.issue
+                                or prior_begin.get("attempt") != attempt
+                                or prior_begin.get("assignment_id") != previous
+                                or prior_begin.get("turn_id") != prior.get("turn_id")
+                                or prior_begin.get("profile") != profile
+                                or prior_begin.get("origin_assignment_id") != origin_assignment
+                                or prior_begin.get("previous_assignment_id") != prior.get("previous_assignment")
+                                or any(prior_begin.get(key) != cursor.get(key) for key in (
+                                    "branch", "base_oid", "head_oid", "status_digest"))
+                                or (prior_root / "recovery-tests").exists()
+                                or (prior_root / "implementation-recovery-finalize.json").exists()):
+                            raise ValueError("unverified interrupted recovery begin")
+                        verified_interrupted_begin = True
                     previous = prior.get("previous_assignment")
                     continue
                 if prior["status"] == "released" and previous == origin_assignment:
+                    if verified_interrupted_begin:
+                        origin_event = read(prior_root / "001-event.json").get("event")
+                        origin_decision = origin_event.get("decision") if isinstance(origin_event, dict) else None
+                        if (not isinstance(origin_decision, dict)
+                                or origin_decision.get("action") != "execute-recipe"
+                                or origin_decision.get("issue") != store.issue
+                                or origin_decision.get("profile") != profile
+                                or not isinstance(prior.get("release_reason"), str)
+                                or not prior["release_reason"].startswith("supervisor-runtime-stopped:")):
+                            raise ValueError("unverified released recovery origin")
+                        return profile
                     adoption = read(attempt_root / "04-preexisting-wip-adoption.json")
                     event_count = prior_run.get("events")
                     if type(event_count) is not int or event_count < 1:
@@ -1612,6 +1644,8 @@ class ConversationService:
             waiting_for_input = False
             if state["active_work"] is None:
                 notice = None if completed is not None or final_summary is not None else self._current_supervisor_notice(store)
+                if checkpoint_resumable and notice is not None and not notice.get("decision_request"):
+                    notice = None  # A verified checkpoint supersedes generic advice from the prior pause.
                 pending_input = None if final_summary is not None else store.get_pending()
                 if (isinstance(pending_input, dict)
                         and pending_input.get("kind") == "supervisor_input"
@@ -1744,6 +1778,11 @@ class ConversationService:
                     label = ("**In attesa di una tua risposta**" if message.language == "it"
                              else "**Waiting for your reply**")
                     summary = label + "\n\n" + summary
+            if (not status_actions and checkpoint_resumable and completed is None and final_summary is None
+                    and state["active_work"] is None and store.get_pending() is None
+                    and message.channel.adapter == "discord" and is_assignee
+                    and owner == message.channel.channel_key):
+                status_actions = self._supervisor_next_actions(["resume"], message.language)
             if (not status_actions and completed is None and final_summary is None and message.channel.adapter == "discord"
                     and is_assignee and owner == message.channel.channel_key):
                 selected, _ = self._catalog_ai_selection(store, message)
