@@ -335,6 +335,56 @@ class ActivityTest(unittest.TestCase):
         self.assertIn('activity logging failed: disk full', stderr.getvalue())
         save_progress.assert_called_once()
 
+    def test_typed_input_required_is_waiting_not_completed(self):
+        from ai_evo_skills.conversation_activity_status import unfinished_activity
+        from ai_evo_skills.discord_publisher import format_event
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / '.ai-evo').mkdir()
+            (root / '.ai-evo-work').mkdir()
+            session = 'issue-42/attempt-01/04-recover'
+            recipe = 'acme-recipe-04-recover'
+            step = {'id': 'recover', 'uses': 'acme-cmd-recover'}
+            plan = {'recipe': recipe, 'execution': {'steps': [step]}}
+            observe_transition(root, 42, session, {'plan': plan, 'results': []},
+                               {'status': 'ready', 'step': step})
+            outcome = json.dumps({'schema_version': 1, 'status': 'input-required',
+                                  'reason': 'A validated input is missing.'})
+            request = {'plan': plan, 'results': [{'step': 'recover', 'status': 'succeeded',
+                                                 'output': outcome}]}
+            observe_transition(root, 42, session, request,
+                               {'status': 'complete', 'output': outcome})
+            events = [json.loads(line) for line in
+                      (root / '.ai-evo-work/issue-42/activity/events.jsonl').read_text().splitlines()]
+            self.assertEqual(['started', 'started', 'waiting', 'waiting'],
+                             [event['status'] for event in events])
+            self.assertEqual(f'{session}:recipe:waiting', events[-1]['event_id'])
+            self.assertIn('🟪', format_event(events[-1], 'marker'))
+            self.assertFalse(unfinished_activity(root / '.ai-evo-work', 42))
+
+    def test_typed_blocked_and_incomplete_activity_states(self):
+        for outcome_status, activity_status in [('blocked', 'failed'),
+                                                ('incomplete', 'waiting')]:
+            with self.subTest(outcome_status=outcome_status), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / '.ai-evo').mkdir()
+                (root / '.ai-evo-work').mkdir()
+                session = 'issue-42/attempt-01/04-recover'
+                recipe = 'acme-recipe-04-recover'
+                step = {'id': 'recover', 'uses': 'acme-cmd-recover'}
+                outcome = json.dumps({'schema_version': 1, 'status': outcome_status,
+                                      'reason': 'Verified outcome.'})
+                request = {'plan': {'recipe': recipe, 'execution': {'steps': [step]}},
+                           'results': [{'step': 'recover', 'status': 'succeeded',
+                                        'output': outcome}]}
+                observe_transition(root, 42, session, request,
+                                   {'status': 'complete', 'output': outcome})
+                events = [json.loads(line) for line in
+                          (root / '.ai-evo-work/issue-42/activity/events.jsonl').read_text().splitlines()]
+                self.assertEqual([activity_status, activity_status],
+                                 [event['status'] for event in events])
+
     def test_recipe_command_progress_and_retry(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

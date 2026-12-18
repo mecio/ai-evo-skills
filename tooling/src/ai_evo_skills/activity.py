@@ -259,6 +259,20 @@ def _append_locked(start: Path, issue: int, session: str, recipe: str, command: 
         os.close(lock_fd)
 
 
+def _outcome_activity_status(output: object) -> str | None:
+    """Project a validated structured outcome without interpreting its reason text."""
+    try:
+        value = json.loads(output) if isinstance(output, str) else output
+    except (ValueError, TypeError):
+        return None
+    if (not isinstance(value, dict) or value.get('schema_version') != 1
+            or not isinstance(value.get('reason'), str)):
+        return None
+    return {'completed': 'completed', 'adopted': 'completed',
+            'incomplete': 'waiting', 'input-required': 'waiting',
+            'blocked': 'failed'}.get(value.get('status'))
+
+
 def observe_transition(start: Path, issue: int, session: str, request: dict, transition: dict) -> None:
     recipe = request['plan']['recipe']
     results = request['results']
@@ -277,7 +291,8 @@ def observe_transition(start: Path, issue: int, session: str, request: dict, tra
                 if step is not None:
                     break
         command = step.get('uses', '') if step else ''
-        state = 'failed' if result['status'] == 'failed' else 'completed'
+        state = ('failed' if result['status'] == 'failed' else
+                 _outcome_activity_status(result.get('output')) or 'completed')
         append(start, issue, session, recipe, command, step_name, state,
                f'{session}:step:{step_name}:{state}')
     if transition['status'] == 'ready':
@@ -285,5 +300,7 @@ def observe_transition(start: Path, issue: int, session: str, request: dict, tra
         append(start, issue, session, recipe, step['uses'], step['id'], 'started',
                f'{session}:step:{step["id"]}:started')
     elif transition['status'] in {'complete', 'failed'}:
-        append(start, issue, session, recipe, '', recipe, 'completed' if transition['status'] == 'complete' else 'failed',
-               f'{session}:recipe:{transition["status"]}')
+        state = ('failed' if transition['status'] == 'failed' else
+                 _outcome_activity_status(transition.get('output')) or 'completed')
+        append(start, issue, session, recipe, '', recipe, state,
+               f'{session}:recipe:{"waiting" if state == "waiting" else transition["status"]}')

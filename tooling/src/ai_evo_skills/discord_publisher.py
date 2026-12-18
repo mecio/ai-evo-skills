@@ -535,7 +535,7 @@ def format_event(event: dict[str, Any], marker: str,
     is_recipe_transition = (
         bool(event["recipe"]) and event.get("command") is None
         and event["activity"] == event["recipe"]
-        and event["event_id"].endswith((":recipe:start", ":recipe:complete", ":recipe:failed"))
+        and event["event_id"].endswith((":recipe:start", ":recipe:complete", ":recipe:failed", ":recipe:waiting"))
     )
     symbol = STATUS_SYMBOLS[event["status"]][int(is_recipe_transition)]
     activity = _bold_inline(event["activity"], 500)

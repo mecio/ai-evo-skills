@@ -190,14 +190,14 @@ def _activity_progress(events: list[dict]) -> tuple[dict | None, dict | None]:
         event_id = event["event_id"]
         if event_id == f"{session}:recipe:start" and status == "started":
             open_recipes[session] = event
-        elif event_id in {f"{session}:recipe:complete", f"{session}:recipe:failed"}:
+        elif event_id in {f"{session}:recipe:complete", f"{session}:recipe:failed", f"{session}:recipe:waiting"}:
             open_recipes.pop(session, None)
             for key in list(open_steps):
                 if key[0] == session:
                     del open_steps[key]
         elif event_id == f"{session}:step:{activity}:started" and status == "started":
             open_steps[(session, activity)] = event
-        elif event_id in {f"{session}:step:{activity}:completed", f"{session}:step:{activity}:failed"}:
+        elif event_id in {f"{session}:step:{activity}:completed", f"{session}:step:{activity}:failed", f"{session}:step:{activity}:waiting"}:
             open_steps.pop((session, activity), None)
         else:
             last_note = event

@@ -59,3 +59,13 @@ checkpoint. It does not release a run or manufacture test evidence.
 Focused regressions: `test_implementation_recovery_submodule`,
 `test_interrupted_begin_without_test_receipt_reuses_saved_native_phase`, and
 `test_finished_recovery_without_checkpoint_interrupts_only_matching_turn`.
+
+## Typed recovery outcome projected as green activity
+
+The recovery command returned a schema-valid `input-required` outcome. The recipe
+runner marked its step execution `succeeded` and its transition `complete`, so
+the activity feed emitted green step and recipe completion events even though
+no test receipt or checkpoint existed. Activity now maps the structured output
+status to waiting or failed without reading the free-text reason. Supervisor
+receipts and the catalog report still decide whether the workflow may advance.
+`test_typed_input_required_is_waiting_not_completed` protects the projection.
