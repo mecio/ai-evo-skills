@@ -3110,9 +3110,9 @@ class ConversationService:
             raise ConversationError("invalid supervisor reason")
         if value.get('_recipe_presentations'):
             reason = '\n\n'.join([*value['_recipe_presentations'], reason])
-        if status == "input-required":
+        if status == "input-required" and value.get("missing_inputs"):
             missing = value.get("missing_inputs")
-            if not isinstance(missing, list) or not missing or any(not isinstance(item, str) for item in missing):
+            if not isinstance(missing, list) or any(not isinstance(item, str) for item in missing):
                 raise ConversationError("supervisor returned invalid missing inputs")
             store.set_supervisor_notice("", waiting=False)
             submit_choice = missing == ["submit_authorized"] and profile == "supervised-draft-prs"
@@ -3150,8 +3150,8 @@ class ConversationService:
                        if publication_choice and message.channel.adapter == "discord" else ())
             return self._reply(message, "input_request", text, actions=actions)
         if not isinstance(status, str) or status not in {"completed-local", "completed-draft-prs",
-                          "completed-branch-only", "handoff-required", "blocked",
-                          "incomplete", "policy-violation"}:
+                          "completed-branch-only", "handoff-required", "input-required",
+                          "blocked", "incomplete", "policy-violation"}:
             raise ConversationError("invalid supervisor status")
         missing = value.get("missing_inputs")
         if missing is not None and (not isinstance(missing, list)
@@ -3222,7 +3222,7 @@ class ConversationService:
                                            requested_action=requested_action,
                                            _continued_segments=_continued_segments + 1)
         store.set_pending(None)
-        waiting = status == "handoff-required" or bool(missing)
+        waiting = status in {"handoff-required", "input-required"} or bool(missing)
         store.set_supervisor_notice(reason, waiting=waiting, profile=profile,
                                     decision_request=decision, next_actions=next_actions)
         if message.language == "it":

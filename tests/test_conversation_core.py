@@ -1813,6 +1813,11 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         with patch.object(service, "_run", return_value={**output, "next_actions": ["sync_base"]}):
             sync = service._supervise(self.store, binding, request, "alice", "supervised-local")
         self.assertEqual(({"label": "Aggiorna base", "command": "!sync-base"},), sync.actions)
+        with patch.object(service, "_run", return_value={**{key: item for key, item in output.items() if key != "next_actions"},
+                                                   "status": "input-required", "missing_inputs": []}):
+            paused = service._supervise(self.store, binding, request, "alice", "supervised-local")
+        self.assertIn("Completa le impostazioni", paused.text)
+        self.assertEqual("input_request", paused.kind)
         unsupported = {**output}
         unsupported.pop("next_actions")
         unsupported["decision_request"] = {"question": "Quale base?", "options": [
