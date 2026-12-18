@@ -12,3 +12,9 @@ fallback result accepts a proposal, a specific mapped result rejects one, and
 the candidate remains inactive until a copied policy receives the reviewed rule.
 The catalog's `tests/test_outcome_resolution_contracts.py` verifies fallback
 labels and precedence on recovery 04.
+
+An ordinary successful command can also be `unmapped` because no stop rule
+matches it. The Discord investigation source selector must require a `fallback`
+or an explicitly declared stop status/paused diagnostic before asking AI for a
+resolution. `test_latest_source_requires_replayable_artifact` covers a newer
+successful result that must be ignored.

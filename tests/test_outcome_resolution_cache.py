@@ -6,11 +6,12 @@ import tempfile
 import unittest
 
 from ai_evo_skills.outcome_resolution import resolve
-from ai_evo_skills.outcome_resolution_cache import propose, verify, review_bundle
+from ai_evo_skills.outcome_resolution_cache import propose, verify, review_bundle, latest_source
 
 
 SCHEMA = {'type': 'object', 'required': ['status'],
           'properties': {'status': {'type': 'string'}, 'phase': {'type': 'string'}},
+          'x-ai-evo-stop-statuses': ['unknown'],
           'x-ai-evo-resolution': {'version': 1, 'rules': [
               {'status': 'blocked', 'reason_code': 'known_block', 'next_actions': [], 'fallback': True}]}}
 PLAN = {'application': {'output_contract': {'schema': SCHEMA}}}
@@ -86,6 +87,13 @@ class OutcomeResolutionCacheTest(unittest.TestCase):
         outside.mkdir()
         with self.assertRaisesRegex(ValueError, 'outside the issue attempt'):
             propose(self.worklog, 12, 'attempt-01', outside, self.proposal())
+
+    def test_latest_source_requires_replayable_artifact(self):
+        source = self.artifact('source', 'unknown')
+        self.artifact('successful-result', 'ready')
+        self.assertEqual(source, latest_source(self.worklog, 12, 'attempt-01'))
+        (source / 'resolution.json').write_text('{}')
+        self.assertIsNone(latest_source(self.worklog, 12, 'attempt-01'))
 
     def test_cli_round_trip_uses_same_validated_cache(self):
         from ai_evo_skills.cli import parser

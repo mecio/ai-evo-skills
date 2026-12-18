@@ -1894,15 +1894,26 @@ class ConversationService:
                 evidence['verified_resolution'] = {key: verified_resolution[key] for key in
                     ('summary', 'base_branch', 'base_oid', 'snapshot_id')}
             evidence['worklog_path'] = str(store.issue_root)
+            resolution_source = None
+            if is_assignee and not (verified_resolution and verified_resolution['status'] == 'ready'):
+                from .outcome_resolution_cache import latest_source
+                resolution_source = latest_source(self.worklog_root, binding.issue,
+                                                  _attempt(store.issue_root))
+                if resolution_source is not None:
+                    evidence['typed_resolution_source'] = str(resolution_source)
             prompt = ("Spiega l'ultimo blocco della issue usando solo queste prove registrate. "
                       "Distingui causa tecnica, affermazioni da riverificare e passi successivi dal thread. "
                       "Cita i file e non trattare un piano storico come stato corrente. "
                       "Se verified_resolution è presente, usa la sua verifica della base come stato corrente; "
                       "non suggerire di scegliere di nuovo una dipendenza già integrata. "
+                      "Se typed_resolution_source è presente, puoi proporre un percorso nel campo "
+                      "resolution_proposal, citando file JSON esistenti nell'attempt e una postcondizione "
+                      "tipizzata diversa; il core registrerà solo una candidata inattiva. "
                       "Nessuna modifica o ripresa del workflow. Prove: " + _json.dumps(evidence, ensure_ascii=False))
             try:
                 diagnosis = self._discuss(store, binding, replace(message, text=prompt), developer.developer_id,
-                                          metadata['repository'], may_operate=False, inquiry_only=True)
+                                          metadata['repository'], may_operate=False, inquiry_only=True,
+                                          resolution_source=resolution_source)
             except ConversationError:
                 if not verified_resolution or verified_resolution['status'] != 'ready':
                     raise
@@ -3254,7 +3265,7 @@ class ConversationService:
     def _discuss(self, store: IssueConversationStore, binding: IssueBinding,
                  message: InboundMessage, actor: str, repository: str,
                  *, may_operate: bool, diagnostics: dict[str, Any] | None = None,
-                 inquiry_only: bool = False) -> OutboundMessage:
+                 inquiry_only: bool = False, resolution_source: Path | None = None) -> OutboundMessage:
         history = store.history(message.channel.adapter, message.channel.conversation_id, limit=24)
         context = [{"role": "developer" if item.get("direction") == "inbound" else "assistant",
                     "content": item.get("content", "")} for item in history[-12:]]
@@ -3292,6 +3303,8 @@ class ConversationService:
             raise ConversationError("invalid chat classification")
         if not isinstance(response, str) or not response.strip():
             raise ConversationError("chat command returned no response")
+        if value.get('resolution_proposal') is not None and (not inquiry_only or resolution_source is None):
+            raise ConversationError('resolution proposal lacks a verified investigation source')
         next_actions = value.get("next_actions")
         if next_actions is not None and (
                 status not in {"answered", "action-proposed"}
@@ -3327,6 +3340,17 @@ class ConversationService:
             kind = "input_request" if status == "clarification-required" else "assistant_response"
             return self._reply(message, kind, notice + "\n\n" + response[:63_000])
         if inquiry_only:
+            proposal = value.get('resolution_proposal')
+            if proposal is not None and resolution_source is not None:
+                from .outcome_resolution_cache import propose
+                try:
+                    candidate = propose(self.worklog_root, binding.issue, _attempt(store.issue_root),
+                                        resolution_source, proposal)
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    response += '\n\nProposta strutturata non registrata: ' + str(exc)
+                else:
+                    response += ('\n\nProposta registrata come candidata ' + candidate['id']
+                                 + '. Ogni azione richiede ancora il comando ordinario e i suoi gate.')
             return self._reply(message, "assistant_response", response[:64_000])
         if clarification is not None:
             clarification = {**clarification, "id": uuid.uuid4().hex[:16]}

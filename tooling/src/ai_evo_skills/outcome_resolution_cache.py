@@ -237,3 +237,40 @@ def review_bundle(worklog: Path, issue: int, attempt: str, candidate_id: str) ->
             'candidate': candidate, 'verification': recorded,
             'draft_catalog_rule': rule, 'broad_match': not bool(proposed['match']),
             'active': False}
+
+
+def latest_source(worklog: Path, issue: int, attempt: str) -> Path | None:
+    """Find the newest replayable fallback/unmapped artifact in this issue attempt."""
+    root = worklog / f'issue-{issue}' / attempt
+    if not root.is_dir() or root.is_symlink():
+        return None
+    candidates = []
+    for path in root.rglob('resolution.json'):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            candidates.append((path.stat().st_mtime_ns, path.parent))
+        except OSError:
+            continue
+        if len(candidates) > 1000:
+            return None
+    from .execution import ExecutionError
+    for _, folder in sorted(candidates, reverse=True):
+        try:
+            receipt = verified_outcome(worklog, issue, attempt, folder)
+        except (OSError, ValueError, KeyError, TypeError, ExecutionError):
+            continue
+        if receipt['resolution']['mapping'] == 'fallback':
+            return folder
+        if receipt['resolution']['mapping'] == 'unmapped':
+            plan, _ = _read(folder / 'plan.json')
+            schema = (plan.get('result', {}).get('schema') if (folder / 'complete.json').exists()
+                      else plan.get('application', {}).get('output_contract', {}).get('schema'))
+            if (isinstance(schema, dict) and receipt['resolution']['outcome_status']
+                    in schema.get('x-ai-evo-stop-statuses', [])):
+                return folder
+            if not (folder / 'complete.json').exists():
+                diagnostic, _ = _read(folder / 'diagnostic.json')
+                if diagnostic.get('exit_code') == 3:
+                    return folder
+    return None

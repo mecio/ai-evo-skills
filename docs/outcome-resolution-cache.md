@@ -12,6 +12,13 @@ catalog review, never a source of runtime authority. The core resolver does not
 read this directory. The cache cannot execute commands, approve effects, create
 attempts or change catalog policy.
 
+On an issue thread, `!investigate-error` remains a read-only diagnosis. When the
+latest attempt contains a replayable fallback or explicitly stopped unmapped
+artifact, the core passes its path to the catalog discussion command. The AI may return an optional
+`resolution_proposal` in its validated JSON; the core then records only the
+candidate and tells the developer its ID. No proposed action is run by that
+reply. CLI, Codex and Claude can use the same `work resolutions` commands below.
+
 ## Record a proposal
 
 First inspect a command or recipe artifact directory with `plan.json`, a

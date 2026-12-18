@@ -2313,6 +2313,33 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         self.assertEqual(question, payload["pending_question"])
         self.assertEqual("Caratterizza l'Error attuale", payload["developer_reply"])
 
+    def test_investigation_records_only_a_structured_inactive_candidate(self):
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / 'identities.json',
+                                      ConversationConfig('chat', 'supervise', 'codex'), Mock())
+        channel = ChannelRef('discord', 'thread')
+        binding = IssueBinding(42, self.root / 'issue-42', 'discord', 'thread')
+        message = InboundMessage(channel, 'investigate-proposal', 'alice',
+                                 '!investigate-error', NOW.isoformat(), language='it')
+        proposal = {'schema_version': 1, 'action': 'status', 'reason_code': 'specific_cause',
+                    'match': {}, 'rationale': 'Check verified state',
+                    'expected_status': 'ready', 'evidence': ['result.json']}
+        output = {'status': 'answered', 'response': 'Diagnosi verificabile.',
+                  'proposed_action': None, 'resolution_proposal': proposal}
+        with patch.object(service, '_run', return_value=output), \
+             patch('ai_evo_skills.outcome_resolution_cache.propose',
+                   return_value={'id': 'a' * 64}) as record:
+            reply = service._discuss(self.store, binding, message, 'alice',
+                                     'owner/repo', may_operate=False, inquiry_only=True,
+                                     resolution_source=self.root / 'issue-42/source')
+        self.assertEqual('assistant_response', reply.kind)
+        self.assertIn('Proposta registrata come candidata', reply.text)
+        self.assertEqual(proposal, record.call_args.args[4])
+        with patch.object(service, '_run', return_value=output):
+            with self.assertRaisesRegex(ConversationError, 'lacks a verified investigation source'):
+                service._discuss(self.store, binding, message, 'alice',
+                                 'owner/repo', may_operate=False, inquiry_only=True)
+
     def test_investigate_error_reads_notice_and_never_starts_work(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -2333,6 +2360,31 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         self.assertFalse(discuss.call_args.kwargs['may_operate'])
         self.assertTrue(discuss.call_args.kwargs['inquiry_only'])
         self.assertIsNone(self.store.snapshot()['active_work'])
+
+    def test_investigate_error_passes_verified_fallback_source_to_ai(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ai_evo_skills.discord_channel import discord_command_text
+        service = ConversationService(self.root, self.root / 'identities.json',
+                                      ConversationConfig('chat', 'supervise', 'codex'), Mock())
+        channel = ChannelRef('discord', 'thread')
+        binding = IssueBinding(42, self.root / 'issue-42', 'discord', 'thread')
+        identities = Mock(); identities.assignee.return_value = True
+        self.store.initialize_owner(channel.channel_key)
+        source = self.root / 'issue-42/attempt-01/host-recipe-001'
+        message = InboundMessage(channel, 'investigate-source', 'alice',
+                                 discord_command_text('!investigate-error'), NOW.isoformat())
+        with patch.object(service, '_current_supervisor_notice',
+                          return_value={'reason': 'typed stop', 'attempt': 'attempt-01',
+                                        'profile': 'supervised-local'}), \
+             patch('ai_evo_skills.outcome_resolution_cache.latest_source', return_value=source), \
+             patch.object(service, '_discuss', return_value=OutboundMessage(
+                 channel, 'assistant_response', 'Diagnosis', 'investigate', 'result')) as discuss:
+            service._handle_authorized(self.store, binding, message,
+                {'repository': 'owner/repo', 'assignees': ['alice']},
+                identities, SimpleNamespace(developer_id='alice'))
+        self.assertEqual(source, discuss.call_args.kwargs['resolution_source'])
+        self.assertIn('typed_resolution_source', discuss.call_args.args[2].text)
 
     def test_investigation_resolution_requires_preview_and_fresh_confirmation(self):
         from types import SimpleNamespace
