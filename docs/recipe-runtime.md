@@ -376,3 +376,13 @@ their strict schemas rather than silently ignoring it; they must be updated to u
 `json-array-sequential-v1`. Coordinators must reject that capability unless they drive every transition through
 `runtime recipe advance`. Earlier engines reject iterative authoring or runtime plans through their strict schemas.
 The release keeps on-disk protocol `1.0`; regenerate execution snapshots when upgrading the engine.
+
+## Typed outcome resolution
+
+For a compiled recipe result whose output schema declares `x-ai-evo-resolution`,
+`runtime recipe advance` adds a `resolution` object to its completion transition.
+The host saves the same object as `resolution.json`. This describes the validated
+result status, not whether the recipe is operationally finished. The command
+execution receipt, recipe outcome and supervisor gate remain distinct. An action
+from the resolution is only a suggested route; the next invocation rechecks its
+input schema, current attempt, receipts and effect gates.

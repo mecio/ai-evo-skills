@@ -173,6 +173,8 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
                                       supplied={"plan": plan, "results": results}))
         if transition["status"] == "complete":
             _write_json(directory / "complete.json", transition)
+            if transition.get('resolution') is not None:
+                _write_json(directory / 'resolution.json', transition['resolution'])
             if transition.get("presentations", {}).get("markdown") is not None:
                 (directory / "output.md").write_text(transition["presentations"]["markdown"], encoding="utf-8")
             if transition.get('presentations', {}).get('discord') is not None:

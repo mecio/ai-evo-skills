@@ -304,6 +304,10 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
     output = resolve_output(plan['result'], outputs)
     completed = {**transition, 'status': 'complete', 'output': output}
     if plan['result'].get('type') == 'ai-evo-compiled-output':
+        from .outcome_resolution import resolve
+        resolution = resolve(plan['result']['schema'], json.loads(output))
+        if resolution is not None:
+            completed['resolution'] = resolution
         markdown = present(plan['result'], json.loads(output))
         if markdown is not None:
             completed['presentations'] = {'markdown': markdown, 'discord': present(plan['result'], json.loads(output), format='discord')}

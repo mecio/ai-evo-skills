@@ -29,6 +29,12 @@ def schema_check(schema):
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
         raise ExecutionError("invalid output schema: " + exc.message) from exc
+    from .outcome_resolution import validate_policy
+    if 'x-ai-evo-resolution' in schema:
+        try:
+            validate_policy(schema['x-ai-evo-resolution'])
+        except ValueError as exc:
+            raise ExecutionError(f'invalid outcome resolution policy: {exc}') from exc
     def walk(v):
         if isinstance(v, dict):
             for k, x in v.items():

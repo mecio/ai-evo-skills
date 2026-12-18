@@ -81,3 +81,22 @@ current-AI attempt inspect its diagnostic and pause flag before recording succes
 process-only automatic recovery still requires native exit 0 and failed delivery.
 Use a new directory when correcting output; do not overwrite the original attempt.
 The contract proves shape and consistency, not that AI claims describe real effects.
+
+## Typed outcome resolution
+
+An output schema may declare `x-ai-evo-resolution` with ordered rules. Each rule
+matches a validated `status` and optional exact predicates over typed output or
+trusted context fields. The current command and recipe runners pass only the
+validated output; integrations that provide context must verify its provenance.
+The core derives `reason_code` and `next_actions` without
+reading the human `reason`. It writes `resolution.json` beside command artifacts;
+the public command JSON and existing wire protocol remain unchanged. An unmatched
+status produces `mapping: unmapped` and no action. Actions are navigation hints,
+never grants to write, publish, approve, or bypass a gate. The target command must
+revalidate its normal preconditions.
+
+The reusable resolver is `outcome_resolution.py`; its sidecar contract is
+`outcome-resolution.schema.json`. Catalogs own the rules. A newly investigated
+resolution must be verified against current evidence and reviewed as a catalog
+change before it can become a reusable rule. A local history of attempts is not
+an authority source.

@@ -52,7 +52,7 @@ class OutputIntegrationTest(unittest.TestCase):
                 directory.mkdir()
                 sid='apply' if directory.parent==child else 'collect'
                 (directory/'output.tpl.json').write_text(json.dumps({'$value':'${{ steps.'+sid+'.output }}','decode':'json'}))
-                (directory/'output.schema.json').write_text('{"type":"object","required":["count"],"properties":{"count":{"type":"integer"}}}')
+                (directory/'output.schema.json').write_text(json.dumps({'type': 'object', 'required': ['count'], 'properties': {'count': {'type': 'integer'}}, 'x-ai-evo-resolution': {'version': 1, 'rules': [{'status': 'blocked', 'reason_code': 'example_blocked', 'next_actions': []}]}}))
                 (directory/'output.md.tpl').write_text('Count: {{ /count }}')
             (child/'recipe.yaml').write_text(yaml.safe_dump(recipe))
             plan=self.plan(root,path,data)
@@ -67,6 +67,12 @@ class OutputIntegrationTest(unittest.TestCase):
             self.assertEqual('{"count":2}',done['output'])
             self.assertEqual('Count: 2',done['presentations']['markdown'])
             self.assertEqual('Count: 2',done['presentations']['discord'])
+            self.assertIn('x-ai-evo-resolution', plan['result']['schema'])
+            blocked_results = json.loads(json.dumps(results))
+            blocked_results[-1]['output'] = '{"count":2,"status":"blocked"}'
+            blocked = advance_recipe({'plan': plan, 'results': blocked_results})
+            self.assertEqual('example_blocked', blocked['resolution']['reason_code'])
+            self.assertEqual([], blocked['resolution']['next_actions'])
             from ai_evo_skills.conversation_recipe_presentation import recipe_presentations
             artifacts = root / 'artifacts' / 'host-recipe-001'
             artifacts.mkdir(parents=True)

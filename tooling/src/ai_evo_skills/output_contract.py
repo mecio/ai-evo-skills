@@ -38,6 +38,12 @@ def check_schema(schema):
             or (schema.get("type") == "string" and schema.get("x-ai-evo-output-format") != "text")
             or (schema.get("type") != "string" and "x-ai-evo-output-format" in schema)):
         raise ExecutionError("output schema must describe an object or array, or an explicitly declared text string")
+    from .outcome_resolution import validate_policy
+    if 'x-ai-evo-resolution' in schema:
+        try:
+            validate_policy(schema['x-ai-evo-resolution'])
+        except ValueError as exc:
+            raise ExecutionError(f'invalid outcome resolution policy: {exc}') from exc
     stops = schema.get('x-ai-evo-stop-statuses', [])
     if (not isinstance(stops, list) or any(not isinstance(status, str) or not status for status in stops)
             or len(set(stops)) != len(stops)):
@@ -158,14 +164,19 @@ def prepare_result(raw, contract, *, compiled=False):
             text = present(presentation, value, format=format)
             if text is not None:
                 rendered[format] = text
+    from .outcome_resolution import resolve
+    resolution = resolve(contract['schema'], value)
     paused = isinstance(value, dict) and value.get('status') in contract['schema'].get('x-ai-evo-stop-statuses', [])
     return {'value': value, 'json': serialized, 'wire': wire,
-            'presentations': rendered, 'paused': paused}
+            'presentations': rendered, 'paused': paused, 'resolution': resolution}
 
 
 def persist_result(artifacts, result):
     """Persist only a fully prepared result; callers own the attempt directory."""
     (artifacts / 'output.json').write_text(result['json'], encoding='utf-8')
+    if result.get('resolution') is not None:
+        (artifacts / 'resolution.json').write_text(
+            json.dumps(result['resolution'], ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8')
     for format, text in result['presentations'].items():
         name = 'output.md' if format == 'markdown' else 'output.discord.md'
         (artifacts / name).write_text(text, encoding='utf-8')
