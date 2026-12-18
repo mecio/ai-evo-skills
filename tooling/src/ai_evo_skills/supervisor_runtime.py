@@ -12,6 +12,18 @@ from .output_contract import strict_json, prepare_result, persist_result
 from .conversation_oracle import validate_transition, validate_transition_proposal
 
 
+def bind_assessment(view, value):
+    """Attach host-verified review identifiers to a semantic AI assessment."""
+    if not isinstance(value, dict):
+        raise ValueError('invalid semantic supervisor assessment')
+    bindings={'snapshot_id':view['snapshot_id'],
+              'reviewed_evidence_ids':[item['id'] for item in view['evidence']]}
+    for key, expected in bindings.items():
+        if key in value and value[key] != expected:
+            raise ValueError(f'assessment {key} differs from the verified snapshot')
+    return {**value, **bindings}
+
+
 class SupervisorLoop:
     def __init__(self, directory, request, adapter, project, assess, execute, recover, daily, oracle=None):
         self.directory=Path(directory);self.request=request;self.adapter=adapter
@@ -244,8 +256,8 @@ def execute_host(context,step,*,artifacts_dir,timeout):
                 'allowed_recipes':[proposal['recipe']] if proposal['recipe'] else [],
                 'reason_code':proposal['reason_code']}
     if 'supervisor_oracle' in roles:
-        assessor=lambda view,route,path:ai_command(
-            roles['supervisor_assessment'],{'snapshot':view,'oracle':route},path)
+        assessor=lambda view,route,path:bind_assessment(view,ai_command(
+            roles['supervisor_assessment'],{'snapshot':view,'oracle':route},path))
     else:
         assessor=lambda view,path:ai_command(
             roles['supervisor_assessment'],{'snapshot':view},path)

@@ -47,7 +47,12 @@ separate, read-only Oracle AI command session. The project binds that command
 through its supervisor_oracle skill role and configures its model under the
 project model-routing rules. The proposal must name one of the catalog-verified
 candidates, cite evidence IDs from the snapshot and match its fingerprint.
-The assessor then runs in its own session. The AI proposal is provisional;
+The assessor then runs in its own session. For an Oracle-bound supervisor,
+the core fills `snapshot_id` and the ordered `reviewed_evidence_ids` from the
+verified snapshot after the AI returns its semantic judgment. Supplied values
+must match exactly. The project still validates the complete assessment and
+checks each finding against its cited evidence.
+The AI proposal is provisional;
 it cannot add a recipe, approve an effect, or write a reusable rule. If no
 candidate is supported, the transition remains a handoff.
 

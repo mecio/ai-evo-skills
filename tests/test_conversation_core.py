@@ -1471,6 +1471,32 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         write(origin_path, {**origin, "release_reason": "unverified"})
         with self.assertRaises(ConversationError):
             ConversationService._checkpoint_supervisor_profile(self.store)
+        write(origin_path, origin)
+        current = runs / "run-018"
+        current.mkdir()
+        write(issue / "supervisor/state.json", {
+            "schema_version": 1, "issue": 42, "status": "released",
+            "current_assignment": "run-018", "profile": profile, "supervisor": "owner-018"})
+        write(current / "assignment.json", {
+            "schema_version": 1, "issue": 42, "assignment_id": "run-018",
+            "status": "released", "profile": profile, "previous_assignment": "run-017",
+            "supervisor": "owner-018", "turn_id": "d" * 32,
+            "release_reason": "supervisor-runtime-stopped: invalid-output"})
+        write(current / "run.json", {
+            "schema_version": 1, "assignment_id": "run-018", "status": "released", "events": 0})
+        write(current / "host-runtime.json", {"runtime_id": "runtime-018"})
+        journal = issue / "conversations/artifacts" / ("d" * 32) / "supervisor-runtime"
+        journal.mkdir(parents=True)
+        runtime = {"schema_version": 1, "runtime_id": "runtime-018", "phase": "done",
+                   "index": 0, "context": {"issue": 42, "assignment_id": "run-018",
+                                           "turn_id": "d" * 32, "profile": profile},
+                   "view": {"report": {"status": "implementation-recovery-required"}},
+                   "result": {"status": "blocked"}}
+        write(journal / "state.json", runtime)
+        self.assertEqual(profile, ConversationService._checkpoint_supervisor_profile(self.store))
+        write(journal / "state.json", {**runtime, "recipe_inflight": True})
+        with self.assertRaises(ConversationError):
+            ConversationService._checkpoint_supervisor_profile(self.store)
 
     def test_owner_persists_and_transfer_requires_request_and_ten_seconds(self) -> None:
         self.assertEqual("cli", self.store.initialize_owner("cli")["owner_channel"])

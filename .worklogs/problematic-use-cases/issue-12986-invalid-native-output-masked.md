@@ -88,3 +88,17 @@ before execution. Focused regressions:
 `test_released_recovery_checkpoint_accepts_verified_interrupted_begin_origin`,
 `test_status_offers_resume_for_verified_released_checkpoint`, and
 `test_resume_delegates_only_consistent_interrupted_assignment`.
+
+## Assessment digest transcription after a verified checkpoint
+
+Run-018 stopped before recording a transition because the semantic model copied
+one SHA-256 evidence ID with a missing character. The command output schema
+correctly rejected it; no recipe was executed. The project assessor may now
+return only semantic fields. The host binds the snapshot ID and ordered evidence
+IDs from the verified view before the project lifecycle gate, and rejects any
+legacy fields that differ. A zero-event released assessment turn cannot erase
+the preceding recovery checkpoint: the core checks its host journal, matching
+assignment and profile, recovery report status, and absence of an in-flight
+recipe before offering resume. Tests cover exact binding, mismatches and the
+zero-event lineage; the local catalog workflow executes the real runner and
+validators with fixture AI output.

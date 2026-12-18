@@ -527,6 +527,56 @@ class ConversationService:
                     or updated is None or updated.tzinfo is None or updated.utcoffset().total_seconds() != 0):
                 raise ValueError("invalid implementation recovery checkpoint")
             if (cursor.get("previous_assignment_id") != assignment_id
+                    and run.get("events") == 0
+                    and assignment.get("previous_assignment") == cursor.get("previous_assignment_id")):
+                # A released turn may fail during assessment, before recording a
+                # transition. Its verified zero-effect runtime cannot supersede
+                # the checkpoint produced by the preceding released run.
+                artifacts = issue_root / "conversations/artifacts" / turn_id / "supervisor-runtime"
+                if (artifacts.is_symlink() or artifacts.parent.is_symlink()
+                        or artifacts.parent.parent.is_symlink()
+                        or (run_root / "001-event.json").exists()
+                        or (run_root / "implementation-recovery-begin.json").exists()
+                        or not assignment["release_reason"].startswith("supervisor-runtime-stopped:")):
+                    raise ValueError("unsafe assessment-only release")
+                host_path = run_root / "host-runtime.json"
+                host_info = host_path.lstat()
+                if not stat.S_ISREG(host_info.st_mode) or host_info.st_size > 64 * 1024:
+                    raise ValueError("unsafe host runtime receipt")
+                host = json.loads(host_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+                runtime = read(artifacts / "state.json")
+                context = runtime.get("context")
+                view = runtime.get("view")
+                if (runtime.get("phase") != "done" or runtime.get("index") != 0
+                        or runtime.get("recipe_inflight") is True
+                        or runtime.get("runtime_id") != host.get("runtime_id")
+                        or not isinstance(context, dict)
+                        or any(context.get(key) != expected for key, expected in (
+                            ("issue", store.issue), ("assignment_id", assignment_id),
+                            ("turn_id", turn_id), ("profile", profile)))
+                        or not isinstance(view, dict)
+                        or not isinstance(view.get("report"), dict)
+                        or view["report"].get("status") != "implementation-recovery-required"
+                        or not isinstance(runtime.get("result"), dict)
+                        or runtime["result"].get("status") != "blocked"):
+                    raise ValueError("unverified assessment-only release")
+                previous_root = supervisor_root / "runs" / cursor["previous_assignment_id"]
+                if previous_root.is_symlink():
+                    raise ValueError("unsafe previous supervisor run")
+                previous_assignment = read(previous_root / "assignment.json")
+                previous_run = read(previous_root / "run.json")
+                if (previous_assignment.get("issue") != store.issue
+                        or previous_assignment.get("assignment_id") != cursor["previous_assignment_id"]
+                        or previous_assignment.get("turn_id") != cursor.get("previous_turn_id")
+                        or previous_assignment.get("profile") != profile
+                        or previous_assignment.get("status") != "released"
+                        or previous_run.get("assignment_id") != cursor["previous_assignment_id"]
+                        or previous_run.get("status") != "released"):
+                    raise ValueError("assessment-only release is not linked to the checkpoint")
+                assignment_id = cursor["previous_assignment_id"]
+                assignment, run, run_root = previous_assignment, previous_run, previous_root
+                turn_id = assignment["turn_id"]
+            if (cursor.get("previous_assignment_id") != assignment_id
                     or cursor.get("previous_turn_id") != turn_id):
                 previous_id = assignment.get("previous_assignment")
                 if (cursor.get("previous_assignment_id") != previous_id

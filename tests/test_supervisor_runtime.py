@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from ai_evo_skills.supervisor_runtime import SupervisorLoop,mapped
+from ai_evo_skills.supervisor_runtime import SupervisorLoop,mapped,bind_assessment
 
 
 class Crash(BaseException):pass
@@ -47,6 +47,17 @@ class SupervisorRuntimeTest(unittest.TestCase):
     def loop(self,adapter='codex'):
         return SupervisorLoop(self.root/adapter,self.request,adapter,self.project,self.assess,self.execute,
                               lambda *args:self.recover_output,self.daily)
+
+    def test_host_binds_semantic_assessment_to_verified_snapshot(self):
+        view={'snapshot_id':'snapshot','evidence':[{'id':'one'},{'id':'two'}]}
+        bound=bind_assessment(view,{'action':'proceed','reason':'Reviewed','findings':[]})
+        self.assertEqual('snapshot',bound['snapshot_id'])
+        self.assertEqual(['one','two'],bound['reviewed_evidence_ids'])
+        self.assertEqual('proceed',bound['action'])
+        with self.assertRaisesRegex(ValueError,'reviewed_evidence_ids differs'):
+            bind_assessment(view,{**bound,'reviewed_evidence_ids':['one','typo']})
+        with self.assertRaisesRegex(ValueError,'snapshot_id differs'):
+            bind_assessment(view,{**bound,'snapshot_id':'stale'})
 
     def test_both_adapters_use_host_loop_and_replay_final_result(self):
         for adapter in ('codex','claude'):
@@ -223,6 +234,8 @@ class SupervisorRuntimeTest(unittest.TestCase):
                         'mapping':'unmapped','reason_code':'unmapped_status',
                         'candidates':['project-recipe'],'allowed_recipes':[]}
             if operation=='prepare':
+                self.assertEqual('snapshot', value['assessment']['snapshot_id'])
+                self.assertEqual(['evidence-1'], value['assessment']['reviewed_evidence_ids'])
                 decision={'issue':42,'profile':'local','action':'execute-recipe',
                           'recipe':'project-recipe','inputs':{}}
                 return {'decision':decision,'receipt':{'event':{'decision':decision,
