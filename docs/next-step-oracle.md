@@ -34,6 +34,23 @@ The path is restricted to a regular JSON file under skills/config/. Setup valida
 the mapping and policy. A missing mapping keeps older catalogs compatible; a configured
 but missing or invalid policy stops the turn with an explicit error.
 
+The supervisor also invokes the Oracle before every new recipe transition.
+The host records a verified project snapshot, then asks the project lifecycle
+for a typed transition grant. The semantic assessor receives that grant. Before
+executing a prepared recipe, the host requires its exact name in the grant and
+rechecks the existing project receipt and gate. A changed snapshot invalidates
+the grant. The project lifecycle derives candidates from its supervisor policy,
+including explicit local substitutions and recovery rules.
+
+When the project mapping cannot classify the report status, the host opens a
+separate, read-only Oracle AI command session. The project binds that command
+through its supervisor_oracle skill role and configures its model under the
+project model-routing rules. The proposal must name one of the catalog-verified
+candidates, cite evidence IDs from the snapshot and match its fingerprint.
+The assessor then runs in its own session. The AI proposal is provisional;
+it cannot add a recipe, approve an effect, or write a reusable rule. If no
+candidate is supported, the transition remains a handoff.
+
 The core invokes the Oracle after a validated supervisor result. Its input has
 schema_version, issue, profile, status, declared_next_actions, and facts. Facts are
 typed scalar values supplied by the catalog output as oracle_facts. The policy is

@@ -1,14 +1,276 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
-    "action": {"enum": ["status", "plan_info", "revise_plan", "run_menu", "sync_base", "resume", "investigate_error"]},
-    "actions": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"$ref": "#/$defs/action"}},
-    "status": {"enum": ["completed-local", "completed-branch-only", "completed-draft-prs", "input-required", "handoff-required", "blocked", "incomplete", "policy-violation"]},
-    "facts": {"type": "object", "maxProperties": 8, "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,63}$"}, "additionalProperties": {"type": ["string", "integer", "boolean", "null"]}},
-    "code": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,95}$"},
-    "input": {"type": "object", "additionalProperties": false, "required": ["schema_version", "issue", "profile", "status", "declared_next_actions", "facts"], "properties": {"schema_version": {"const": 1}, "issue": {"type": "integer", "minimum": 1}, "profile": {"type": "string", "minLength": 1}, "status": {"$ref": "#/$defs/status"}, "declared_next_actions": {"$ref": "#/$defs/actions"}, "facts": {"$ref": "#/$defs/facts"}}},
-    "rule": {"type": "object", "additionalProperties": false, "required": ["status", "reason_code", "next_actions"], "properties": {"status": {"$ref": "#/$defs/status"}, "when": {"$ref": "#/$defs/facts"}, "reason_code": {"$ref": "#/$defs/code"}, "next_actions": {"$ref": "#/$defs/actions"}}},
-    "policy": {"type": "object", "additionalProperties": false, "required": ["schema_version", "allowed_declared_actions", "rules"], "properties": {"schema_version": {"const": 1}, "allowed_declared_actions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/action"}}, "rules": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/rule"}}}},
-    "output": {"type": "object", "additionalProperties": false, "required": ["schema_version", "status", "source", "reason_code", "next_actions"], "properties": {"schema_version": {"const": 1}, "status": {"$ref": "#/$defs/status"}, "source": {"enum": ["rule", "declared", "unmapped"]}, "reason_code": {"$ref": "#/$defs/code"}, "next_actions": {"$ref": "#/$defs/actions"}}}
+    "action": {
+      "enum": [
+        "status",
+        "plan_info",
+        "revise_plan",
+        "run_menu",
+        "sync_base",
+        "resume",
+        "investigate_error"
+      ]
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/action"
+      }
+    },
+    "status": {
+      "enum": [
+        "completed-local",
+        "completed-branch-only",
+        "completed-draft-prs",
+        "input-required",
+        "handoff-required",
+        "blocked",
+        "incomplete",
+        "policy-violation"
+      ]
+    },
+    "facts": {
+      "type": "object",
+      "maxProperties": 8,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,95}$"
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "issue",
+        "profile",
+        "status",
+        "declared_next_actions",
+        "facts"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "issue": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "declared_next_actions": {
+          "$ref": "#/$defs/actions"
+        },
+        "facts": {
+          "$ref": "#/$defs/facts"
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reason_code",
+        "next_actions"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "when": {
+          "$ref": "#/$defs/facts"
+        },
+        "reason_code": {
+          "$ref": "#/$defs/code"
+        },
+        "next_actions": {
+          "$ref": "#/$defs/actions"
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "allowed_declared_actions",
+        "rules"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "allowed_declared_actions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/action"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "status",
+        "source",
+        "reason_code",
+        "next_actions"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "source": {
+          "enum": [
+            "rule",
+            "declared",
+            "unmapped"
+          ]
+        },
+        "reason_code": {
+          "$ref": "#/$defs/code"
+        },
+        "next_actions": {
+          "$ref": "#/$defs/actions"
+        }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "report_status",
+        "mapping",
+        "reason_code",
+        "candidates",
+        "allowed_recipes"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "report_status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mapping": {
+          "enum": [
+            "mapped",
+            "unmapped",
+            "ai-proposal"
+          ]
+        },
+        "reason_code": {
+          "$ref": "#/$defs/code"
+        },
+        "candidates": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{2,127}$"
+          }
+        },
+        "allowed_recipes": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{2,127}$"
+          }
+        }
+      }
+    },
+    "transition_proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "recipe",
+        "reason_code",
+        "evidence_ids",
+        "reason"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recipe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{2,127}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason_code": {
+          "$ref": "#/$defs/code"
+        },
+        "evidence_ids": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      }
+    }
   }
 }

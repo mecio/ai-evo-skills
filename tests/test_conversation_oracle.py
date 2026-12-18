@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 
 from ai_evo_skills.conversation_models import ConversationError
-from ai_evo_skills.conversation_oracle import consult, load_policy
+from ai_evo_skills.conversation_oracle import (consult, load_policy, validate_transition,
+                                               validate_transition_proposal)
 
 
 class ConversationOracleTest(unittest.TestCase):
@@ -72,6 +73,24 @@ class ConversationOracleTest(unittest.TestCase):
         self.policy.write_text('{"schema_version":1,"allowed_declared_actions":[],"rules":[]}')
         with self.assertRaisesRegex(ConversationError, 'invalid next-step oracle policy'):
             load_policy(self.project)
+
+    def test_transition_grant_and_ai_proposal_bind_to_snapshot_candidates(self):
+        snapshot = {'snapshot_id': 'verified', 'report': {'status': 'ready'},
+                    'evidence': [{'id': 'evidence-1'}]}
+        route = {'schema_version': 1, 'snapshot_id': 'verified', 'report_status': 'ready',
+                 'mapping': 'unmapped', 'reason_code': 'unknown_status',
+                 'candidates': ['project-recipe'], 'allowed_recipes': []}
+        validate_transition(route, snapshot)
+        proposal = {'schema_version': 1, 'snapshot_id': 'verified',
+                    'recipe': 'project-recipe', 'reason_code': 'supported_by_evidence',
+                    'evidence_ids': ['evidence-1'], 'reason': 'Evidence supports the candidate.'}
+        validate_transition_proposal(proposal, route, snapshot)
+        with self.assertRaisesRegex(ConversationError, 'not grounded'):
+            validate_transition_proposal({**proposal, 'recipe': 'invented-recipe'}, route, snapshot)
+        with self.assertRaisesRegex(ConversationError, 'not grounded'):
+            validate_transition_proposal({**proposal, 'evidence_ids': ['unknown']}, route, snapshot)
+        with self.assertRaisesRegex(ConversationError, 'does not match'):
+            validate_transition({**route, 'report_status': 'blocked'}, snapshot)
 
     def test_input_contract_rejects_untyped_facts(self):
         with self.assertRaisesRegex(ConversationError, 'invalid next-step oracle input'):

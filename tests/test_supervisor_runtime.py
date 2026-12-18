@@ -56,6 +56,39 @@ class SupervisorRuntimeTest(unittest.TestCase):
             self.assertEqual(result,loop.run());self.assertEqual(before+1,self.executions)
         self.assertEqual(4,self.assessments);self.assertEqual(2,self.closed)
 
+    def test_oracle_precedes_assessment_and_rejects_ungranted_recipe(self):
+        def project(operation, value):
+            if operation == 'inspect':
+                self.calls.append(operation)
+                return {'snapshot_id': 'snapshot', 'report': {'status': 'ready'}, 'evidence': []}
+            return self.project(operation, value)
+        seen = []
+        def oracle(view, path):
+            seen.append('oracle')
+            return {'schema_version': 1, 'snapshot_id': view['snapshot_id'],
+                    'report_status': 'ready', 'mapping': 'mapped',
+                    'reason_code': 'ready', 'candidates': ['project-recipe'],
+                    'allowed_recipes': ['project-recipe']}
+        def assess(view, route, path):
+            seen.append('assessment')
+            self.assertEqual(['project-recipe'], route['allowed_recipes'])
+            return {'action': 'proceed'}
+        loop = SupervisorLoop(self.root/'oracle', self.request, 'codex', project,
+                              assess, self.execute, lambda *args: None, self.daily, oracle=oracle)
+        self.assertEqual('completed-local', loop.run()['status'])
+        self.assertEqual(['oracle', 'assessment', 'oracle', 'assessment'], seen)
+        self.assertEqual(1, self.executions)
+
+        self.completed = False
+        self.executions = 0
+        def denied(view, path):
+            return {**oracle(view, path), 'allowed_recipes': []}
+        blocked = SupervisorLoop(self.root/'denied', self.request, 'codex', project,
+                                 lambda view, route, path: {'action': 'proceed'}, self.execute, lambda *args: None, self.daily, oracle=denied).run()
+        self.assertEqual('blocked', blocked['status'])
+        self.assertIn('oracle did not authorize', blocked['reason'])
+        self.assertEqual(0, self.executions)
+
     def test_pause_stops_without_finalizing_or_running_daily(self):
         self.pause=True;result=self.loop().run()
         self.assertEqual('handoff-required',result['status']);self.assertEqual(1,self.closed);self.assertEqual(0,self.daily_calls)
@@ -103,6 +136,9 @@ class SupervisorRuntimeTest(unittest.TestCase):
         self.assertEqual(program,mapped(context)[1])
         registry['example-assessment'].execution_policy['capabilities']=['write']
         with self.assertRaisesRegex(ValueError,'without capabilities'):mapped(context)
+        registry['example-assessment'].execution_policy={'workspace':'read-only','network':'disabled','capabilities':[]}
+        roles['supervisor_oracle']=roles['supervisor_assessment']
+        with self.assertRaisesRegex(ValueError,'distinct catalog command'):mapped(context)
 
     def test_host_entry_routes_semantics_recipes_and_daily_for_both_adapters(self):
         from ai_evo_skills.supervisor_runtime import execute_host
@@ -154,6 +190,75 @@ class SupervisorRuntimeTest(unittest.TestCase):
             data.update(code='output-delivery-failed',exit_code=1);diagnostic.write_text(json.dumps(data))
             self.assertEqual(result['value'],recover_failed_delivery(directory,schema))
         self.assertEqual(2,self.executions);self.assertEqual(4,self.assessments);self.assertEqual(2,self.daily_calls)
+
+    def test_unmapped_transition_uses_separate_read_only_oracle_ai_session(self):
+        from ai_evo_skills.supervisor_runtime import execute_host
+        scripts=self.root/'scripts';scripts.mkdir()
+        program=scripts/'lifecycle';program.write_text('');program.chmod(0o700)
+        roles={'supervisor_workflow':'example-supervisor',
+               'supervisor_assessment':'example-assessment',
+               'supervisor_oracle':'example-oracle',
+               'supervisor_daily_report':'example-daily'}
+        policy={'workspace':'read-only','network':'disabled','capabilities':[]}
+        schema={'type':'object','required':['status'],'properties':{'status':{'type':'string'}}}
+        registry={name:SimpleNamespace(name=name,kind='command',execution_policy=policy)
+                  for name in roles.values()}
+        registry['project-recipe']=SimpleNamespace(kind='recipe')
+        skill=registry[roles['supervisor_workflow']]
+        skill.path=self.root/'SKILL.md';skill.output_schema=schema
+        skill.input_contract={'input_schema':{'type':'object','properties':{
+            key:{'type':'string'} for key in self.request},'additionalProperties':False},'codecs':{}}
+        context=SimpleNamespace(skill_roles=roles,script_roles={'supervisor_lifecycle':'lifecycle'},
+            project=self.root,registry=registry,repo=self.root,adapters={'codex':{}},
+            profiles={'local':{'resources':{'network':'disabled'}}})
+        calls=[]
+        def project(operation, value):
+            if operation=='start':
+                return {'context':{**self.request,'assignment_id':'run-001'},'max_transitions':2}
+            if operation=='inspect':
+                return {'snapshot_id':'snapshot','report':{'status':'ready'},
+                        'evidence':[{'id':'evidence-1'}]}
+            if operation=='oracle':
+                return {'schema_version':1,'snapshot_id':'snapshot','report_status':'ready',
+                        'mapping':'unmapped','reason_code':'unmapped_status',
+                        'candidates':['project-recipe'],'allowed_recipes':[]}
+            if operation=='prepare':
+                decision={'issue':42,'profile':'local','action':'execute-recipe',
+                          'recipe':'project-recipe','inputs':{}}
+                return {'decision':decision,'receipt':{'event':{'decision':decision,
+                        'assignment_id':'run-001'}},'result':None}
+            if operation=='verify':return {'ready':True}
+            if operation=='outcome':return {'result':{'status':'handoff-required'}}
+            if operation=='abort':return {'status':'blocked','reason':value['reason']}
+            raise AssertionError(operation)
+        def project_run(argv,**kwargs):
+            return SimpleNamespace(returncode=0,stdout=json.dumps(project(
+                argv[1],json.loads(kwargs['input']))),stderr='')
+        def plan(arguments,**kwargs):
+            return json.dumps({'uses':arguments[3],'with':kwargs['supplied'],'application':{}})
+        def model(step,path,index,timeout):
+            calls.append((step['uses'],str(path)))
+            if step['uses']==roles['supervisor_oracle']:
+                return json.dumps({'schema_version':1,'snapshot_id':'snapshot',
+                    'recipe':'project-recipe','reason_code':'evidence_supports_candidate',
+                    'evidence_ids':['evidence-1'],'reason':'The verified report names this candidate.'})
+            self.assertEqual(['project-recipe'],json.loads(step['with']['oracle'])['allowed_recipes'])
+            return json.dumps({'action':'proceed'})
+        step={'uses':skill.name,'skill_path':str(skill.path),'with':self.request,
+              'application':{'working_directory':str(self.root),'execution_policy':policy,
+                  'output_contract':{'schema':schema},'profile':{'profile':'local'},
+                  'executor':'codex'}}
+        with patch('ai_evo_skills.supervisor_runtime.subprocess.run',side_effect=project_run), \
+                patch('ai_evo_skills.conversation_skill_runner._call',side_effect=plan), \
+                patch('ai_evo_skills.conversation_skill_runner._execute_step',side_effect=model), \
+                patch('ai_evo_skills.conversation_skill_runner.execute_resolved_recipe',
+                      return_value='{}') as recipe:
+            result=execute_host(context,step,artifacts_dir=self.root/'host-oracle',timeout=30)
+        self.assertEqual('handoff-required',result['value']['status'])
+        self.assertEqual([roles['supervisor_oracle'],roles['supervisor_assessment']],
+                         [name for name,_ in calls])
+        self.assertNotEqual(calls[0][1],calls[1][1])
+        recipe.assert_called_once()
 
     def test_project_start_question_finishes_without_semantic_assessment(self):
         def project(operation, value):

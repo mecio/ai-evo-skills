@@ -196,7 +196,7 @@ have independent workers, so a long recipe in one issue does not delay `!plan-in
 or other work in another issue. The parent channel and `issue-project` retain their own ordered
 workers. Issue work still uses its issue-scoped state and ownership checks.
 
-A supervisor outcome consults the project-configured [next-step Oracle](next-step-oracle.md). Typed catalog facts and allowlisted declared actions select navigation; no free-text reason is parsed. The result appears as buttons on Discord and commands in CLI, Codex, and Claude. A stopped turn without a mapped route offers investigate-error for read-only diagnosis. A suggested action is never an approval or a bypass of the supervisor release gate.
+Before each supervisor recipe transition, the core obtains a project [Oracle grant](next-step-oracle.md) from the current verified snapshot. The assessor sees the permitted candidate set, and the host rejects a prepared recipe outside it. Unmapped states use a separate read-only Oracle AI session configured by the project; the proposal is constrained to verified candidates and does not authorize an effect.\n\nA supervisor outcome consults the project-configured [next-step Oracle](next-step-oracle.md). Typed catalog facts and allowlisted declared actions select navigation; no free-text reason is parsed. The result appears as buttons on Discord and commands in CLI, Codex, and Claude. A stopped turn without a mapped route offers investigate-error for read-only diagnosis. A suggested action is never an approval or a bypass of the supervisor release gate.
 
 When a project supervisor returns an optional `decision_request` with one question and two to four
 explicit options, Discord shows one button per option and a **Discuss** button. Clicking an option

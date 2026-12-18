@@ -9,12 +9,13 @@ import subprocess
 import uuid
 from .conversation_store import _write_json
 from .output_contract import strict_json, prepare_result, persist_result
+from .conversation_oracle import validate_transition, validate_transition_proposal
 
 
 class SupervisorLoop:
-    def __init__(self, directory, request, adapter, project, assess, execute, recover, daily):
+    def __init__(self, directory, request, adapter, project, assess, execute, recover, daily, oracle=None):
         self.directory=Path(directory);self.request=request;self.adapter=adapter
-        self.project=project;self.assess=assess;self.execute=execute;self.recover=recover;self.daily=daily
+        self.project=project;self.assess=assess;self.execute=execute;self.recover=recover;self.daily=daily;self.oracle=oracle
         self.path=self.directory/'state.json'
 
     def save(self):
@@ -83,9 +84,15 @@ class SupervisorLoop:
             if s['index']>=s['limit']:
                 self.move('done',result=self.close_error('transition-limit-reached'));return
             view=self.project('inspect',self.payload())
-            self.move('assess',view=view)
+            self.move('oracle' if self.oracle is not None else 'assess',view=view)
+        elif phase=='oracle':
+            route=self.oracle(s['view'],self.directory/f"oracle-{s['index']:03d}")
+            validate_transition(route,s['view'])
+            self.move('assess',oracle=route)
         elif phase=='assess':
-            assessment=self.assess(s['view'],self.directory/f"assessment-{s['index']:03d}")
+            assessment=(self.assess(s['view'],s['oracle'],self.directory/f"assessment-{s['index']:03d}")
+                        if self.oracle is not None else
+                        self.assess(s['view'],self.directory/f"assessment-{s['index']:03d}"))
             self.move('prepare',assessment=assessment)
         elif phase=='prepare':
             prepared=self.project('prepare',self.payload(assessment=s['assessment'],inspection=s['view']))
@@ -99,6 +106,8 @@ class SupervisorLoop:
             if decision['action']=='finalize':self.move('finalize',prepared=prepared);return
             if decision['action']!='execute-recipe':raise ValueError('project returned no result for a terminal decision')
             if not isinstance(decision.get('recipe'),str) or not isinstance(decision.get('inputs'),dict):raise ValueError('invalid executable decision')
+            if self.oracle is not None and decision['recipe'] not in s['oracle']['allowed_recipes']:
+                raise ValueError('oracle did not authorize this recipe transition')
             self.move('execute',prepared=prepared,recipe_inflight=False)
         elif phase=='execute':
             decision=s['prepared']['decision'];directory=self.directory/f"host-recipe-{s['index']:03d}"
@@ -145,6 +154,17 @@ def mapped(context):
     policy=context.registry[roles['supervisor_assessment']].execution_policy
     if policy.get('workspace')!='read-only' or policy.get('network')!='disabled' or policy.get('capabilities'):
         raise ValueError('semantic supervisor assessment must be read-only without capabilities')
+    oracle_name=roles.get('supervisor_oracle')
+    if oracle_name is not None:
+        if oracle_name in {roles[role] for role in required}:
+            raise ValueError('supervisor oracle must use a distinct catalog command')
+        oracle_skill=context.registry.get(oracle_name)
+        oracle_policy=oracle_skill.execution_policy if oracle_skill is not None else {}
+        if (oracle_skill is None or oracle_skill.kind!='command'
+                or oracle_policy.get('workspace')!='read-only'
+                or oracle_policy.get('network')!='disabled'
+                or oracle_policy.get('capabilities')):
+            raise ValueError('supervisor oracle must be a read-only offline command')
     name=scripts.get('supervisor_lifecycle')
     if not isinstance(name,str) or Path(name).name!=name:raise ValueError('missing supervisor lifecycle script role')
     path=context.project/'scripts'/name
@@ -205,9 +225,34 @@ def execute_host(context,step,*,artifacts_dir,timeout):
             if transition.get('status')!='complete':return None
             return {'status':'complete','output':transition['output'],'artifacts':str(directory)}
         except (OSError,ValueError,RuntimeError):return None
+    def oracle(view,directory):
+        route=project('oracle', {'request':loop.state['request'],
+                                 'context':loop.state['context'],
+                                 'runtime_id':loop.state['runtime_id'], 'inspection':view})
+        validate_transition(route,view)
+        if any(context.registry.get(name) is None or context.registry[name].kind!='recipe'
+               for name in route['candidates']):
+            raise ValueError('oracle candidate is not a catalog recipe')
+        if route['mapping']!='unmapped':
+            return route
+        if 'supervisor_oracle' not in roles:
+            raise ValueError('unmapped transition requires a configured oracle AI command')
+        proposal=ai_command(roles['supervisor_oracle'],
+                            {'snapshot':view,'candidates':route['candidates']},directory/'ai')
+        validate_transition_proposal(proposal,route,view)
+        return {**route,'mapping':'ai-proposal',
+                'allowed_recipes':[proposal['recipe']] if proposal['recipe'] else [],
+                'reason_code':proposal['reason_code']}
+    if 'supervisor_oracle' in roles:
+        assessor=lambda view,route,path:ai_command(
+            roles['supervisor_assessment'],{'snapshot':view,'oracle':route},path)
+    else:
+        assessor=lambda view,path:ai_command(
+            roles['supervisor_assessment'],{'snapshot':view},path)
     loop=SupervisorLoop(artifacts/'supervisor-runtime',request,adapter,project,
-        lambda view,path:ai_command(roles['supervisor_assessment'],{'snapshot':view},path),execution,recover,
-        lambda inputs,path:ai_command(roles['supervisor_daily_report'],inputs,path))
+        assessor,execution,recover,
+        lambda inputs,path:ai_command(roles['supervisor_daily_report'],inputs,path),
+        oracle=oracle if 'supervisor_oracle' in roles else None)
     output=loop.run();result=prepare_result(json.dumps(output,ensure_ascii=False,sort_keys=True).encode(),app['output_contract'],compiled=True)
     persist_result(artifacts,result)
     (artifacts/'native.stdout').write_text(result['json'],encoding='utf-8')

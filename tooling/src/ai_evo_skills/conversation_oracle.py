@@ -34,6 +34,28 @@ def validate_output(value: Any) -> None:
     _validate('output', value)
 
 
+def validate_transition(value: Any, snapshot: dict[str, Any]) -> None:
+    _validate('transition', value)
+    report = snapshot.get('report')
+    if (value['snapshot_id'] != snapshot.get('snapshot_id')
+            or not isinstance(report, dict)
+            or value['report_status'] != report.get('status')
+            or any(recipe not in value['candidates'] for recipe in value['allowed_recipes'])
+            or (value['mapping'] == 'unmapped' and value['allowed_recipes'])):
+        raise ConversationError('oracle transition does not match the reviewed snapshot')
+
+
+def validate_transition_proposal(value: Any, route: dict[str, Any],
+                                 snapshot: dict[str, Any]) -> None:
+    _validate('transition_proposal', value)
+    evidence = snapshot.get('evidence')
+    known = {item.get('id') for item in evidence if isinstance(item, dict)} if isinstance(evidence, list) else set()
+    if (value['snapshot_id'] != route['snapshot_id']
+            or (value['recipe'] is not None and value['recipe'] not in route['candidates'])
+            or any(item not in known for item in value['evidence_ids'])):
+        raise ConversationError('oracle AI proposal is not grounded in the reviewed snapshot')
+
+
 def load_policy(project: Path) -> dict[str, Any] | None:
     """Resolve an optional project mapping; reject a malformed configured policy."""
     index = project / '.ai-evo-prj/skills/config/conversations.yaml'
