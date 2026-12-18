@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "action": {"enum": ["status", "plan_info", "revise_plan", "run_menu", "sync_base", "resume", "investigate_error"]},
+    "actions": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"$ref": "#/$defs/action"}},
+    "status": {"enum": ["completed-local", "completed-branch-only", "completed-draft-prs", "input-required", "handoff-required", "blocked", "incomplete", "policy-violation"]},
+    "facts": {"type": "object", "maxProperties": 8, "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,63}$"}, "additionalProperties": {"type": ["string", "integer", "boolean", "null"]}},
+    "code": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,95}$"},
+    "input": {"type": "object", "additionalProperties": false, "required": ["schema_version", "issue", "profile", "status", "declared_next_actions", "facts"], "properties": {"schema_version": {"const": 1}, "issue": {"type": "integer", "minimum": 1}, "profile": {"type": "string", "minLength": 1}, "status": {"$ref": "#/$defs/status"}, "declared_next_actions": {"$ref": "#/$defs/actions"}, "facts": {"$ref": "#/$defs/facts"}}},
+    "rule": {"type": "object", "additionalProperties": false, "required": ["status", "reason_code", "next_actions"], "properties": {"status": {"$ref": "#/$defs/status"}, "when": {"$ref": "#/$defs/facts"}, "reason_code": {"$ref": "#/$defs/code"}, "next_actions": {"$ref": "#/$defs/actions"}}},
+    "policy": {"type": "object", "additionalProperties": false, "required": ["schema_version", "allowed_declared_actions", "rules"], "properties": {"schema_version": {"const": 1}, "allowed_declared_actions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/action"}}, "rules": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/rule"}}}},
+    "output": {"type": "object", "additionalProperties": false, "required": ["schema_version", "status", "source", "reason_code", "next_actions"], "properties": {"schema_version": {"const": 1}, "status": {"$ref": "#/$defs/status"}, "source": {"enum": ["rule", "declared", "unmapped"]}, "reason_code": {"$ref": "#/$defs/code"}, "next_actions": {"$ref": "#/$defs/actions"}}}
+  }
+}

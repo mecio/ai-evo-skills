@@ -693,10 +693,14 @@ class IssueConversationStore:
                 actions = value["next_actions"]
                 if (not isinstance(actions, list) or not 1 <= len(actions) <= 3
                         or any(not isinstance(item, str) or item not in {
-                            "plan_info", "revise_plan", "run_menu", "status"} for item in actions)
+                            "plan_info", "revise_plan", "run_menu", "status",
+                            "sync_base", "resume", "investigate_error"} for item in actions)
                         or len(set(actions)) != len(actions)
                         or "decision_request" in value):
                     raise ConversationError("invalid supervisor notice actions")
+            if value is not None and "oracle_resolution" in value:
+                from .conversation_oracle import validate_output
+                validate_output(value["oracle_resolution"])
             return value
 
     def status_translation(self, source: str, language: str) -> str | None:
@@ -728,7 +732,8 @@ class IssueConversationStore:
 
     def set_supervisor_notice(self, reason: str, *, waiting: bool, profile: str | None = None,
                               decision_request: dict[str, Any] | None = None,
-                              next_actions: list[str] | None = None) -> None:
+                              next_actions: list[str] | None = None,
+                              oracle_resolution: dict[str, Any] | None = None) -> None:
         from .autopilot import _attempt
         from datetime import datetime, timezone
         with self.locked():
@@ -738,7 +743,8 @@ class IssueConversationStore:
                 "profile": profile, "attempt": _attempt(self.issue_root),
                 "question_at": datetime.now(timezone.utc).isoformat(),
                 **({"decision_request": decision_request} if decision_request is not None else {}),
-                **({"next_actions": next_actions} if next_actions is not None else {})})
+                **({"next_actions": next_actions} if next_actions is not None else {}),
+                **({"oracle_resolution": oracle_resolution} if oracle_resolution is not None else {})})
 
     def get_pending(self) -> dict[str, Any] | None:
         with self.locked():

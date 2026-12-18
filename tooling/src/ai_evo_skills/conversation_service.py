@@ -31,6 +31,7 @@ from .supervisor_control import ProjectSupervisorControl
 from .conversation_followups import record_followup
 from .conversation_language import translate
 from .conversation_skill_catalog import project_handoff_skill, project_skill_names
+from .conversation_oracle import consult as consult_next_step_oracle
 from .catalog_description import CatalogDescriptionError, project_catalog_description
 from .conversation_recipe_presentation import recipe_presentations
 from .conversation_command_presentation import command_presentations
@@ -3237,11 +3238,21 @@ class ConversationService:
                                            requested_action=requested_action,
                                            _continued_segments=_continued_segments + 1)
         store.set_pending(None)
-        if status in {"incomplete", "blocked", "policy-violation", "handoff-required", "input-required"} and decision is None and not next_actions:
-            next_actions = ["investigate_error"]
+        if decision is None:
+            oracle = consult_next_step_oracle(
+                self.contexts.project if self.contexts is not None else self.worklog_root.parent,
+                {"schema_version": 1, "issue": binding.issue, "profile": profile,
+                 "status": status, "declared_next_actions": next_actions or [],
+                 "facts": value.get("oracle_facts", {})})
+            if oracle is not None:
+                next_actions = oracle["next_actions"]
+            if (status in {"incomplete", "blocked", "policy-violation", "handoff-required", "input-required"}
+                    and not next_actions):
+                next_actions = ["investigate_error"]
         waiting = status in {"handoff-required", "input-required", "incomplete", "blocked", "policy-violation"} or bool(missing)
         store.set_supervisor_notice(reason, waiting=waiting, profile=profile,
-                                    decision_request=decision, next_actions=next_actions)
+                                    decision_request=decision, next_actions=next_actions,
+                                    oracle_resolution=oracle if decision is None else None)
         if message.language == "it":
             store.save_status_translation(reason, "it", reason)
         kind = "input_request" if waiting else "workflow_result"

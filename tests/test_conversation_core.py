@@ -1852,6 +1852,49 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
                 with self.assertRaisesRegex(ConversationError, "invalid supervisor next actions"):
                     service._supervise(self.store, binding, request, "alice", "supervised-local")
 
+    def test_supervisor_uses_project_oracle_fact_without_catalog_name(self):
+        from unittest.mock import Mock
+        config = self.root / ".ai-evo-prj/skills/config"
+        config.mkdir(parents=True)
+        (config / "conversations.yaml").write_text(
+            "schema_version: 1\nhandoffs:\n"
+            "  next_step_oracle: {kind: json-policy, path: skills/config/steps.json, protocol: 1}\n")
+        (config / "steps.json").write_text(json.dumps({
+            "schema_version": 1, "allowed_declared_actions": [],
+            "rules": [{"status": "incomplete", "when": {"phase": "ready"},
+                       "reason_code": "ready_to_resume", "next_actions": ["resume"]},
+                      {"status": "incomplete", "reason_code": "needs_diagnosis",
+                       "next_actions": ["investigate_error"]}]}))
+        service = ConversationService(self.root / "work", self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread")
+        message = InboundMessage(ChannelRef("discord", "thread"), "oracle", "alice", "/run",
+                                 NOW.isoformat(), language="it")
+        output = {"issue": 42, "profile": "supervised-local", "status": "incomplete",
+                  "reason": "Checkpoint registrato.", "missing_inputs": [],
+                  "oracle_facts": {"phase": "ready"}}
+        with patch.object(service, "_run", return_value=output):
+            reply = service._supervise(self.store, binding, message, "alice", "supervised-local")
+        self.assertEqual(["!resume"], [action["command"] for action in reply.actions])
+        self.assertIn("Prossimo passo: !resume", reply.text)
+        saved = IssueConversationStore(self.root, 42).supervisor_notice()
+        self.assertEqual(["resume"], saved["next_actions"])
+        self.assertEqual("ready_to_resume", saved["oracle_resolution"]["reason_code"])
+        from types import SimpleNamespace
+        (self.root / "work/issue-42").mkdir(parents=True)
+        identities = Mock()
+        identities.assignee.return_value = True
+        status = service._handle_authorized(
+            IssueConversationStore(self.root, 42), binding,
+            InboundMessage(message.channel, "oracle-status", "alice", "/status",
+                           NOW.isoformat(), language="it"),
+            {"repository": "owner/repo", "assignees": ["alice"]},
+            identities, SimpleNamespace(developer_id="alice"))
+        self.assertIn("!resume", [action["command"] for action in status.actions])
+        with patch.object(service, "_run", return_value={**output, "oracle_facts": {}}):
+            fallback = service._supervise(self.store, binding, message, "alice", "supervised-local")
+        self.assertEqual(["!investigate-error"], [action["command"] for action in fallback.actions])
+
     def test_old_local_head_choice_cannot_start_supervisor_without_validated_command(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
