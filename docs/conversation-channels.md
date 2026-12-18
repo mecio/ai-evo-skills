@@ -196,6 +196,8 @@ have independent workers, so a long recipe in one issue does not delay `!plan-in
 or other work in another issue. The parent channel and `issue-project` retain their own ordered
 workers. Issue work still uses its issue-scoped state and ownership checks.
 
+A stopped supervisor turn always presents a next step in the active adapter. A validated catalog `next_actions` value is shown as buttons on Discord and as commands in CLI, Codex, and Claude. For recovery 04, a verified checkpoint with remaining phase `committed` can offer `!resume` (`/resume` outside Discord); the ordinary resume command rechecks the current attempt and gates. A stop with no mapped route offers `!investigate-error` (`/investigate-error`) for read-only diagnosis. A suggested action is never an approval or a bypass of the supervisor release gate.
+
 When a project supervisor returns an optional `decision_request` with one question and two to four
 explicit options, Discord shows one button per option and a **Discuss** button. Clicking an option
 answers only that saved question and resumes the supervisor with the chosen option; a button for

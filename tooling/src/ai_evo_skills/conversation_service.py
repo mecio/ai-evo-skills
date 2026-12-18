@@ -319,11 +319,14 @@ class ConversationService:
     @staticmethod
     def _supervisor_next_actions(names: list[str], language: str) -> tuple[dict[str, str], ...]:
         labels = ({"plan_info": "Piano", "revise_plan": "Completa piano",
-                   "run_menu": "Avvia workflow", "status": "Stato", "sync_base": "Aggiorna base"} if language == "it" else
+                   "run_menu": "Avvia workflow", "status": "Stato", "sync_base": "Aggiorna base",
+                   "resume": "Riprendi", "investigate_error": "Indaga errore"} if language == "it" else
                   {"plan_info": "Plan", "revise_plan": "Complete plan",
-                   "run_menu": "Start workflow", "status": "Status", "sync_base": "Sync base"})
+                   "run_menu": "Start workflow", "status": "Status", "sync_base": "Sync base",
+                   "resume": "Resume", "investigate_error": "Investigate error"})
         commands = {"plan_info": "!plan-info", "revise_plan": "!revise-plan",
-                    "run_menu": "!run", "status": "!status", "sync_base": "!sync-base"}
+                    "run_menu": "!run", "status": "!status", "sync_base": "!sync-base",
+                    "resume": "!resume", "investigate_error": "!investigate-error"}
         return tuple({"label": labels[name], "command": commands[name]} for name in names)
 
     @staticmethod
@@ -3213,10 +3216,11 @@ class ConversationService:
             return self._ask_wip(store, binding, message, actor)
         next_actions = value.get("next_actions")
         if next_actions is not None and (
-                status != "handoff-required" or decision is not None
+                status not in {"handoff-required", "incomplete", "input-required", "blocked", "policy-violation"} or decision is not None
                 or not isinstance(next_actions, list) or not 1 <= len(next_actions) <= 3
                 or any(not isinstance(item, str) or item not in {
-                    "plan_info", "revise_plan", "run_menu", "status", "sync_base"} for item in next_actions)
+                    "plan_info", "revise_plan", "run_menu", "status", "sync_base",
+                    "resume", "investigate_error"} for item in next_actions)
                 or len(set(next_actions)) != len(next_actions)):
             raise ConversationError("invalid supervisor next actions")
         if (requested_action == "resume-interrupted-implementation"
@@ -3233,7 +3237,9 @@ class ConversationService:
                                            requested_action=requested_action,
                                            _continued_segments=_continued_segments + 1)
         store.set_pending(None)
-        waiting = status in {"handoff-required", "input-required"} or bool(missing)
+        if status in {"incomplete", "blocked", "policy-violation", "handoff-required", "input-required"} and decision is None and not next_actions:
+            next_actions = ["investigate_error"]
+        waiting = status in {"handoff-required", "input-required", "incomplete", "blocked", "policy-violation"} or bool(missing)
         store.set_supervisor_notice(reason, waiting=waiting, profile=profile,
                                     decision_request=decision, next_actions=next_actions)
         if message.language == "it":
@@ -3259,6 +3265,10 @@ class ConversationService:
                          "command": f"!discuss-choice {decision['id']}"},)
             return self._reply(message, kind, question, actions=actions)
         actions = self._supervisor_next_actions(next_actions, message.language) if next_actions else ()
+        if actions:
+            prefix = "!" if message.channel.adapter == "discord" else "/"
+            commands = ", ".join(action["command"].replace("!", prefix, 1) for action in actions)
+            reason += ("\n\nProssimo passo: " if message.language == "it" else "\n\nNext step: ") + commands
         return self._reply(message, kind, reason[:64_000],
                            actions=actions if message.channel.adapter == "discord" else ())
 

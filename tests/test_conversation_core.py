@@ -257,7 +257,7 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
                 service, "_checkpoint_supervisor_profile", return_value="supervised-draft-prs") as verify:
             result = service._supervise(self.store, binding, message, "alice", "supervised-draft-prs",
                                         requested_action="resume-interrupted-implementation")
-        self.assertEqual("Nessun avanzamento.", result.text)
+        self.assertIn("Nessun avanzamento.\n\nProssimo passo: !investigate-error", result.text)
         self.assertEqual(1, len(calls))
         verify.assert_not_called()
 
@@ -274,7 +274,7 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
                 side_effect=ConversationError("invalid lineage")) as verify:
             result = service._supervise(self.store, binding, message, "alice", "supervised-draft-prs",
                                         requested_action="resume-interrupted-implementation")
-        self.assertEqual("Checkpoint da verificare.", result.text)
+        self.assertIn("Checkpoint da verificare.\n\nProssimo passo: !investigate-error", result.text)
         self.assertEqual(1, len(calls))
         verify.assert_called_once_with(self.store)
 
@@ -1818,6 +1818,25 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
             paused = service._supervise(self.store, binding, request, "alice", "supervised-local")
         self.assertIn("Completa le impostazioni", paused.text)
         self.assertEqual("input_request", paused.kind)
+        for stopped_status in ("incomplete", "blocked", "policy-violation"):
+            with self.subTest(status=stopped_status), patch.object(service, "_run", return_value={
+                    **output, "status": stopped_status, "reason": "Verified stop", "next_actions": ["resume"]}):
+                stopped = service._supervise(self.store, binding, request, "alice", "supervised-local")
+                self.assertEqual("input_request", stopped.kind)
+                self.assertEqual(("!resume",), tuple(action["command"] for action in stopped.actions))
+                self.assertIn("Prossimo passo: !resume", stopped.text)
+        with patch.object(service, "_run", return_value={
+                **output, "status": "incomplete", "reason": "Unknown blocker", "next_actions": None}):
+            unknown = service._supervise(self.store, binding, request, "alice", "supervised-local")
+        self.assertEqual("!investigate-error", unknown.actions[0]["command"])
+        self.assertIn("Prossimo passo: !investigate-error", unknown.text)
+        cli_request = InboundMessage(ChannelRef("cli", "issue-42"), "cli-stop", "alice", "/resume",
+                                     NOW.isoformat(), language="en")
+        with patch.object(service, "_run", return_value={
+                **output, "status": "incomplete", "next_actions": ["resume"]}):
+            cli_stop = service._supervise(self.store, binding, cli_request, "alice", "supervised-local")
+        self.assertEqual((), cli_stop.actions)
+        self.assertIn("Next step: /resume", cli_stop.text)
         unsupported = {**output}
         unsupported.pop("next_actions")
         unsupported["decision_request"] = {"question": "Quale base?", "options": [
