@@ -22,6 +22,7 @@ from .conversation_progression import load_progression
 from .conversation_model_routing import (ADAPTERS, ModelRouting,
                                          ensure_default as ensure_model_routing_default, routing_path)
 from .conversation_service import ConversationConfig
+from .conversation_oracle import load_policy as load_next_step_oracle_policy
 from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_publisher import PublisherError, load_global_config, load_secrets
 from .service_supervisor import ConversationLifecycle
@@ -103,9 +104,15 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
         if skill.is_symlink() or not skill.is_file():
             raise ConversationSetupError(f"catalog command for {role} is missing: {skill}")
     handoffs = value.get("handoffs", {})
-    if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation", "plan_revision", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply", "issue_base_record", "remote_effect_questions", "sync_base", "recipe_journal_recovery", "issue_refinement", "wip_adoption", "ordinary_resume_recipe", "plan_content_preflight"}:
+    if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation", "plan_revision", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply", "issue_base_record", "remote_effect_questions", "sync_base", "recipe_journal_recovery", "issue_refinement", "wip_adoption", "ordinary_resume_recipe", "plan_content_preflight", "next_step_oracle", "investigation_resolution", "implementation_recovery", "implementation_recovery_recipe"}:
         raise ConversationSetupError(f"invalid catalog handoff mapping in {index}")
     for role, entry in handoffs.items():
+        if role == 'next_step_oracle':
+            try:
+                load_next_step_oracle_policy(project)
+            except ConversationError as exc:
+                raise ConversationSetupError(str(exc)) from exc
+            continue
         if role == 'remote_effect_questions':
             from .remote_effect_presentation import from_catalog
             try:
@@ -113,7 +120,7 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
             except (ValueError, OSError) as exc:
                 raise ConversationSetupError(f'invalid remote-effect questions: {exc}') from exc
             continue
-        if role in {"sync_base", "recipe_journal_recovery", "wip_adoption", "plan_content_preflight", "plan_validation", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply"} or (role == "implementation_plan" and
+        if role in {"investigation_resolution", "implementation_recovery", "sync_base", "recipe_journal_recovery", "wip_adoption", "plan_content_preflight", "plan_validation", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply"} or (role == "implementation_plan" and
                                          isinstance(entry, dict) and entry.get("kind") == "local-script"):
             if (not isinstance(entry, dict) or set(entry) != {"kind", "path", "protocol"}
                     or entry.get("kind") != "local-script" or type(entry.get("protocol")) is not int

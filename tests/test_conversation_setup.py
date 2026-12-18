@@ -76,6 +76,31 @@ class ConversationSetupTest(unittest.TestCase):
     def probe(self, command: tuple[str, ...], _project: Path) -> str | None:
         return self.defaults.get(command)
 
+    def test_setup_validates_project_oracle_and_existing_recovery_handoffs(self) -> None:
+        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        config = index.parent
+        for name in ("demo-investigation", "demo-recovery"):
+            script = self.project / ".ai-evo-prj/scripts" / name
+            script.write_text("#!/bin/sh\n")
+            script.chmod(0o755)
+        recipe = self.project / ".ai-evo-prj/skills/catalog/recipes/demo-recipe-recovery/SKILL.md"
+        recipe.parent.mkdir(parents=True)
+        recipe.write_text("# Recovery\n")
+        policy = {"schema_version": 1, "allowed_declared_actions": [],
+                  "rules": [{"status": "blocked", "reason_code": "blocked",
+                             "next_actions": ["investigate_error"]}]}
+        (config / "steps.json").write_text(json.dumps(policy))
+        with index.open("a") as stream:
+            stream.write("handoffs:\n"
+                         "  next_step_oracle: {kind: json-policy, path: skills/config/steps.json, protocol: 1}\n"
+                         "  investigation_resolution: {kind: local-script, path: scripts/demo-investigation, protocol: 1}\n"
+                         "  implementation_recovery: {kind: local-script, path: scripts/demo-recovery, protocol: 1}\n"
+                         "  implementation_recovery_recipe: {kind: recipe, name: demo-recipe-recovery}\n")
+        self.assertEqual("demo-cmd-supervise-github-issue-workflow", _catalog_commands(self.project)[1])
+        (config / "steps.json").write_text("{}")
+        with self.assertRaisesRegex(ConversationSetupError, "oracle policy"):
+            _catalog_commands(self.project)
+
     def test_catalog_handoff_mapping_requires_existing_skill(self) -> None:
         index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
         with index.open("a") as stream:
