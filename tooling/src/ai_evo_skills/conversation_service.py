@@ -850,6 +850,72 @@ class ConversationService:
             raise ConversationError("L'assegnazione rilasciata non coincide con il recupero verificato della 04.")
         return resolved["profile"]
 
+    def _interrupt_finished_recovery_assignment(self, store: IssueConversationStore) -> bool:
+        """Release an orphaned first recovery turn only after its host runtime is done."""
+        if self.contexts is None or self.config.supervisor_control_script is None:
+            return False
+        selected = self.contexts.bound_issue(store.issue)
+        if selected is None or store.snapshot()["active_work"] is not None:
+            return False
+        try:
+            kind, recipe = project_handoff_skill(self.contexts.project, "implementation_recovery_recipe")
+        except ConversationError as exc:
+            if str(exc) == "project handoff is not configured: implementation_recovery_recipe":
+                return False
+            raise
+        if kind != "recipe":
+            raise ConversationError("implementation_recovery_recipe must map to a recipe")
+        control = ProjectSupervisorControl(Path(selected["coordinator_root"]), self.worklog_root,
+                                           self.config.supervisor_control_script)
+        assignment = control.inspect(store.issue)
+        if assignment is None or assignment["status"] != "active":
+            return False
+        assignment_id, turn_id = assignment["assignment_id"], assignment["turn_id"]
+        if (not isinstance(turn_id, str) or re.fullmatch(r"[0-9a-f]{32}", turn_id) is None):
+            return False
+
+        def read(path: Path) -> dict[str, Any]:
+            info = path.lstat()
+            if path.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+                raise ValueError("unsafe recovery record")
+            value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+            if not isinstance(value, dict):
+                raise ValueError("invalid recovery record")
+            return value
+
+        issue_root = store.issue_root
+        run_root = issue_root / "supervisor/runs" / assignment_id
+        artifacts = issue_root / "conversations/artifacts" / turn_id / "supervisor-runtime"
+        if (run_root.is_symlink() or artifacts.is_symlink() or (run_root / "recovery-tests").exists()
+                or (run_root / "implementation-recovery-finalize.json").exists()):
+            return False
+        try:
+            begin = read(run_root / "implementation-recovery-begin.json")
+            run = read(run_root / "run.json")
+            event = read(run_root / "001-event.json")
+            runtime = read(artifacts / "state.json")
+            decision = event.get("event", {}).get("decision")
+            attempt = begin.get("attempt")
+            if (not isinstance(attempt, str) or re.fullmatch(r"attempt-[0-9]{2,}", attempt) is None
+                    or (issue_root / attempt / "04-implementation-recovery.json").exists()
+                    or run.get("status") != "active" or run.get("events") != 1
+                    or event.get("sequence") != 1 or not isinstance(decision, dict)
+                    or decision.get("action") != "execute-recipe" or decision.get("recipe") != recipe
+                    or decision.get("issue") != store.issue
+                    or decision.get("profile") != assignment["profile"]
+                    or begin.get("schema_version") != 1 or begin.get("kind") != "implementation-recovery-begin"
+                    or begin.get("issue") != store.issue or begin.get("assignment_id") != assignment_id
+                    or begin.get("turn_id") != turn_id or begin.get("profile") != assignment["profile"]
+                    or runtime.get("phase") != "done" or runtime.get("recipe_inflight") is not True
+                    or runtime.get("context", {}).get("assignment_id") != assignment_id
+                    or runtime.get("context", {}).get("turn_id") != turn_id
+                    or runtime.get("result", {}).get("status") != "blocked"):
+                return False
+        except (OSError, ValueError, UnicodeError, AttributeError):
+            return False
+        control.interrupt_owned(store.issue, assignment_id, assignment["owner"], turn_id)
+        return True
+
     def _status_recovery_hint(self, store: IssueConversationStore, state: dict[str, Any],
                               message: InboundMessage, *, is_assignee: bool) -> str:
         """Recommend a next step only when the recorded state supports it."""
@@ -2553,6 +2619,8 @@ class ConversationService:
                 return self._reply(message, "error", "La richiesta di stop richiede recovery prima di /resume.")
             if store.get_pending() is not None:
                 return self._reply(message, "error", "Rispondi alla domanda pendente prima di /resume.")
+            if active is None:
+                self._interrupt_finished_recovery_assignment(store)
             if self.contexts is not None:
                 selected = self.contexts.bound_issue(binding.issue)
                 if selected is not None:

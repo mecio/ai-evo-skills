@@ -317,6 +317,56 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         with self.assertRaises(ConversationError):
             ConversationService._unstarted_recovery_profile(self.store)
 
+    def test_finished_recovery_without_checkpoint_interrupts_only_matching_turn(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        project = self.root / '.ai-evo-prj'
+        mapping = project / 'skills/config/conversations.yaml'
+        mapping.parent.mkdir(parents=True)
+        mapping.write_text('handoffs:\n'
+            '  implementation_recovery_recipe: {kind: recipe, name: example-recover}\n')
+        recipe = project / 'skills/catalog/recipes/example-recover'
+        recipe.mkdir(parents=True)
+        (recipe / 'SKILL.md').write_text('---\nname: example-recover\nmetadata: {ai-evo-kind: recipe}\n---\n')
+        run = self.root / 'issue-42/supervisor/runs/run-016'
+        run.mkdir(parents=True)
+        turn = 'a' * 32
+        (run / 'implementation-recovery-begin.json').write_text(json.dumps({
+            'schema_version': 1, 'kind': 'implementation-recovery-begin',
+            'issue': 42, 'attempt': 'attempt-01', 'assignment_id': 'run-016',
+            'turn_id': turn, 'profile': 'supervised-draft-prs'}))
+        (run / 'run.json').write_text(json.dumps({'status': 'active', 'events': 1}))
+        (run / '001-event.json').write_text(json.dumps({'sequence': 1, 'event': {'decision': {
+            'action': 'execute-recipe', 'recipe': 'example-recover', 'issue': 42,
+            'profile': 'supervised-draft-prs'}}}))
+        artifacts = self.root / 'issue-42/conversations/artifacts' / turn / 'supervisor-runtime'
+        artifacts.mkdir(parents=True)
+        runtime = {'phase': 'done', 'recipe_inflight': True,
+                   'context': {'assignment_id': 'run-016', 'turn_id': turn},
+                   'result': {'status': 'blocked'}}
+        state = artifacts / 'state.json'; state.write_text(json.dumps(runtime))
+        contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {
+            'coordinator_root': str(self.root)})
+        service = ConversationService(self.root, self.root / 'identities.json',
+            ConversationConfig('chat', 'supervise', 'codex',
+                               supervisor_control_script='scripts/supervisor'), Mock(), contexts)
+        control = Mock()
+        control.inspect.return_value = {'assignment_id': 'run-016', 'status': 'active',
+            'profile': 'supervised-draft-prs', 'owner': 'conversation:discord:alice:' + turn,
+            'turn_id': turn}
+        with patch('ai_evo_skills.conversation_service.ProjectSupervisorControl', return_value=control):
+            state.write_text(json.dumps({**runtime, 'phase': 'execute'}))
+            self.assertFalse(service._interrupt_finished_recovery_assignment(self.store))
+            control.interrupt_owned.assert_not_called()
+            state.write_text(json.dumps(runtime))
+            (run / 'recovery-tests').mkdir()
+            self.assertFalse(service._interrupt_finished_recovery_assignment(self.store))
+            (run / 'recovery-tests').rmdir()
+            self.assertTrue(service._interrupt_finished_recovery_assignment(self.store))
+            control.interrupt_owned.assert_called_once_with(42, 'run-016',
+                'conversation:discord:alice:' + turn, turn)
+
     def test_resume_uses_project_verified_recovery_for_released_native_output(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock

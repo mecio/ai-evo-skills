@@ -38,3 +38,24 @@ recipe, then routes to the existing supervisor recovery action. Catalog gates
 are rechecked before work. `test_resume_uses_project_verified_recovery_for_released_native_output`
 protects the routing, while the catalog's saved-native recovery test exercises
 report, inspect, test receipt, checkpoint and finalize on local repositories.
+
+## Interrupted first recovery turn before tests
+
+The next `!resume` correctly selected implementation recovery and recorded begin
+without re-running the implementation. The test recorder stopped before creating
+a receipt because it treated an uninitialized Git submodule as unsupported. The
+host runtime ended, but the supervisor assignment remained active without a
+checkpoint, so the usual release failed. A later `!resume` would otherwise see
+an active assignment and stop.
+
+The catalog now hashes the gitlink OID, accepts an absent or empty uninitialized
+submodule, and verifies the OID and clean state of an initialized one. It can
+inspect an interrupted first recovery segment only when the begin, assignment,
+origin, recorded decision and unchanged Git state match and no tests or finalize
+exist. The core auto-interrupts an orphaned assignment only for a completed host
+runtime, matching turn and first recovery begin with no test receipt or
+checkpoint. It does not release a run or manufacture test evidence.
+
+Focused regressions: `test_implementation_recovery_submodule`,
+`test_interrupted_begin_without_test_receipt_reuses_saved_native_phase`, and
+`test_finished_recovery_without_checkpoint_interrupts_only_matching_turn`.

@@ -619,6 +619,12 @@ Claude/Codex UI check is still required on the user's client version.
 
 A project may map `handoffs.implementation_recovery` to its local workflow report
 and `handoffs.implementation_recovery_recipe` to the corresponding recovery recipe.
+If a recovery turn has a verified begin but ends before the first test receipt
+or checkpoint, `!resume` may interrupt only that matching active assignment
+after the host runtime has ended and conversation work is inactive. The
+catalog then checks its begin identity and unchanged Git snapshot before
+continuing at the recorded phase. An active host, test receipt, changed
+worktree, or mismatched assignment blocks automatic interruption.
 When a released supervisor run has no recovery checkpoint, `!resume` asks the
 project report whether the original implementation is recoverable. The core
 checks the issue, mapped recipe, original session, profile and released
