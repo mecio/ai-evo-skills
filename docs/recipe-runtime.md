@@ -268,7 +268,7 @@ URL is a conflict. The Discord publisher renders the value on a separate clickab
 
 The core records automatic recipe and command start/completion/failure events under
 `.ai-evo-work/issue-<number>/activity/events.jsonl` and updates the reconstructible `current.json` view.
-Repeating the same transition does not duplicate its events. An automatic logger failure is reported on
+Repeating the same transition does not duplicate its events. A command event reports invocation execution (`completed` or `failed`). A separate recipe event reports the validated outcome when the result has `schema_version: 1`, a typed `status`, and `reason`: `completed`/`adopted` map to completed, `input-required`/`incomplete` to waiting, and `blocked` to failed. That recipe event carries the optional, validated `outcome_status` enum; no new skill input or input-glossary key is created. The event is presentation evidence; the supervisor still checks its report and receipts before advancing. An automatic logger failure is reported on
 stderr and does not change the recipe transition. Activity writes refuse an issue already found anywhere below
 `archive/`, including categorized milestone paths, and never recreate its active `issue-<number>` root.
 

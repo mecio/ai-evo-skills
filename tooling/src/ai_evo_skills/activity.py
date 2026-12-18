@@ -188,21 +188,23 @@ def coordinates_from_plan(plan: dict) -> tuple[int, str] | None:
 
 def append(start: Path, issue: int, session: str, recipe: str, command: str,
            activity: str, status: str, event_id: str, *,
-           pull_request_url: str | None = None) -> dict:
+           pull_request_url: str | None = None,
+           outcome_status: str | None = None) -> dict:
     """Append locally, sharing the work-root lock only with mute transitions."""
     root = worklog_root(start).resolve(strict=True)
     descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_SH)
         return _append_locked(start, issue, session, recipe, command, activity, status, event_id,
-                              pull_request_url=pull_request_url)
+                              pull_request_url=pull_request_url, outcome_status=outcome_status)
     finally:
         os.close(descriptor)
 
 
 def _append_locked(start: Path, issue: int, session: str, recipe: str, command: str,
                    activity: str, status: str, event_id: str, *,
-                   pull_request_url: str | None = None) -> dict:
+                   pull_request_url: str | None = None,
+                   outcome_status: str | None = None) -> dict:
     if not SESSION_RE.fullmatch(session):
         raise ValueError('invalid session')
     if status not in {'started', 'completed', 'failed', 'waiting', 'progress'}:
@@ -212,6 +214,10 @@ def _append_locked(start: Path, issue: int, session: str, recipe: str, command: 
     if not event_id or len(event_id) > 300:
         raise ValueError('invalid event id')
     pull_request_url = validate_pull_request_url(pull_request_url)
+    if outcome_status is not None and (not isinstance(outcome_status, str)
+            or outcome_status not in {'completed', 'adopted', 'incomplete',
+                                      'input-required', 'blocked'}):
+        raise ValueError('invalid structured outcome status')
     directory = activity_dir(start, issue)
     lock_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -224,6 +230,7 @@ def _append_locked(start: Path, issue: int, session: str, recipe: str, command: 
                     'issue': issue, 'session': session, 'recipe': recipe,
                     'command': command or None, 'activity': activity, 'status': status,
                     'event_id': event_id, 'pull_request_url': pull_request_url,
+                    'outcome_status': outcome_status,
                 }
                 if all(event.get(key) == value for key, value in expected.items()):
                     return event
@@ -239,6 +246,8 @@ def _append_locked(start: Path, issue: int, session: str, recipe: str, command: 
         }
         if pull_request_url is not None:
             event['pull_request_url'] = pull_request_url
+        if outcome_status is not None:
+            event['outcome_status'] = outcome_status
         with events_path.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + '\n')
             stream.flush()
@@ -259,8 +268,8 @@ def _append_locked(start: Path, issue: int, session: str, recipe: str, command: 
         os.close(lock_fd)
 
 
-def _outcome_activity_status(output: object) -> str | None:
-    """Project a validated structured outcome without interpreting its reason text."""
+def _structured_outcome_status(output: object) -> str | None:
+    """Read a typed outcome without interpreting its reason text."""
     try:
         value = json.loads(output) if isinstance(output, str) else output
     except (ValueError, TypeError):
@@ -268,9 +277,9 @@ def _outcome_activity_status(output: object) -> str | None:
     if (not isinstance(value, dict) or value.get('schema_version') != 1
             or not isinstance(value.get('reason'), str)):
         return None
-    return {'completed': 'completed', 'adopted': 'completed',
-            'incomplete': 'waiting', 'input-required': 'waiting',
-            'blocked': 'failed'}.get(value.get('status'))
+    status = value.get('status')
+    return status if status in {'completed', 'adopted', 'incomplete',
+                                'input-required', 'blocked'} else None
 
 
 def observe_transition(start: Path, issue: int, session: str, request: dict, transition: dict) -> None:
@@ -291,8 +300,7 @@ def observe_transition(start: Path, issue: int, session: str, request: dict, tra
                 if step is not None:
                     break
         command = step.get('uses', '') if step else ''
-        state = ('failed' if result['status'] == 'failed' else
-                 _outcome_activity_status(result.get('output')) or 'completed')
+        state = 'failed' if result['status'] == 'failed' else 'completed'
         append(start, issue, session, recipe, command, step_name, state,
                f'{session}:step:{step_name}:{state}')
     if transition['status'] == 'ready':
@@ -300,7 +308,12 @@ def observe_transition(start: Path, issue: int, session: str, request: dict, tra
         append(start, issue, session, recipe, step['uses'], step['id'], 'started',
                f'{session}:step:{step["id"]}:started')
     elif transition['status'] in {'complete', 'failed'}:
+        outcome_status = (_structured_outcome_status(transition.get('output'))
+                          if transition['status'] == 'complete' else None)
         state = ('failed' if transition['status'] == 'failed' else
-                 _outcome_activity_status(transition.get('output')) or 'completed')
+                 {'completed': 'completed', 'adopted': 'completed',
+                  'incomplete': 'waiting', 'input-required': 'waiting',
+                  'blocked': 'failed'}.get(outcome_status, 'completed'))
+        suffix = 'failed' if state == 'failed' else 'waiting' if state == 'waiting' else 'complete'
         append(start, issue, session, recipe, '', recipe, state,
-               f'{session}:recipe:{"waiting" if state == "waiting" else transition["status"]}')
+               f'{session}:recipe:{suffix}', outcome_status=outcome_status)

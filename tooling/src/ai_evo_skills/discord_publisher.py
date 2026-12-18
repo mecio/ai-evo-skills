@@ -481,6 +481,11 @@ class EventReader:
             raise StateError("activity event has invalid recipe")
         if event["status"] not in EVENT_STATUSES or event.get("command") is not None and not isinstance(event["command"], str):
             raise StateError("activity event has invalid status or command")
+        if event.get("outcome_status") is not None and (
+                not isinstance(event["outcome_status"], str)
+                or event["outcome_status"] not in {
+                    "completed", "adopted", "incomplete", "input-required", "blocked"}):
+            raise StateError("activity event has invalid outcome_status")
         try:
             validate_pull_request_url(event.get("pull_request_url"))
         except ValueError as exc:
@@ -542,6 +547,8 @@ def format_event(event: dict[str, Any], marker: str,
     event_lines = [
         f"{symbol} Issue #{event['issue']} · **{activity}** · {status}",
     ]
+    if event.get("outcome_status"):
+        event_lines.append(f"Outcome: `{_inline(event['outcome_status'], 40)}`")
     if event.get("pull_request_url"):
         event_lines.append(f"Pull request: {event['pull_request_url']}")
     milestone_present, milestone_title = milestone

@@ -357,10 +357,13 @@ class ActivityTest(unittest.TestCase):
                                {'status': 'complete', 'output': outcome})
             events = [json.loads(line) for line in
                       (root / '.ai-evo-work/issue-42/activity/events.jsonl').read_text().splitlines()]
-            self.assertEqual(['started', 'started', 'waiting', 'waiting'],
+            self.assertEqual(['started', 'started', 'completed', 'waiting'],
                              [event['status'] for event in events])
+            self.assertEqual(f'{session}:step:recover:completed', events[-2]['event_id'])
             self.assertEqual(f'{session}:recipe:waiting', events[-1]['event_id'])
+            self.assertEqual('input-required', events[-1]['outcome_status'])
             self.assertIn('🟪', format_event(events[-1], 'marker'))
+            self.assertIn('Outcome: `input-required`', format_event(events[-1], 'marker'))
             self.assertFalse(unfinished_activity(root / '.ai-evo-work', 42))
 
     def test_typed_blocked_and_incomplete_activity_states(self):
@@ -382,8 +385,9 @@ class ActivityTest(unittest.TestCase):
                                    {'status': 'complete', 'output': outcome})
                 events = [json.loads(line) for line in
                           (root / '.ai-evo-work/issue-42/activity/events.jsonl').read_text().splitlines()]
-                self.assertEqual([activity_status, activity_status],
+                self.assertEqual(['completed', activity_status],
                                  [event['status'] for event in events])
+                self.assertEqual(outcome_status, events[-1]['outcome_status'])
 
     def test_recipe_command_progress_and_retry(self):
         with tempfile.TemporaryDirectory() as temporary:

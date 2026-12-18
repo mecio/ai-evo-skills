@@ -65,7 +65,9 @@ Focused regressions: `test_implementation_recovery_submodule`,
 The recovery command returned a schema-valid `input-required` outcome. The recipe
 runner marked its step execution `succeeded` and its transition `complete`, so
 the activity feed emitted green step and recipe completion events even though
-no test receipt or checkpoint existed. Activity now maps the structured output
-status to waiting or failed without reading the free-text reason. Supervisor
-receipts and the catalog report still decide whether the workflow may advance.
+no test receipt or checkpoint existed. The command event now retains its technical
+completion, while the separate recipe event maps the structured output status to
+waiting or failed and records the exact `outcome_status` without reading the
+free-text reason. Supervisor receipts and the catalog report still decide whether
+the workflow may advance.
 `test_typed_input_required_is_waiting_not_completed` protects the projection.
