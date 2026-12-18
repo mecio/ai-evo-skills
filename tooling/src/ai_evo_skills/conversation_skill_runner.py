@@ -43,8 +43,11 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
         diagnostic = directory / f"step-{index:03d}" / "diagnostic.json"
         if diagnostic.is_file():
             try:
-                if json.loads(diagnostic.read_text(encoding="utf-8")).get("code") == "command-paused":
+                code = json.loads(diagnostic.read_text(encoding="utf-8")).get("code")
+                if code == "command-paused":
                     raise RuntimeError("command paused")
+                if code == "invalid-output":
+                    raise  # Keep the original schema violation instead of attempting delivery recovery.
             except (OSError, ValueError, AttributeError):
                 pass
         contract = step["application"].get("output_contract")

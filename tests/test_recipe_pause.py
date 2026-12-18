@@ -75,6 +75,26 @@ print(json.dumps({'schema_version': 1, 'issue_number': data['issue']['number']})
                 with self.assertRaisesRegex(Exception, 'completed native command'):
                     _execute_step(step, directory, 1, 30)
 
+    def test_invalid_output_reports_original_schema_violation_without_delivery_recovery(self):
+        schema = {'type': 'object', 'additionalProperties': False,
+                  'properties': {'layer_id': {'type': 'string'}}}
+        step = {'application': {'mode': 'delegated', 'output_contract': {'schema': schema}}}
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            artifacts = directory / 'step-001'
+            artifacts.mkdir()
+            (artifacts / 'diagnostic.json').write_text(json.dumps({
+                'code': 'invalid-output', 'native_exit_code': 0, 'exit_code': 1}))
+            (artifacts / 'native.stdout').write_text('```json\n{"layer_id":null}\n```\n')
+            original = 'runtime command execute failed: output schema violation at /layer_id: None is not of type string'
+            with patch('ai_evo_skills.conversation_skill_runner._call',
+                       side_effect=RuntimeError(original)) as call, \
+                 patch('ai_evo_skills.output_contract.recover_failed_delivery') as recover:
+                with self.assertRaisesRegex(RuntimeError, 'output schema violation at /layer_id'):
+                    _execute_step(step, directory, 1, 30)
+                call.assert_called_once()
+                recover.assert_not_called()
+
     def test_declared_pause_is_forwarded_to_recipe_instead_of_output_recovery(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
