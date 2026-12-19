@@ -1490,11 +1490,40 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         runtime = {"schema_version": 1, "runtime_id": "runtime-018", "phase": "done",
                    "index": 0, "context": {"issue": 42, "assignment_id": "run-018",
                                            "turn_id": "d" * 32, "profile": profile},
+                   "request": {"issue": "42", "profile": profile,
+                               "requested_action": "resume-interrupted-implementation"},
                    "view": {"report": {"status": "implementation-recovery-required"}},
                    "result": {"status": "blocked"}}
         write(journal / "state.json", runtime)
         self.assertEqual(profile, ConversationService._checkpoint_supervisor_profile(self.store))
         write(journal / "state.json", {**runtime, "recipe_inflight": True})
+        with self.assertRaises(ConversationError):
+            ConversationService._checkpoint_supervisor_profile(self.store)
+        write(journal / "state.json", runtime)
+        followup = runs / "run-019"
+        followup.mkdir()
+        write(issue / "supervisor/state.json", {
+            "schema_version": 1, "issue": 42, "status": "released",
+            "current_assignment": "run-019", "profile": profile, "supervisor": "owner-019"})
+        write(followup / "assignment.json", {
+            "schema_version": 1, "issue": 42, "assignment_id": "run-019",
+            "status": "released", "profile": profile, "previous_assignment": "run-018",
+            "supervisor": "owner-019", "turn_id": "e" * 32,
+            "release_reason": "supervisor-runtime-stopped: report changed"})
+        write(followup / "run.json", {
+            "schema_version": 1, "assignment_id": "run-019", "status": "released", "events": 0})
+        write(followup / "host-runtime.json", {"runtime_id": "runtime-019"})
+        followup_journal = issue / "conversations/artifacts" / ("e" * 32) / "supervisor-runtime"
+        followup_journal.mkdir(parents=True)
+        followup_runtime = {**runtime, "runtime_id": "runtime-019",
+                            "context": {"issue": 42, "assignment_id": "run-019",
+                                        "turn_id": "e" * 32, "profile": profile},
+                            "view": {"report": {"status": "manual-assessment-required",
+                                "reason": "Il checkpoint recovery non coincide con l'ultima assegnazione rilasciata."}}}
+        write(followup_journal / "state.json", followup_runtime)
+        self.assertEqual(profile, ConversationService._checkpoint_supervisor_profile(self.store))
+        write(followup_journal / "state.json", {**followup_runtime,
+              "request": {"issue": "42", "requested_action": "unrelated"}})
         with self.assertRaises(ConversationError):
             ConversationService._checkpoint_supervisor_profile(self.store)
 

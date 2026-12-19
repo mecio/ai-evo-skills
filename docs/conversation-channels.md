@@ -643,8 +643,10 @@ origin. `!status` then offers `!resume` to the owning Assignee; stale generic
 pause advice cannot override the verified checkpoint. A later supervisor
 turn that fails during assessment with zero transition events may also be
 skipped only when its host journal proves the same issue, assignment, profile,
-recovery status and no recipe in flight. The resume command still rechecks all
-project gates before continuing.
+recovery request or known report mismatch, and no recipe in flight. The core
+can verify a bounded chain of these turns while retaining the last actual
+checkpoint. The resume command still rechecks all project gates before
+continuing.
 
 ### Recover a verified local recipe journal with `!resume`
 

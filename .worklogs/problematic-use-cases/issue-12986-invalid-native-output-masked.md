@@ -102,3 +102,19 @@ assignment and profile, recovery report status, and absence of an in-flight
 recipe before offering resume. Tests cover exact binding, mismatches and the
 zero-event lineage; the local catalog workflow executes the real runner and
 validators with fixture AI output.
+
+## Multiple assessment-only releases before recovery
+
+Run-019 followed run-018, which had zero supervisor events after its invalid
+semantic output. The catalog reporter compared the run-017 checkpoint only to
+run-018 and returned `manual-assessment-required`; prepare then detected a
+changed report and stopped. The catalog and core now traverse a bounded chain
+of released, zero-event assessment turns only when each host journal proves
+its identity, recovery request, blocked result and absence of an in-flight
+recipe. The catalog keeps the latest released run as the next assignment's
+predecessor while using run-017 as the checkpoint source. The report must be
+stable before and after the next assignment begins. Focused regressions are
+`test_checkpoint_retries_only_with_same_git_state_and_released_assignment`
+in the catalog and
+`test_released_recovery_checkpoint_accepts_verified_interrupted_begin_origin`
+in the core.
