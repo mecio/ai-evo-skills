@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project conversation workflow actions",
+  "type": "object",
+  "required": ["schema_version", "issue", "status", "fingerprint", "reason_code", "reason", "actions"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "issue": {"type": "integer", "minimum": 1},
+    "status": {"enum": ["ready", "none", "blocked"]},
+    "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "reason_code": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,95}$"},
+    "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "actions": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/action"}}
+  },
+  "allOf": [
+    {"if": {"properties": {"status": {"const": "ready"}}}, "then": {"properties": {"actions": {"minItems": 1}}}},
+    {"if": {"properties": {"status": {"enum": ["none", "blocked"]}}}, "then": {"properties": {"actions": {"maxItems": 0}}}}
+  ],
+  "$defs": {
+    "action": {
+      "type": "object", "required": ["name", "profile", "requested_action", "label"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,95}$"},
+        "profile": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,95}$"},
+        "requested_action": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9-]{0,95}$"},
+        "label": {"type": "string", "minLength": 1, "maxLength": 80}
+      }
+    }
+  }
+}

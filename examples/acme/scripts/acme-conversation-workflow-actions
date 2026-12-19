@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Acme example: no project recovery action is currently defined."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+
+
+def inspect(issue: int) -> dict:
+    fingerprint = hashlib.sha256(f"acme-workflow-actions:v1:{issue}:none".encode()).hexdigest()
+    return {"schema_version": 1, "issue": issue, "status": "none",
+            "fingerprint": fingerprint, "reason_code": "no_project_workflow_action",
+            "reason": "The Acme example has no project-specific recovery action for this issue.",
+            "actions": []}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("inspect", "revalidate", "reconcile"))
+    parser.add_argument("--issue", required=True, type=int)
+    parser.add_argument("--fingerprint", default="")
+    args = parser.parse_args()
+    if args.issue < 1:
+        parser.error("issue must be positive")
+    if args.operation == "reconcile":
+        value = {"schema_version": 1, "issue": args.issue, "status": "unchanged"}
+    else:
+        value = inspect(args.issue)
+        if args.operation == "revalidate" and args.fingerprint != value["fingerprint"]:
+            parser.error("workflow action changed; inspect again")
+    print(json.dumps(value))
+
+
+if __name__ == "__main__":
+    main()

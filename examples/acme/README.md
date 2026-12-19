@@ -172,3 +172,8 @@ The GitHub workflow supervisor in this example is still an explicitly declared A
 not a copy of specs-enabu's project-specific durable supervisor lifecycle. Do not label it `host`
 until the example implements that protocol and semantic assessment split. Remote effects remain
 blocked by the example gated helper; this update does not authorize or implement remote publication.
+
+The example also maps `handoffs.workflow_actions` to a local script. It returns
+`none` until Acme defines and verifies a project-specific recovery path. The
+core accepts only a current, revalidated action before starting a supervisor
+transition.

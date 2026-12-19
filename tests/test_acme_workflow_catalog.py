@@ -19,6 +19,8 @@ import yaml
 from ai_evo_skills.conversation_context import ConversationContexts
 from ai_evo_skills.conversation_setup import _catalog_commands
 from ai_evo_skills.conversation_skill_catalog import project_handoff_skill
+from ai_evo_skills.conversation_workflow_actions import inspect as inspect_workflow_actions, revalidate as revalidate_workflow_actions
+from ai_evo_skills.conversation_models import ConversationError
 
 
 EXAMPLE = fixtures.ENGINE / "examples/acme"
@@ -102,6 +104,12 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
                              project_handoff_skill(project, "implementation_plan"))
             self.assertEqual(("cmd", "acme-cmd-record-github-issue-base"),
                              project_handoff_skill(project, "issue_base_record"))
+            action = inspect_workflow_actions(project, project, 42)
+            self.assertEqual("none", action["status"])
+            self.assertEqual([], action["actions"])
+            self.assertEqual(action, revalidate_workflow_actions(project, project, 42, action))
+            with self.assertRaises(ConversationError):
+                revalidate_workflow_actions(project, project, 42, {**action, "fingerprint": "0" * 64})
             contexts = ConversationContexts(project, worklog)
             self.assertEqual([{"context_id": "primary", "trunk_ref": "refs/heads/main",
                                "coordinator_root": str(project)}], contexts.candidates())

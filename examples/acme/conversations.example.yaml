@@ -10,6 +10,7 @@ context_probe_protocol: 1
 context_probe_script: scripts/acme-conversation-context
 
 handoffs:
+  workflow_actions: {kind: local-script, path: scripts/acme-conversation-workflow-actions, protocol: 1}
   issue_refinement: {kind: recipe, name: acme-recipe-01-refine-github-issue}
   implementation_plan: {kind: cmd, name: acme-cmd-report-github-issue-implementation-plan}
   issue_base_record: {kind: cmd, name: acme-cmd-record-github-issue-base}

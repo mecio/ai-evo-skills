@@ -49,7 +49,9 @@ class PlanRevisionRoutingTests(unittest.TestCase):
             with patch("ai_evo_skills.conversation_service._supervisor_status", return_value=("active", "")):
                 self.assertEqual(("", ()), service._plan_next_step(store, message, report))
             with patch("ai_evo_skills.conversation_service._supervisor_status", return_value=("interrupted", "")), patch.object(
-                    service, "_resumable_supervisor_profile", return_value="supervised-local"):
+                    service, "_project_resume_action", return_value=({"fingerprint": "a" * 64}, root,
+                        {"name": "resume", "profile": "supervised-local", "requested_action": None,
+                         "label": "Resume"})):
                 self.assertEqual("!resume", service._plan_next_step(store, message, report)[1][0]["command"])
 
     def test_plan_info_exposes_next_step_as_button(self):

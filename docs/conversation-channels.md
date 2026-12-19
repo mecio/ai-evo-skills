@@ -127,6 +127,7 @@ The bridge owns the public command names and the authorization checks. The appli
 | --- | --- | --- |
 | Issue discussion and read-only questions | `commands.issue_discussion` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!run`, `!resume`, `!rebase-branch`, and replies to supervisor questions | `commands.issue_supervision` | `.ai-evo-prj/skills/config/conversations.yaml` |
+| `!resume` project actions | Optional `handoffs.workflow_actions` local script (`protocol: 1`): `inspect`, `revalidate`, `reconcile`; the catalog verifies recovery evidence, and the core validates `conversation-workflow-actions.schema.json`, ownership, and the current fingerprint | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!plan-info` | `handoffs.implementation_plan`, with `kind: local-script` and a validated `path`, or a recipe/command `name` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!plan-progress` | The same `handoffs.implementation_plan` local-script report, rendered as issue title, structured metadata and next action | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!revise-plan` choices | `handoffs.plan_revision_choices`, with `kind: local-script`, `path`, and `protocol: 1` | `.ai-evo-prj/skills/config/conversations.yaml` |
@@ -137,6 +138,17 @@ The bridge owns the public command names and the authorization checks. The appli
 | Discussion in the `issue-project` thread | Optional `commands.project_discussion` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!new-issue` design and creation steps | `creation_step_command` and `creation_command` | Private `.ai-evo-work/conversations/config.json` |
 | `!<catalog-skill-name>` in an issue thread | Exact command or recipe name supplied by the developer | Catalog entry name; no alias mapping |
+
+`workflow_actions` is a project-owned local script. `inspect --issue N` returns a
+JSON object conforming to `conversation-workflow-actions.schema.json`: a typed
+`status` (`ready`, `none`, or `blocked`), `reason_code`, `fingerprint`, and at most
+four named actions. `!status` presents `resume` only when available. Before
+`!resume`, the core calls `revalidate --issue N --fingerprint SHA256` and
+requires the complete response to match. `reconcile --issue N` may repair only
+a project-defined, verified stopped assignment and must return `unchanged` or
+`reconciled`. Identity, channel ownership, supervisor control, and recipe gates
+still apply. Catalogs without this mapping retain the generic interrupted
+assignment path; they cannot claim a released project checkpoint.
 
 The `commands` roles point to commands in `skills/catalog/commands/`. The `implementation_plan` handoff may point to a local script in `scripts/`, a command in `skills/catalog/commands/`, or a recipe in `skills/catalog/recipes/` or `skills/custom/recipes/`. Setup rejects a configured handoff whose target file is missing; invocation checks the catalog entry and its declared kind. If the handoff is absent, `!plan-info` reports that it is not configured. Direct `!<catalog-skill-name>` requests search the catalog by exact name and require a unique match. Built-in bridge commands take precedence over direct names.
 

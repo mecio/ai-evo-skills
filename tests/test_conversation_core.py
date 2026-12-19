@@ -49,6 +49,41 @@ NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 
 
 class ConversationCoreTest(unittest.TestCase):
+    def test_resume_revalidates_project_action_before_supervisor(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        self.store.initialize_owner("discord")
+        index = self.root / ".ai-evo-prj/skills/config/conversations.yaml"
+        index.parent.mkdir(parents=True)
+        index.write_text("schema_version: 1\nhandoffs: {}\n")
+        context = SimpleNamespace(project=self.root,
+                                  bound_issue=lambda issue: {"coordinator_root": str(self.root)})
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock(), context)
+        message = InboundMessage(ChannelRef("discord", "thread-42"), "resume", "user-1",
+                                 "/resume", NOW.isoformat())
+        reply = OutboundMessage(message.channel, "workflow_result", "resumed", "resume", "resume")
+        available = {"schema_version": 1, "issue": 42, "status": "ready",
+                     "fingerprint": "a" * 64, "reason_code": "verified_recovery",
+                     "reason": "Verified by the project", "actions": [{"name": "resume",
+                     "profile": "supervised-draft-prs", "requested_action": "resume-project",
+                     "label": "Resume"}]}
+        identities = Mock()
+        identities.assignee.return_value = True
+        with patch("ai_evo_skills.conversation_service.reconcile_workflow_actions"), \
+             patch("ai_evo_skills.conversation_plan_validation.local_handoff_script",
+                   side_effect=ConversationError("project handoff is not configured: recipe_journal_recovery")), \
+             patch("ai_evo_skills.conversation_service.inspect_workflow_actions", return_value=available), \
+             patch("ai_evo_skills.conversation_service.revalidate_workflow_actions") as revalidate, \
+             patch.object(service, "_supervise", return_value=reply) as supervise:
+            result = service._handle_authorized(self.store, IssueBinding(
+                42, self.root / "issue-42", "discord", "thread-42"), message,
+                {"repository": "owner/repo", "assignees": ["alice"]}, identities,
+                SimpleNamespace(developer_id="alice"))
+        self.assertIs(reply, result)
+        revalidate.assert_called_once_with(self.root, self.root, 42, available)
+        self.assertEqual("resume-project", supervise.call_args.kwargs["requested_action"])
+
     def test_issue_language_menu_does_not_change_language_before_selection(self):
         from dataclasses import replace
         from unittest.mock import Mock
@@ -209,306 +244,49 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         json.loads(clarification[0].split("\n", 1)[1])
         self.assertEqual([], discord_response_templates({"unrelated": {}}))
 
-    def test_resume_continues_verified_recovery_segments_without_another_command(self) -> None:
+    def test_resume_continues_only_after_project_action_advances(self) -> None:
         service = ConversationService(self.root, self.root / "identities.json",
                                       ConversationConfig("chat", "supervise", "codex"), None)
+        service.contexts = type("Contexts", (), {"project": self.root,
+                                                  "bound_issue": lambda _self, _issue: {"coordinator_root": str(self.root)}})()
         binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-1")
         message = InboundMessage(ChannelRef("discord", "thread-1"), "resume", "user-1",
                                  "!resume", NOW.isoformat(), language="it")
-        attempt = self.root / "issue-42/attempt-01"
-        attempt.mkdir()
-        checkpoint = attempt / "04-implementation-recovery.json"
-
-        def write_phase(completed: str, remaining: str) -> None:
-            checkpoint.write_text(json.dumps({
-                "schema_version": 1, "kind": "implementation-recovery", "issue": 42,
-                "status": "incomplete", "completed_phase": completed,
-                "remaining_phase": remaining}))
-
-        write_phase("pre-tests-completed", "implementation-applied")
+        def available(digest: str):
+            value = {"fingerprint": digest}
+            action = {"name": "resume", "profile": "supervised-draft-prs",
+                      "requested_action": "resume-project", "label": "Resume"}
+            return value, self.root, action
         calls = []
-
         def run(*args):
             calls.append(args[-1])
             if len(calls) == 1:
-                write_phase("implementation-applied", "consolidation-tests-completed")
                 return {"issue": 42, "profile": "supervised-draft-prs", "status": "incomplete",
                         "reason": "Segmento completato.", "missing_inputs": []}
             return {"issue": 42, "profile": "supervised-draft-prs", "status": "completed-draft-prs",
                     "reason": "PR in bozza creata.", "missing_inputs": []}
-
-        with patch.object(service, "_run", side_effect=run), patch.object(
-                service, "_checkpoint_supervisor_profile", return_value="supervised-draft-prs") as verify:
+        with patch.object(service, "_run", side_effect=run), \
+             patch.object(service, "_project_resume_action",
+                          side_effect=[available("a" * 64), available("b" * 64), available("b" * 64)]), \
+             patch("ai_evo_skills.conversation_service.revalidate_workflow_actions") as revalidate:
             result = service._supervise(self.store, binding, message, "alice", "supervised-draft-prs",
-                                        requested_action="resume-interrupted-implementation")
+                                        requested_action="resume-project")
         self.assertEqual("PR in bozza creata.", result.text)
         self.assertEqual(2, len(calls))
-        self.assertEqual("resume-interrupted-implementation", calls[1]["requested_action"])
-        verify.assert_called_once_with(self.store)
-
+        revalidate.assert_called_once()
         calls.clear()
-
-        def stalled(*args):
-            calls.append(args[-1])
-            return {"issue": 42, "profile": "supervised-draft-prs", "status": "incomplete",
-                    "reason": "Nessun avanzamento.", "missing_inputs": []}
-
-        with patch.object(service, "_run", side_effect=stalled), patch.object(
-                service, "_checkpoint_supervisor_profile", return_value="supervised-draft-prs") as verify:
+        with patch.object(service, "_run", side_effect=run), \
+             patch.object(service, "_project_resume_action", return_value=available("a" * 64)), \
+             patch("ai_evo_skills.conversation_service.revalidate_workflow_actions") as revalidate:
             result = service._supervise(self.store, binding, message, "alice", "supervised-draft-prs",
-                                        requested_action="resume-interrupted-implementation")
-        self.assertIn("Nessun avanzamento.\n\nProssimo passo: !investigate-error", result.text)
+                                        requested_action="resume-project")
         self.assertEqual(1, len(calls))
-        verify.assert_not_called()
+        revalidate.assert_not_called()
 
-        calls.clear()
 
-        def unverified(*args):
-            calls.append(args[-1])
-            write_phase("consolidation-tests-completed", "committed")
-            return {"issue": 42, "profile": "supervised-draft-prs", "status": "incomplete",
-                    "reason": "Checkpoint da verificare.", "missing_inputs": []}
 
-        with patch.object(service, "_run", side_effect=unverified), patch.object(
-                service, "_checkpoint_supervisor_profile",
-                side_effect=ConversationError("invalid lineage")) as verify:
-            result = service._supervise(self.store, binding, message, "alice", "supervised-draft-prs",
-                                        requested_action="resume-interrupted-implementation")
-        self.assertIn("Checkpoint da verificare.\n\nProssimo passo: !investigate-error", result.text)
-        self.assertEqual(1, len(calls))
-        verify.assert_called_once_with(self.store)
 
-    def test_resume_accepts_recovery_released_before_recipe_begin(self) -> None:
-        run_root = self.root / "issue-42/supervisor/runs/run-003"
-        run_root.mkdir(parents=True)
-        supervisor = run_root.parent.parent
-        (supervisor / "state.json").write_text(json.dumps({
-            "schema_version": 1, "issue": 42, "status": "released",
-            "current_assignment": "run-003", "profile": "supervised-draft-prs",
-            "supervisor": "conversation:discord:alice:turn"}))
-        (run_root / "assignment.json").write_text(json.dumps({
-            "schema_version": 1, "issue": 42, "status": "released",
-            "assignment_id": "run-003", "profile": "supervised-draft-prs",
-            "supervisor": "conversation:discord:alice:turn", "turn_id": "a" * 32}))
-        (run_root / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-003", "status": "released", "events": 2}))
-        (run_root / "001-event.json").write_text(json.dumps({
-            "schema_version": 1, "sequence": 1, "event": {"type": "decision",
-            "report": {"status": "implementation-recovery-required"},
-            "decision": {"action": "execute-recipe", "issue": 42,
-                         "profile": "supervised-draft-prs"}}}))
-        (run_root / "002-event.json").write_text(json.dumps({
-            "schema_version": 1, "sequence": 2, "event": {"type": "recipe-result", "status": "failed"}}))
-        self.assertEqual("supervised-draft-prs",
-                         ConversationService._unstarted_recovery_profile(self.store))
-        (run_root / "002-event.json").write_text(json.dumps({
-            "schema_version": 1, "sequence": 2, "event": {"type": "recipe-result", "status": "blocked"}}))
-        self.assertEqual("supervised-draft-prs",
-                         ConversationService._unstarted_recovery_profile(self.store))
-        (run_root / "002-event.json").write_text(json.dumps({
-            "schema_version": 1, "sequence": 2, "event": {"status": "blocked",
-                "recipe": "project-recovery-recipe", "result": {"status": "blocked"}}}))
-        first = json.loads((run_root / "001-event.json").read_text())
-        first["event"]["decision"]["recipe"] = "project-recovery-recipe"
-        (run_root / "001-event.json").write_text(json.dumps(first))
-        self.assertEqual("supervised-draft-prs",
-                         ConversationService._unstarted_recovery_profile(self.store))
-        (run_root / "implementation-recovery-begin.json").write_text("{}")
-        with self.assertRaises(ConversationError):
-            ConversationService._unstarted_recovery_profile(self.store)
 
-    def test_finished_recovery_without_checkpoint_interrupts_only_matching_turn(self) -> None:
-        from types import SimpleNamespace
-        from unittest.mock import Mock
-
-        project = self.root / '.ai-evo-prj'
-        mapping = project / 'skills/config/conversations.yaml'
-        mapping.parent.mkdir(parents=True)
-        mapping.write_text('handoffs:\n'
-            '  implementation_recovery_recipe: {kind: recipe, name: example-recover}\n')
-        recipe = project / 'skills/catalog/recipes/example-recover'
-        recipe.mkdir(parents=True)
-        (recipe / 'SKILL.md').write_text('---\nname: example-recover\nmetadata: {ai-evo-kind: recipe}\n---\n')
-        run = self.root / 'issue-42/supervisor/runs/run-016'
-        run.mkdir(parents=True)
-        turn = 'a' * 32
-        (run / 'implementation-recovery-begin.json').write_text(json.dumps({
-            'schema_version': 1, 'kind': 'implementation-recovery-begin',
-            'issue': 42, 'attempt': 'attempt-01', 'assignment_id': 'run-016',
-            'turn_id': turn, 'profile': 'supervised-draft-prs'}))
-        (run / 'run.json').write_text(json.dumps({'status': 'active', 'events': 1}))
-        (run / '001-event.json').write_text(json.dumps({'sequence': 1, 'event': {'decision': {
-            'action': 'execute-recipe', 'recipe': 'example-recover', 'issue': 42,
-            'profile': 'supervised-draft-prs'}}}))
-        artifacts = self.root / 'issue-42/conversations/artifacts' / turn / 'supervisor-runtime'
-        artifacts.mkdir(parents=True)
-        runtime = {'phase': 'done', 'recipe_inflight': True,
-                   'context': {'assignment_id': 'run-016', 'turn_id': turn},
-                   'result': {'status': 'blocked'}}
-        state = artifacts / 'state.json'; state.write_text(json.dumps(runtime))
-        contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {
-            'coordinator_root': str(self.root)})
-        service = ConversationService(self.root, self.root / 'identities.json',
-            ConversationConfig('chat', 'supervise', 'codex',
-                               supervisor_control_script='scripts/supervisor'), Mock(), contexts)
-        control = Mock()
-        control.inspect.return_value = {'assignment_id': 'run-016', 'status': 'active',
-            'profile': 'supervised-draft-prs', 'owner': 'conversation:discord:alice:' + turn,
-            'turn_id': turn}
-        with patch('ai_evo_skills.conversation_service.ProjectSupervisorControl', return_value=control):
-            state.write_text(json.dumps({**runtime, 'phase': 'execute'}))
-            self.assertFalse(service._interrupt_finished_recovery_assignment(self.store))
-            control.interrupt_owned.assert_not_called()
-            state.write_text(json.dumps(runtime))
-            (run / 'recovery-tests').mkdir()
-            self.assertFalse(service._interrupt_finished_recovery_assignment(self.store))
-            (run / 'recovery-tests').rmdir()
-            self.assertTrue(service._interrupt_finished_recovery_assignment(self.store))
-            control.interrupt_owned.assert_called_once_with(42, 'run-016',
-                'conversation:discord:alice:' + turn, turn)
-
-    def test_resume_uses_project_verified_recovery_for_released_native_output(self) -> None:
-        from types import SimpleNamespace
-        from unittest.mock import Mock
-
-        project = self.root / '.ai-evo-prj'
-        mapping = project / 'skills/config/conversations.yaml'
-        mapping.parent.mkdir(parents=True)
-        mapping.write_text('handoffs:\n'
-            '  implementation_recovery: {kind: local-script, path: scripts/recovery-report, protocol: 1}\n'
-            '  implementation_recovery_recipe: {kind: recipe, name: example-recover}\n')
-        recipe = project / 'skills/catalog/recipes/example-recover'
-        recipe.mkdir(parents=True)
-        (recipe / 'SKILL.md').write_text('---\nname: example-recover\nmetadata: {ai-evo-kind: recipe}\n---\n')
-        script = project / 'scripts/recovery-report'
-        script.parent.mkdir()
-        script.write_text('''#!/usr/bin/env python3
-from pathlib import Path
-import sys
-if sys.argv[1:] != ['report', '--issue', '42']:
-    raise SystemExit(2)
-print(Path(__file__).with_name('recovery-report.json').read_text())
-''')
-        script.chmod(0o700)
-        report_path = script.with_name('recovery-report.json')
-        report = {'schema_version': 1, 'issue': 42, 'status': 'implementation-recovery-required',
-                  'recommended_recipe': 'example-recover', 'missing_inputs': [],
-                  'worklog_session_name': 'issue-42/attempt-01/04-implement-attempt-01',
-                  'resolved_inputs': {'issue': '42', 'profile': 'supervised-draft-prs',
-                                      'worklog_session_name': 'issue-42/attempt-01/04-implement-attempt-01'}}
-        report_path.write_text(json.dumps(report))
-        contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {
-            'coordinator_root': str(self.root)})
-        service = ConversationService(self.root, self.root / 'identities.json',
-            ConversationConfig('chat', 'supervise', 'codex',
-                               supervisor_control_script='scripts/supervisor'), Mock(), contexts)
-        control = Mock()
-        control.inspect.return_value = {'assignment_id': 'run-015', 'status': 'released',
-                                        'profile': 'supervised-draft-prs'}
-        self.store.initialize_owner('discord')
-        message = InboundMessage(ChannelRef('discord', 'thread-42'), 'resume', 'user-1',
-                                 '/resume', NOW.isoformat())
-        identities = Mock(); identities.assignee.return_value = True
-        expected = OutboundMessage(message.channel, 'workflow_result', 'resumed', 'resume', 'resume')
-        with patch('ai_evo_skills.conversation_service.ProjectSupervisorControl', return_value=control), \
-             patch.object(service, '_resumable_supervisor_profile', side_effect=ConversationError('no checkpoint')), \
-             patch.object(service, '_released_preparation_profile') as preparation, \
-             patch.object(service, '_supervise', return_value=expected) as supervise:
-            result = service._handle_authorized(self.store, IssueBinding(
-                42, self.root / 'issue-42', 'discord', 'thread-42'), message,
-                {'repository': 'owner/repo', 'assignees': ['alice']}, identities,
-                SimpleNamespace(developer_id='alice'))
-            self.assertIs(result, expected)
-            self.assertEqual('supervised-draft-prs', supervise.call_args.args[4])
-            self.assertEqual('resume-interrupted-implementation',
-                             supervise.call_args.kwargs['requested_action'])
-            preparation.assert_not_called()
-            report['recommended_recipe'] = 'another-recipe'
-            report_path.write_text(json.dumps(report))
-            with self.assertRaisesRegex(ConversationError, 'recipe mappata'):
-                service._released_implementation_recovery_profile(self.store)
-            report['recommended_recipe'] = 'example-recover'
-            report_path.write_text(json.dumps(report))
-            control.inspect.return_value['status'] = 'active'
-            with self.assertRaisesRegex(ConversationError, 'assegnazione rilasciata'):
-                service._released_implementation_recovery_profile(self.store)
-
-    def test_resume_accepts_verified_released_preparation_retry(self) -> None:
-        from types import SimpleNamespace
-        from unittest.mock import Mock
-        mapping = self.root / '.ai-evo-prj/skills/config/conversations.yaml'
-        mapping.parent.mkdir(parents=True)
-        mapping.write_text('handoffs: {}\n')
-
-        run_root = self.root / "issue-42/supervisor/runs/run-005"
-        run_root.mkdir(parents=True)
-        (run_root / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-005", "status": "released", "events": 1}))
-        event_path = run_root / "001-event.json"
-        event_path.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
-            "type": "recipe-outcome", "status": "failed",
-            "report_status": "workspace-preparation-retry-required"}}))
-        contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {
-            "coordinator_root": str(self.root)})
-        service = ConversationService(self.root, self.root / "identities.json",
-                                      ConversationConfig("chat", "supervise", "codex",
-                                                         supervisor_control_script="scripts/supervisor"),
-                                      Mock(), contexts)
-        control = Mock()
-        control.inspect.return_value = {"assignment_id": "run-005", "status": "released",
-                                        "profile": "supervised-draft-prs"}
-        with patch("ai_evo_skills.conversation_service.ProjectSupervisorControl", return_value=control):
-            self.assertEqual("supervised-draft-prs", service._released_preparation_profile(self.store))
-            self.store.initialize_owner("discord")
-            message = InboundMessage(ChannelRef("discord", "thread-42"), "resume", "user-1", "/resume",
-                                     NOW.isoformat())
-            identities = Mock()
-            identities.assignee.return_value = True
-            expected = OutboundMessage(message.channel, "workflow_result", "resumed", "resume", "resume")
-            with patch.object(service, "_resumable_supervisor_profile", side_effect=ConversationError("no checkpoint")), patch.object(
-                    service, "_supervise", return_value=expected) as supervise:
-                result = service._handle_authorized(self.store, IssueBinding(
-                    42, self.root / "issue-42", "discord", "thread-42"), message,
-                    {"repository": "owner/repo", "assignees": ["alice"]}, identities,
-                    SimpleNamespace(developer_id="alice"))
-            self.assertIs(result, expected)
-            self.assertEqual("supervised-draft-prs", supervise.call_args.args[4])
-            self.assertEqual("resume-interrupted-implementation", supervise.call_args.kwargs["requested_action"])
-            event_path.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
-                "type": "recipe-outcome", "status": "failed", "report_status": "blocked"}}))
-            with self.assertRaisesRegex(ConversationError, "preparazione interrotta"):
-                service._released_preparation_profile(self.store)
-
-    def test_resume_accepts_released_wip_adoption_receipt(self) -> None:
-        from types import SimpleNamespace
-        from unittest.mock import Mock
-
-        run_root = self.root / "issue-42/supervisor/runs/run-009"
-        run_root.mkdir(parents=True)
-        (run_root / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-009", "status": "released", "events": 1}))
-        (run_root / "001-event.json").write_text(json.dumps({
-            "schema_version": 1, "sequence": 1, "event": {
-                "type": "blocked", "action": "stop-and-preserve-state"}}))
-        adoption = self.root / "issue-42/attempt-01/04-preexisting-wip-adoption.json"
-        adoption.parent.mkdir()
-        adoption.write_text(json.dumps({"kind": "preexisting-wip-adoption", "issue": 42,
-                                        "origin_assignment_id": "run-009", "origin_turn_id": "a" * 32,
-                                        "profile": "supervised-draft-prs"}))
-        contexts = SimpleNamespace(project=self.root, bound_issue=lambda issue: {
-            "coordinator_root": str(self.root)})
-        service = ConversationService(self.root, self.root / "identities.json",
-                                      ConversationConfig("chat", "supervise", "codex",
-                                                         supervisor_control_script="scripts/supervisor"),
-                                      Mock(), contexts)
-        control = Mock()
-        control.inspect.return_value = {"assignment_id": "run-009", "status": "released",
-                                        "profile": "supervised-draft-prs", "turn_id": "a" * 32}
-        with patch("ai_evo_skills.conversation_service.ProjectSupervisorControl", return_value=control):
-            self.assertEqual("supervised-draft-prs", service._released_preparation_profile(self.store))
-            adoption.unlink()
-            with self.assertRaises(ConversationError):
-                service._released_preparation_profile(self.store)
 
     def test_issue_core_switch_is_rejected_and_project_choice_controls_turns(self) -> None:
         from types import SimpleNamespace
@@ -1165,7 +943,7 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         self.assertEqual("error", send("other-channel", "!resume", "user-unknown").kind)
         assignment["profile"] = "supervised-local"
         assignment_path.write_text(json.dumps(assignment))
-        self.assertIn("recovery records are inconsistent", send("status-wrong-profile", "!status").text)
+        self.assertIn("No verified recovery action is available", send("status-wrong-profile", "!status").text)
         self.assertNotIn("Use /resume", send("status-wrong-profile-2", "!status").text)
         self.assertEqual("error", send("wrong-profile", "!resume").kind)
         self.assertEqual([], agent.calls)
@@ -1197,7 +975,7 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         self.assertIn("Recovery checkpoint saved.", response.text)
         self.assertEqual("supervise", agent.calls[0][0])
         self.assertEqual("supervised-draft-prs", agent.calls[0][1]["profile"])
-        self.assertEqual("resume-interrupted-implementation", agent.calls[0][1]["requested_action"])
+        self.assertNotIn("requested_action", agent.calls[0][1])
         self.assertEqual("42", agent.calls[0][1]["issue"])
         self.assertEqual("codex", agent.calls[0][2])
         self.assertIsNone(self.store.snapshot()["active_work"])
@@ -1209,184 +987,6 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         self.assertEqual("error", send("resume-pending", "!resume").kind)
         self.assertEqual(1, len(agent.calls))
 
-        self.store.set_pending(None)
-        next_turn = agent.calls[0][1]["turn_id"]
-        next_owner = agent.calls[0][1]["owner"]
-        next_run = worklog / "supervisor/runs/run-003"
-        next_run.mkdir()
-        state.update(status="released", current_assignment="run-003", supervisor=next_owner)
-        (worklog / "supervisor/state.json").write_text(json.dumps(state))
-        (next_run / "assignment.json").write_text(json.dumps({
-            "schema_version": 1, "issue": 42, "assignment_id": "run-003",
-            "status": "released", "profile": "supervised-draft-prs",
-            "supervisor": next_owner, "turn_id": next_turn,
-            "previous_assignment": "run-002", "release_reason": "Recovery segment incomplete"}))
-        (next_run / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-003", "status": "released"}))
-        attempt = worklog / "attempt-01"
-        session = attempt / "04-implement-attempt-01"
-        session.mkdir(parents=True)
-        (session / "session.json").write_text(json.dumps({"complete": False}))
-        cursor_path = attempt / "04-implementation-recovery.json"
-        cursor = {"schema_version": 1, "kind": "implementation-recovery", "issue": 42,
-                  "attempt": "attempt-01", "implementation_session": "04-implement-attempt-01",
-                  "profile": "supervised-draft-prs", "previous_assignment_id": "run-003",
-                  "previous_turn_id": next_turn, "origin_assignment_id": "run-002",
-                  "branch": "feature/issue-42", "worktree": str(self.root),
-                  "base_oid": "a" * 40, "head_oid": "a" * 40, "status_digest": "c" * 64,
-                  "completed_phase": "pre-tests-completed", "remaining_phase": "implementation",
-                  "status": "incomplete", "remote_effects": "none-verified",
-                  "updated_at": NOW.isoformat()}
-        activity_path = worklog / "activity/events.jsonl"
-        activity_path.parent.mkdir()
-        activity_path.write_text(json.dumps({
-            "schema_version": 1, "sequence": 1, "event_id": "recovery:step:implement_issue:started",
-            "recorded_at": NOW.isoformat(), "issue": 42, "session": "recovery",
-            "recipe": "test-recipe", "command": "test-command", "activity": "implement_issue",
-            "status": "started"}) + "\n")
-        (next_run / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-003", "status": "released", "events": 1}))
-        (next_run / "001-event.json").write_text(json.dumps({
-            "schema_version": 1, "sequence": 1, "event": {
-                "type": "waiting", "reason": "Recovery segment incomplete"}}))
-        no_checkpoint_status = send("status-no-checkpoint", "!status").text
-        self.assertNotIn("Use /resume", no_checkpoint_status)
-        self.assertNotIn("/run supervised-draft-prs", no_checkpoint_status)
-        self.assertEqual("error", send("resume-no-checkpoint", "!resume").kind)
-        self.assertEqual(1, len(agent.calls))
-        cursor_path.write_text(json.dumps(cursor))
-        checkpoint_status = send("status-checkpoint", "!status").text
-        self.assertIn("Use /resume to continue from the verified recovery checkpoint", checkpoint_status)
-        self.assertNotIn("/run supervised-draft-prs", checkpoint_status)
-        self.assertEqual(["!resume"], [action["command"] for action in
-                                        send("status-checkpoint-actions", "!status").actions])
-        second = send("resume-checkpoint", "!resume")
-        self.assertEqual("input_request", second.kind)
-        self.assertEqual(2, len(agent.calls))
-        self.assertEqual("resume-interrupted-implementation", agent.calls[1][1]["requested_action"])
-        self.assertEqual("supervised-draft-prs", agent.calls[1][1]["profile"])
-        self.assertNotEqual(next_turn, agent.calls[1][1]["turn_id"])
-        self.assertEqual("discord", self.store.snapshot()["owner_channel"])
-
-        third_turn = agent.calls[1][1]["turn_id"]
-        third_owner = agent.calls[1][1]["owner"]
-        third_run = worklog / "supervisor/runs/run-004"
-        third_run.mkdir()
-        state.update(current_assignment="run-004", supervisor=third_owner)
-        (worklog / "supervisor/state.json").write_text(json.dumps(state))
-        (third_run / "assignment.json").write_text(json.dumps({
-            "schema_version": 1, "issue": 42, "assignment_id": "run-004",
-            "status": "released", "profile": "supervised-draft-prs",
-            "supervisor": third_owner, "turn_id": third_turn,
-            "previous_assignment": "run-003", "release_reason": "Recovery segment incomplete"}))
-        (third_run / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-004", "status": "released"}))
-        self.assertEqual("error", send("resume-no-begin", "!resume").kind)
-        self.assertEqual(2, len(agent.calls))
-        begin_path = third_run / "implementation-recovery-begin.json"
-        begin = {"schema_version": 1, "kind": "implementation-recovery-begin", "issue": 42,
-                 "attempt": "attempt-01", "assignment_id": "run-004", "turn_id": third_turn,
-                 "profile": "supervised-draft-prs", "origin_assignment_id": "run-002",
-                 "previous_assignment_id": "run-003",
-                 "previous_checkpoint_sha256": hashlib.sha256(cursor_path.read_bytes()).hexdigest(),
-                 "branch": cursor["branch"], "base_oid": cursor["base_oid"],
-                 "head_oid": cursor["head_oid"], "status_digest": cursor["status_digest"],
-                 "remaining_phase": cursor["remaining_phase"]}
-        begin_path.write_text(json.dumps(begin))
-        for field, invalid in (("previous_checkpoint_sha256", "0" * 64),
-                               ("status_digest", "0" * 64), ("turn_id", "b" * 32),
-                               ("remaining_phase", "consolidation-tests")):
-            with self.subTest(begin_field=field):
-                changed = {**begin, field: invalid}
-                begin_path.write_text(json.dumps(changed))
-                self.assertEqual("error", send(f"resume-bad-begin-{field}", "!resume").kind)
-                self.assertEqual(2, len(agent.calls))
-        begin_path.write_text(json.dumps(begin))
-        cursor["previous_turn_id"] = "b" * 32
-        cursor_path.write_text(json.dumps(cursor))
-        self.assertEqual("error", send("resume-bad-previous-turn", "!resume").kind)
-        cursor["previous_turn_id"] = next_turn
-        cursor_path.write_text(json.dumps(cursor))
-        begin["previous_checkpoint_sha256"] = hashlib.sha256(cursor_path.read_bytes()).hexdigest()
-        begin_path.write_text(json.dumps(begin))
-        self.assertIn("Use /resume to continue from the verified recovery checkpoint",
-                      send("status-begin-checkpoint", "!status").text)
-        self.assertEqual("input_request", send("resume-begin-checkpoint", "!resume").kind)
-        self.assertEqual(3, len(agent.calls))
-        self.assertNotEqual(third_turn, agent.calls[2][1]["turn_id"])
-        self.assertEqual("resume-interrupted-implementation", agent.calls[2][1]["requested_action"])
-        cursor.update(previous_assignment_id="run-004", previous_turn_id=third_turn,
-                      completed_phase="implementation", remaining_phase="consolidation-tests")
-        cursor_path.write_text(json.dumps(cursor))
-        self.assertEqual("supervised-draft-prs", service._checkpoint_supervisor_profile(self.store))
-
-        interrupted_segment = worklog / "supervisor/runs/run-005"
-        interrupted_segment.mkdir()
-        (interrupted_segment / "assignment.json").write_text(json.dumps({
-            "schema_version": 1, "issue": 42, "assignment_id": "run-005",
-            "status": "interrupted", "profile": "supervised-draft-prs",
-            "previous_assignment": "run-003"}))
-        (interrupted_segment / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-005", "status": "interrupted", "events": 1}))
-        (interrupted_segment / "001-event.json").write_text(json.dumps({
-            "schema_version": 1, "event": {"decision": {"action": "execute-recipe"},
-                                  "report": {"status": "implementation-recovery-required"}}}))
-        current_assignment = json.loads((third_run / "assignment.json").read_text())
-        (third_run / "assignment.json").write_text(json.dumps({
-            **current_assignment, "previous_assignment": "run-005"}))
-        self.assertEqual("supervised-draft-prs", service._checkpoint_supervisor_profile(self.store))
-        (interrupted_segment / "implementation-recovery-begin.json").write_text("{}")
-        with self.assertRaises(ConversationError):
-            service._checkpoint_supervisor_profile(self.store)
-        (third_run / "assignment.json").write_text(json.dumps(current_assignment))
-
-        origin_assignment = json.loads((run_root / "assignment.json").read_text())
-        origin_run = json.loads((run_root / "run.json").read_text())
-        (run_root / "assignment.json").write_text(json.dumps({**origin_assignment, "status": "released"}))
-        (run_root / "run.json").write_text(json.dumps({**origin_run, "status": "released", "events": 2}))
-        (run_root / "002-event.json").write_text(json.dumps({
-            "schema_version": 1, "sequence": 2,
-            "event": {"type": "blocked", "action": "stop-and-preserve-state"}}))
-        adoption_path = attempt / "04-preexisting-wip-adoption.json"
-        adoption_path.write_text(json.dumps({
-            "schema_version": 1, "kind": "preexisting-wip-adoption", "issue": 42,
-            "attempt": "attempt-01", "origin_assignment_id": "run-002",
-            "origin_turn_id": origin_assignment["turn_id"], "profile": "supervised-draft-prs",
-            "branch": cursor["branch"], "worktree": cursor["worktree"],
-            "base_oid": cursor["base_oid"]}))
-        self.assertEqual("supervised-draft-prs", service._checkpoint_supervisor_profile(self.store))
-        adoption_path.unlink()
-        with self.assertRaises(ConversationError):
-            service._checkpoint_supervisor_profile(self.store)
-        (run_root / "assignment.json").write_text(json.dumps(origin_assignment))
-        (run_root / "run.json").write_text(json.dumps(origin_run))
-
-        for field, invalid in (("previous_turn_id", "b" * 32), ("previous_assignment_id", "run-002"),
-                               ("origin_assignment_id", "run-001"),
-                               ("base_oid", "invalid"), ("profile", "supervised-local"),
-                               ("head_oid", "invalid"), ("status_digest", "invalid"),
-                               ("remote_effects", "uncertain"), ("attempt", "attempt-02")):
-            with self.subTest(field=field):
-                changed = {**cursor, field: invalid}
-                cursor_path.write_text(json.dumps(changed))
-                with self.assertRaises(ConversationError):
-                    service._checkpoint_supervisor_profile(self.store)
-        cursor_path.write_text(json.dumps(cursor))
-        (session / "session.json").write_text(json.dumps({"complete": True}))
-        with self.assertRaises(ConversationError):
-            service._checkpoint_supervisor_profile(self.store)
-        (session / "session.json").write_text(json.dumps({"complete": False}))
-        (run_root / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-002", "status": "completed"}))
-        with self.assertRaises(ConversationError):
-            service._checkpoint_supervisor_profile(self.store)
-        (run_root / "run.json").write_text(json.dumps({
-            "schema_version": 1, "assignment_id": "run-002", "status": "interrupted"}))
-        cursor_path.unlink()
-        cursor_path.symlink_to(session / "session.json")
-        with self.assertRaises(ConversationError):
-            service._checkpoint_supervisor_profile(self.store)
-
     def test_status_offers_resume_for_verified_released_checkpoint(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -1396,8 +996,10 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
                                       ConversationConfig("chat", "supervise", "codex"), Mock())
         message = InboundMessage(channel, "status-checkpoint", "alice", "/status",
                                  NOW.isoformat(), language="it")
-        with patch.object(service, "_checkpoint_supervisor_profile",
-                          return_value="supervised-draft-prs"), patch(
+        with patch.object(service, "_project_resume_action",
+                          return_value=({"fingerprint": "a" * 64}, self.root,
+                                        {"name": "resume", "profile": "supervised-draft-prs",
+                                         "requested_action": None, "label": "Resume"})), patch(
                           "ai_evo_skills.conversation_service._supervisor_status",
                           return_value=("released", "- Supervisor: in pausa.")):
             response = service._handle_authorized(
@@ -1406,126 +1008,6 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
                 Mock(assignee=Mock(return_value=True)), SimpleNamespace(developer_id="alice"))
         self.assertEqual(["!resume"], [action["command"] for action in response.actions])
 
-    def test_released_recovery_checkpoint_accepts_verified_interrupted_begin_origin(self) -> None:
-        issue = self.root / "issue-42"
-        runs = issue / "supervisor/runs"
-        for name in ("run-015", "run-016", "run-017"):
-            (runs / name).mkdir(parents=True)
-
-        def write(path, value):
-            path.write_text(json.dumps(value))
-
-        profile = "supervised-draft-prs"
-        turns = {name: digit * 32 for name, digit in (("run-015", "a"), ("run-016", "b"), ("run-017", "c"))}
-        write(issue / "supervisor/state.json", {
-            "schema_version": 1, "issue": 42, "status": "released",
-            "current_assignment": "run-017", "profile": profile, "supervisor": "owner-017"})
-        for name, status, previous, owner in (
-                ("run-015", "released", "run-014", "owner-015"),
-                ("run-016", "interrupted", "run-015", "owner-016"),
-                ("run-017", "released", "run-016", "owner-017")):
-            write(runs / name / "assignment.json", {
-                "schema_version": 1, "issue": 42, "assignment_id": name,
-                "status": status, "profile": profile, "previous_assignment": previous,
-                "supervisor": owner, "turn_id": turns[name],
-                "release_reason": "supervisor-runtime-stopped: native output rejected"})
-            write(runs / name / "run.json", {
-                "schema_version": 1, "assignment_id": name, "status": status, "events": 1})
-        write(runs / "run-015/001-event.json", {
-            "schema_version": 1, "sequence": 1, "event": {
-                "type": "prepared-transition", "decision": {
-                    "action": "execute-recipe", "issue": 42, "profile": profile}}})
-        write(runs / "run-016/001-event.json", {
-            "schema_version": 1, "sequence": 1, "event": {
-                "type": "prepared-transition", "decision": {
-                    "action": "execute-recipe", "issue": 42, "profile": profile,
-                    "workflow_status": "implementation-recovery-required"}}})
-        attempt = issue / "attempt-01"
-        attempt.mkdir()
-        cursor = {
-            "schema_version": 1, "kind": "implementation-recovery", "issue": 42,
-            "attempt": "attempt-01", "implementation_session": "issue-42/attempt-01/04-implement-attempt-01",
-            "profile": profile, "origin_assignment_id": "run-015",
-            "previous_assignment_id": "run-017", "previous_turn_id": turns["run-017"],
-            "branch": "feature/issue-42", "worktree": str(self.root),
-            "base_oid": "a" * 40, "head_oid": "b" * 40, "status_digest": "c" * 64,
-            "completed_phase": "consolidation-tests-completed", "remaining_phase": "committed",
-            "status": "incomplete", "remote_effects": "none-verified", "updated_at": NOW.isoformat()}
-        write(attempt / "04-implementation-recovery.json", cursor)
-        begin = {
-            "schema_version": 1, "kind": "implementation-recovery-begin", "issue": 42,
-            "attempt": "attempt-01", "assignment_id": "run-016", "turn_id": turns["run-016"],
-            "profile": profile, "origin_assignment_id": "run-015",
-            "previous_assignment_id": "run-015", "branch": cursor["branch"],
-            "base_oid": cursor["base_oid"], "head_oid": cursor["head_oid"],
-            "status_digest": cursor["status_digest"]}
-        begin_path = runs / "run-016/implementation-recovery-begin.json"
-        write(begin_path, begin)
-        self.assertEqual(profile, ConversationService._checkpoint_supervisor_profile(self.store))
-        write(begin_path, {**begin, "head_oid": "d" * 40})
-        with self.assertRaises(ConversationError):
-            ConversationService._checkpoint_supervisor_profile(self.store)
-        write(begin_path, begin)
-        origin_path = runs / "run-015/assignment.json"
-        origin = json.loads(origin_path.read_text())
-        write(origin_path, {**origin, "release_reason": "unverified"})
-        with self.assertRaises(ConversationError):
-            ConversationService._checkpoint_supervisor_profile(self.store)
-        write(origin_path, origin)
-        current = runs / "run-018"
-        current.mkdir()
-        write(issue / "supervisor/state.json", {
-            "schema_version": 1, "issue": 42, "status": "released",
-            "current_assignment": "run-018", "profile": profile, "supervisor": "owner-018"})
-        write(current / "assignment.json", {
-            "schema_version": 1, "issue": 42, "assignment_id": "run-018",
-            "status": "released", "profile": profile, "previous_assignment": "run-017",
-            "supervisor": "owner-018", "turn_id": "d" * 32,
-            "release_reason": "supervisor-runtime-stopped: invalid-output"})
-        write(current / "run.json", {
-            "schema_version": 1, "assignment_id": "run-018", "status": "released", "events": 0})
-        write(current / "host-runtime.json", {"runtime_id": "runtime-018"})
-        journal = issue / "conversations/artifacts" / ("d" * 32) / "supervisor-runtime"
-        journal.mkdir(parents=True)
-        runtime = {"schema_version": 1, "runtime_id": "runtime-018", "phase": "done",
-                   "index": 0, "context": {"issue": 42, "assignment_id": "run-018",
-                                           "turn_id": "d" * 32, "profile": profile},
-                   "request": {"issue": "42", "profile": profile,
-                               "requested_action": "resume-interrupted-implementation"},
-                   "view": {"report": {"status": "implementation-recovery-required"}},
-                   "result": {"status": "blocked"}}
-        write(journal / "state.json", runtime)
-        self.assertEqual(profile, ConversationService._checkpoint_supervisor_profile(self.store))
-        write(journal / "state.json", {**runtime, "recipe_inflight": True})
-        with self.assertRaises(ConversationError):
-            ConversationService._checkpoint_supervisor_profile(self.store)
-        write(journal / "state.json", runtime)
-        followup = runs / "run-019"
-        followup.mkdir()
-        write(issue / "supervisor/state.json", {
-            "schema_version": 1, "issue": 42, "status": "released",
-            "current_assignment": "run-019", "profile": profile, "supervisor": "owner-019"})
-        write(followup / "assignment.json", {
-            "schema_version": 1, "issue": 42, "assignment_id": "run-019",
-            "status": "released", "profile": profile, "previous_assignment": "run-018",
-            "supervisor": "owner-019", "turn_id": "e" * 32,
-            "release_reason": "supervisor-runtime-stopped: report changed"})
-        write(followup / "run.json", {
-            "schema_version": 1, "assignment_id": "run-019", "status": "released", "events": 0})
-        write(followup / "host-runtime.json", {"runtime_id": "runtime-019"})
-        followup_journal = issue / "conversations/artifacts" / ("e" * 32) / "supervisor-runtime"
-        followup_journal.mkdir(parents=True)
-        followup_runtime = {**runtime, "runtime_id": "runtime-019",
-                            "context": {"issue": 42, "assignment_id": "run-019",
-                                        "turn_id": "e" * 32, "profile": profile},
-                            "view": {"report": {"status": "manual-assessment-required",
-                                "reason": "Il checkpoint recovery non coincide con l'ultima assegnazione rilasciata."}}}
-        write(followup_journal / "state.json", followup_runtime)
-        self.assertEqual(profile, ConversationService._checkpoint_supervisor_profile(self.store))
-        write(followup_journal / "state.json", {**followup_runtime,
-              "request": {"issue": "42", "requested_action": "unrelated"}})
-        with self.assertRaises(ConversationError):
-            ConversationService._checkpoint_supervisor_profile(self.store)
 
     def test_owner_persists_and_transfer_requires_request_and_ten_seconds(self) -> None:
         self.assertEqual("cli", self.store.initialize_owner("cli")["owner_channel"])
@@ -3745,9 +3227,8 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         identities = Mock()
         identities.assignee.return_value = True
         with patch.object(service, "recover_issue", side_effect=lambda *a, **k: self.store.finish_work("old-turn")) as recover, \
-             patch.object(service, "_resumable_supervisor_profile", return_value="supervised-draft-prs"), \
-             patch.object(service, "_ordinary_reentry_after_interruption", return_value=True), \
-             patch.object(service, "_supervise", return_value="continued") as supervise:
+             patch.object(service, "_interrupted_supervisor_profile", return_value="supervised-draft-prs"), \
+                          patch.object(service, "_supervise", return_value="continued") as supervise:
             self.assertEqual("continued", service._handle_authorized(
                 self.store, binding, message, {"repository": "owner/repo"}, identities,
                 SimpleNamespace(developer_id="alice")))
@@ -3763,26 +3244,6 @@ print(Path(__file__).with_name('recovery-report.json').read_text())
         self.store.mark_execution_finished("old-turn", 124)
         self.assertTrue(lifecycle._deferred_resume_allowed(42))
 
-    def test_ordinary_reentry_requires_mapped_interrupted_recipe(self) -> None:
-        from types import SimpleNamespace
-
-        service = ConversationService(self.root, self.root / "identities.json",
-                                      ConversationConfig("chat", "supervise", "codex"), object(),
-                                      contexts=SimpleNamespace(project=self.root))
-        supervisor = self.root / "issue-42/supervisor"
-        run = supervisor / "runs/run-020"
-        run.mkdir(parents=True)
-        (supervisor / "state.json").write_text(json.dumps({
-            "schema_version": 1, "issue": 42, "status": "interrupted", "current_assignment": "run-020"}))
-        event = run / "001-event.json"
-        event.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
-            "type": "decision", "recipe": "project-correction-recipe"}}))
-        with patch("ai_evo_skills.conversation_service.project_handoff_skill",
-                   return_value=("recipe", "project-correction-recipe")):
-            self.assertTrue(service._ordinary_reentry_after_interruption(self.store))
-            event.write_text(json.dumps({"schema_version": 1, "sequence": 1, "event": {
-                "type": "decision", "recipe": "other-recipe"}}))
-            self.assertFalse(service._ordinary_reentry_after_interruption(self.store))
 
     def test_supervisor_control_rejects_other_owner_and_verifies_interruption(self) -> None:
         project = self.root / "project"
