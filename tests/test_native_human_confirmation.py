@@ -40,6 +40,38 @@ class NativeHumanConfirmationTest(unittest.TestCase):
             'protocolVersion':'2025-11-25','capabilities':{'elicitation':{'form':{}}} if supported else {}}})
         return server,client
 
+    def test_native_refinement_requires_human_text_and_rejects_model_answer(self):
+        for adapter in ('codex','claude'):
+            with self.subTest(adapter=adapter), \
+                 patch('ai_evo_skills.native_refinement_answer.existing',return_value=None), \
+                 patch('ai_evo_skills.native_refinement_answer.prepare',
+                       return_value={'issue':321,'question':'Which date applies?'}) as prepare, \
+                 patch('ai_evo_skills.native_refinement_answer.record') as record:
+                server,client=self.server(adapter,mode='decline')
+                server.handle({'id':2,'method':'tools/call','params':{
+                    'name':'answer_refinement_question',
+                    'arguments':{'issue':321,'artifacts_dir':'.ai-evo-work/issue-321/native-refinement/run'}}})
+                question=next(m for m in client.messages if m.get('method')=='elicitation/create')
+                self.assertIn('Which date applies?',question['params']['message'])
+                self.assertEqual('declined',client.messages[-1]['result']['structuredContent']['status'])
+                record.assert_not_called()
+                prepare.assert_called_once()
+                with self.assertRaises(ValueError):
+                    server.handle({'id':3,'method':'tools/call','params':{
+                        'name':'answer_refinement_question',
+                        'arguments':{'issue':321,'artifacts_dir':'run','answer':'model supplied'}}})
+
+    def test_native_refinement_cannot_take_a_discord_question(self):
+        from ai_evo_skills.conversation_store import IssueConversationStore
+        from ai_evo_skills.native_refinement_answer import prepare
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);work=root/'.ai-evo-work'
+            (root/'.ai-evo').mkdir()
+            (work/'issue-321').mkdir(parents=True)
+            IssueConversationStore(work,321).initialize_owner('discord')
+            with self.assertRaisesRegex(ConversationError,'owning conversation adapter'):
+                prepare(root,321,str(work/'issue-321/native-refinement/run'),adapter='claude')
+
     def test_investigated_error_uses_native_confirmation_without_model_consent(self):
         preview = {'id': 'preview', 'status': 'ready', 'issue': 321, 'attempt': 1,
                    'summary': 'Correct a stale plan', 'base_branch': 'main', 'base_oid': 'a'*40,

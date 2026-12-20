@@ -399,6 +399,7 @@ connect the client to the existing catalog runtime and trusted human-input flow:
 | `execute_catalog_command(command, inputs)` | Execute a direct catalog command with validated inputs/outputs and present supported structured catalog questions. |
 | `confirm_wip_adoption(issue)` | Ask the human to authorize adoption of the exact verified WIP snapshot. |
 | `confirm_remote_effect(issue, request_id)` | Ask the human to approve an existing remote-effect gate; does not publish or resume the recipe. |
+| `answer_refinement_question(issue, artifacts_dir)` | Present one validated paused refinement question in the active Codex/Claude client and return a scoped answer envelope for replanning the same recipe attempt. The model cannot pass the answer as an argument. |
 
 `execute_catalog_command` is not a fallback for `confirm_remote_effect`: a pending
 remote effect requires its dedicated confirmation tool. The AI can request a
@@ -745,3 +746,19 @@ The issue `!toolbar` opens four categories: **Status**, **Plan**, **Execution** 
 ### Answer an open refinement question
 
 When a project-mapped issue refinement recipe pauses with one validated open question, the core records the question, private pause artifact digest, recipe session and attempt. The owner answers in the same issue conversation with text or `!refine --answer <text>` (`/refine --answer` in the conversation CLI). The next invocation uses the project mapping and carries a scoped answer envelope. The catalog resolver verifies the original artifact and reuses the same session and attempt. The checkpoint clears the question; a failure before it leaves the question available for retry. This answer does not authorize a remote effect.
+
+For a recipe coordinated directly by Codex or Claude, save its resolved `plan.json`
+and the paused command's validated artifacts under
+`.ai-evo-work/issue-N/native-refinement/<run>/`. The paused refinement command
+belongs in `step-002/` and must contain `output.json`, `pause.json` and a
+`diagnostic.json` with `command-paused` and exit code 3. Call the MCP tool
+`answer_refinement_question(issue=N, artifacts_dir=".../<run>")`. The core
+checks the project mapping, recipe plan, command output schema, issue, session,
+attempt, coordinator adapter, local Assignee and conversation owner before showing the one open
+question in the current native client. It checks them again after the human
+answers, writes a private answer receipt and returns `developer_instructions`.
+Pass that exact string as the recipe input when planning the same recipe again;
+the project resolver verifies the receipt and source artifact before accepting
+the same worklog session. A repeated tool call for the same pause returns the
+recorded answer without asking again. Do not supply an answer through tool arguments or open
+`--new-attempt`. If Discord owns the issue, answer in its thread instead.

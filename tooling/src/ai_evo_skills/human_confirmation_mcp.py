@@ -15,6 +15,7 @@ TOOL = 'confirm_wip_adoption'
 COMMAND_TOOL = 'execute_catalog_command'
 EFFECT_TOOL = 'confirm_remote_effect'
 RESOLUTION_TOOL = 'resolve_investigated_error'
+REFINEMENT_TOOL = 'answer_refinement_question'
 
 
 def unique(pairs):
@@ -107,6 +108,29 @@ class HumanInputServer:
             if 'method' in message and 'id' in message:
                 self.error(message['id'], -32000, 'A human question is pending in this adapter')
 
+    def ask_text(self, call_id, question):
+        identity = 'human-' + uuid.uuid4().hex
+        self.send({'id': identity, 'method': 'elicitation/create', 'params': {
+            'mode': 'form', 'message': question,
+            'requestedSchema': {'type': 'object', 'properties': {
+                'answer': {'type': 'string', 'minLength': 1, 'maxLength': 4000,
+                           'title': 'Answer this exact refinement question'}},
+                'required': ['answer']}}})
+        while True:
+            message = self.read()
+            if message is None: return None
+            if message.get('method') == 'notifications/cancelled' and message.get('params', {}).get('requestId') == call_id: return None
+            if message.get('method') == 'ping':
+                self.send({'id': message.get('id'), 'result': {}}); continue
+            if message.get('id') == identity and 'method' not in message:
+                value = message.get('result', {})
+                content = value.get('content') if isinstance(value, dict) else None
+                answer = content.get('answer') if isinstance(content, dict) and set(content) == {'answer'} else None
+                return (answer if isinstance(answer, str) and 1 <= len(answer.strip()) <= 4000
+                        and not any(ord(c) < 32 for c in answer) else None) if isinstance(value, dict) and value.get('action') == 'accept' else None
+            if 'method' in message and 'id' in message:
+                self.error(message['id'], -32000, 'A human question is pending in this adapter')
+
     def handle(self, message):
         method, identity = message.get('method'), message.get('id')
         params = message.get('params', {})
@@ -127,6 +151,7 @@ class HumanInputServer:
         elif not self.initialized: self.error(identity, -32000, 'Initialize first')
         elif method == 'tools/list':
             from .native_remote_confirmation import OUTPUT_SCHEMA
+            from .native_refinement_answer import OUTPUT_SCHEMA as REFINEMENT_OUTPUT_SCHEMA
             self.send({'id': identity, 'result': {'tools': [{
                 'name': TOOL, 'description': 'Ask the human in this Codex/Claude interface to adopt verified preexisting WIP. Never supplies consent from model arguments. No automatic resume.',
                 'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['issue'],
@@ -148,6 +173,14 @@ class HumanInputServer:
                 'description': 'Present the exact verified correction for a stopped issue in this native adapter, then apply it only after the human accepts. Plan approval and workflow resume remain separate.',
                 'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['issue'],
                                 'properties': {'issue': {'type': 'integer', 'minimum': 1}}},
+                'annotations': {'readOnlyHint': False, 'destructiveHint': False}}, {
+                'name': REFINEMENT_TOOL,
+                'outputSchema': REFINEMENT_OUTPUT_SCHEMA,
+                'description': 'Present the validated paused project refinement question in this native adapter. Return a scoped answer envelope for replanning the same recipe and attempt; never supplies the human answer as a tool argument.',
+                'inputSchema': {'type':'object','additionalProperties':False,
+                    'required':['issue','artifacts_dir'], 'properties': {
+                        'issue':{'type':'integer','minimum':1},
+                        'artifacts_dir':{'type':'string','minLength':1}}},
                 'annotations': {'readOnlyHint': False, 'destructiveHint': False}}]}})
         elif method == 'tools/call':
             if not isinstance(identity, (str, int)) or isinstance(identity, bool): raise ValueError('invalid request ID')
@@ -156,7 +189,7 @@ class HumanInputServer:
                 if previous != params: self.error(identity, -32600, 'Request ID reused with different arguments')
                 else: self.send({'id': identity, 'result': result})
                 return
-            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL, RESOLUTION_TOOL}: raise ValueError('unknown core wrapper tool')
+            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL, RESOLUTION_TOOL, REFINEMENT_TOOL}: raise ValueError('unknown core wrapper tool')
             args = params.get('arguments')
             if params['name'] in {TOOL, RESOLUTION_TOOL}:
                 if not isinstance(args, dict) or set(args) != {'issue'} or type(args['issue']) is not int or args['issue'] < 1:
@@ -168,9 +201,31 @@ class HumanInputServer:
                         or not isinstance(args['request_id'], str)
                         or not re.fullmatch(r'[0-9a-f]{24}', args['request_id'])):
                     raise ValueError('remote confirmation accepts only issue and request_id; never consent or actor')
+            elif params['name'] == REFINEMENT_TOOL:
+                if (not isinstance(args, dict) or set(args) != {'issue', 'artifacts_dir'}
+                        or type(args['issue']) is not int or args['issue'] < 1
+                        or not isinstance(args['artifacts_dir'], str) or not args['artifacts_dir']):
+                    raise ValueError('native refinement accepts only issue and artifacts_dir; never the human answer')
             elif (not isinstance(args, dict) or set(args) != {'command', 'inputs'}):
                 raise ValueError('catalog wrapper accepts only command and inputs')
             try:
+                if params['name'] == REFINEMENT_TOOL:
+                    if not self.form_supported:
+                        raise ConversationError('This client does not support native form elicitation; no answer was recorded.')
+                    from .native_refinement_answer import prepare, record, existing, checked_result
+                    prior = existing(self.workspace, args['issue'], args['artifacts_dir'], adapter=self.adapter)
+                    if prior is not None:
+                        result = self.result(identity, prior)
+                        self.completed[identity] = (params, result)
+                        return
+                    prepared = prepare(self.workspace, args['issue'], args['artifacts_dir'], adapter=self.adapter)
+                    answer = self.ask_text(identity, prepared['question'])
+                    value = ({'schema_version':1,'status':'declined','issue':args['issue']}
+                             if answer is None else record(self.workspace, prepared, answer,
+                                                            adapter=self.adapter, session=self.session, actor=self.actor))
+                    result = self.result(identity, checked_result(value))
+                    self.completed[identity] = (params, result)
+                    return
                 if params['name'] == RESOLUTION_TOOL:
                     if not self.form_supported:
                         raise ConversationError('This client does not support native form elicitation; no correction was applied.')

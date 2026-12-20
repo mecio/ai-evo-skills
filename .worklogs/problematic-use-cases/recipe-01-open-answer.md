@@ -16,3 +16,12 @@ effect gates remain separate.
 Focused checks: `tests/test_conversation_refine.py` in core,
 `tests/test_refinement_answer.py` and the recipe 01 case in
 `tests/workflows/test_initial_workflow_entry.py` in specs-enabu.
+
+Direct Codex and Claude recipe sessions now use `answer_refinement_question` on
+the local human-input MCP server. The tool reads the actual `command-paused`
+artifact and asks in the active native client. Its answer receipt is bound to
+the local Assignee, adapter, MCP session, source digest, recipe session and
+attempt. The catalog resolver validates that receipt before replanning. The
+native workflow test covers both adapters and a symlinked shared worklog;
+`test_native_human_confirmation.py` checks refusal of model-supplied answers
+and a Discord-owned question.

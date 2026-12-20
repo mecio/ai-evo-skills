@@ -150,6 +150,7 @@ following [AGENTS.md](../AGENTS.md).
 | --- | --- | --- |
 | Bind a human reply to its originating adapter/session and exact WIP | `human_confirmation.prepare_wip`, `resolve_wip` | One snapshot, question ID and expiry; only the adapter callback supplies the answer. |
 | Ask natively in Codex/Claude | `human_confirmation_mcp.HumanInputServer` | `confirm_wip_adoption` accepts only issue; `execute_catalog_command` accepts command and declared inputs. Neither accepts human consent. Unsupported clients block. |
+| Answer a paused refinement recipe natively | `native_refinement_answer.py`, `human_confirmation_mcp.answer_refinement_question` | Validated project recipe plan and command pause under the issue worklog; native form response, Assignee and owner checks, immutable scoped answer receipt; project resolver validates before replanning. |
 | Register native adapters without replacing existing settings | `human_confirmation_setup.install`, `setup_sync` | Project-local MCP registrations for enabled targets, safe paths and conflict detection. |
 
 
