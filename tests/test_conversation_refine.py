@@ -114,3 +114,70 @@ class ConversationRefineTest(unittest.TestCase):
         mapping = yaml.safe_load((root/'examples/acme/conversations.example.yaml').read_text())['handoffs']['issue_refinement']
         self.assertEqual(mapping['kind'],'recipe')
         self.assertTrue((root/'examples/acme/catalog/recipes'/mapping['name']/'recipe.yaml').is_file())
+
+    def test_open_question_resumes_in_same_attempt_and_original_adapter(self):
+        calls = []
+        def invoke(turn_id, name, kind, issue, adapter, artifacts, **kwargs):
+            calls.append(kwargs.get('inputs'))
+            artifacts.mkdir(parents=True)
+            if len(calls) == 1:
+                question = {'status':'user-decision-required', 'questions':[{'question':'Which date applies?'}]}
+                _write_json(artifacts/'plan.json', {'recipe':self.name, 'execution':{'steps':[
+                    {'id':'verify', 'with':{'worklog_session_name':'issue-42/attempt-01/01-refine-attempt-01'}},
+                    {'id':'refine', 'with':{'issue':'42'}}]}})
+                pause = artifacts/'step-002'; pause.mkdir()
+                _write_json(pause/'pause.json', question)
+                return {'output':json.dumps({'status':'paused','step':'refine','output':question})}
+            checkpoint = self.work/'issue-42/attempt-01/01-refine-attempt-01/session.json'
+            checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            _write_json(checkpoint, {'schema_version':1})
+            return {'output':'Refinement completed'}
+        self.agent.invoke_skill.side_effect = invoke
+        first = self.send('!refine')
+        self.assertEqual('input_request', first.kind, first.text)
+        self.assertIn('Which date applies?', first.text)
+        pending = self.store.get_pending()
+        self.assertEqual('attempt-01', pending['attempt'])
+        self.assertEqual('error', self.send('!refine').kind)
+        self.assertEqual('error', self.send('/refine --answer 2027-01-01', adapter='cli',conversation='cli-42').kind)
+        second = self.send('!refine --answer 2027-01-01')
+        self.assertEqual('workflow_result', second.kind, second.text)
+        payload = json.loads(calls[1]['developer_instructions'])
+        self.assertEqual('refinement-answer',payload['kind'])
+        self.assertEqual('2027-01-01',payload['developer_reply'])
+        self.assertEqual(pending['worklog_session_name'],payload['worklog_session_name'])
+        self.assertIsNone(self.store.get_pending())
+        self.assertEqual('error', self.send('!refine --answer replay').kind)
+
+    def test_refine_answer_parser_and_plain_text_reply(self):
+        self.assertEqual('refine-answer', parse_command('/refine --answer 2027-01-01').name)
+        for invalid in ('/refine --answer', '/refine --answer ', '/refine --answer x\ny'):
+            with self.assertRaises(ConversationError): parse_command(invalid)
+        self.store.initialize_owner('discord')
+        self.contexts.evidence = lambda _: {'status':'verified'}
+        self.store.set_pending({'schema_version':1,'issue':42,'kind':'refinement_input',
+            'question':'Which date applies?','question_at':'2026-12-16T12:00:00+00:00',
+            'source_turn_id':'a'*32,'pause_sha256':'b'*64,
+            'worklog_session_name':'issue-42/attempt-01/01-refine-attempt-01',
+            'attempt':'attempt-01','adapter':'discord','conversation_id':'thread-42','actor':'alice'})
+        status = self.send('!status')
+        self.assertIn('Which date applies?',status.text)
+        checkpoint = self.work/'issue-42/attempt-01/01-refine-attempt-01/session.json'
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        _write_json(checkpoint, {'schema_version':1})
+        reply = self.send('2027-01-01')
+        self.assertEqual('workflow_result',reply.kind,reply.text)
+        instructions = json.loads(self.agent.invoke_skill.call_args.kwargs['inputs']['developer_instructions'])
+        self.assertEqual('2027-01-01',instructions['developer_reply'])
+
+    def test_answer_without_checkpoint_cannot_claim_completion(self):
+        self.store.initialize_owner('discord')
+        self.store.set_pending({'schema_version':1,'issue':42,'kind':'refinement_input',
+            'question':'Which date applies?','question_at':'2026-12-16T12:00:00+00:00',
+            'source_turn_id':'a'*32,'pause_sha256':'b'*64,
+            'worklog_session_name':'issue-42/attempt-01/01-refine-attempt-01',
+            'attempt':'attempt-01','adapter':'discord','conversation_id':'thread-42','actor':'alice'})
+        reply = self.send('!refine --answer 2027-01-01')
+        self.assertEqual('error',reply.kind)
+        self.assertIn('checkpoint',reply.text)
+        self.assertIsNotNone(self.store.get_pending())

@@ -1168,6 +1168,16 @@ class ConversationService:
                     notice = None  # A verified checkpoint supersedes generic advice from the prior pause.
                 pending_input = None if final_summary is not None else store.get_pending()
                 if (isinstance(pending_input, dict)
+                        and pending_input.get("kind") == "refinement_input"
+                        and pending_input.get("issue") == binding.issue):
+                    waiting_for_input = True
+                    prefix = "!" if message.channel.adapter == "discord" else "/"
+                    label = "Domanda pendente della recipe 01" if message.language == "it" else "Pending recipe 01 question"
+                    summary += f"\n- 🟣 {label}: {pending_input['question']}"
+                    summary += (f"\nRispondi nella conversazione originale o usa {prefix}refine --answer <risposta>."
+                                if message.language == "it" else
+                                f"\nReply in the original conversation or use {prefix}refine --answer <answer>.")
+                if (isinstance(pending_input, dict)
                         and pending_input.get("kind") == "supervisor_input"
                         and pending_input.get("issue") == binding.issue):
                     missing = pending_input.get("missing_inputs")
@@ -2151,6 +2161,9 @@ class ConversationService:
                       if command.argument is not None else None)
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               name, kind=kind, inputs=inputs)
+        if command and command.name == "refine-answer":
+            return self._answer_refinement(store, binding, message, developer.developer_id,
+                                           command.argument or "")
         if command and command.name == "project-skill":
             return self._invoke_project_skill(store, binding, message, developer.developer_id,
                                               command.argument or "")
@@ -2260,6 +2273,9 @@ class ConversationService:
             return self._reply(message, "error", "Nessuna richiesta attiva compatibile con questo comando.")
         pending_input = store.get_pending()
         if pending_input is not None:
+            if pending_input.get("kind") == "refinement_input":
+                return self._answer_refinement(store, binding, message, developer.developer_id,
+                                               message.text.strip())
             if pending_input.get("kind") != "supervisor_input" or pending_input.get("issue") != binding.issue:
                 raise ConversationError("invalid pending supervisor input")
             question_at = datetime.fromisoformat(pending_input["question_at"].replace("Z", "+00:00"))
@@ -2459,6 +2475,115 @@ class ConversationService:
             return f"{prompt}: {prefix}run", ({"label": label, "command": "!run"},)
         return "", ()
 
+    def _answer_refinement(self, store: IssueConversationStore, binding: IssueBinding,
+                           message: InboundMessage, actor: str, answer: str) -> OutboundMessage:
+        pending = store.get_pending()
+        if (not isinstance(pending, dict) or pending.get("kind") != "refinement_input"
+                or pending.get("issue") != binding.issue):
+            raise ConversationError("No recorded refinement question is awaiting an answer.")
+        if (pending.get("adapter") != message.channel.adapter
+                or pending.get("conversation_id") != message.channel.conversation_id
+                or pending.get("actor") != actor):
+            raise ConversationError("Answer the refinement question in its original adapter and conversation.")
+        if (_attempt(store.issue_root) != pending.get("attempt")
+                or datetime.fromisoformat(message.received_at.replace("Z", "+00:00"))
+                   < datetime.fromisoformat(pending["question_at"].replace("Z", "+00:00"))):
+            raise ConversationError("The refinement question no longer matches this attempt or message.")
+        if (not answer or len(answer) > 4000 or any(ord(char) < 32 for char in answer)
+                or answer.startswith(("/", "!"))):
+            raise ConversationError("Provide a text answer to the pending refinement question.")
+        kind, name = project_handoff_skill(self.contexts.project, "issue_refinement")
+        if kind != "recipe":
+            raise ConversationError("issue_refinement must map to a recipe")
+        instructions = json.dumps({
+            "kind": "refinement-answer", "issue": binding.issue,
+            "source_turn_id": pending["source_turn_id"],
+            "pause_sha256": pending["pause_sha256"],
+            "worklog_session_name": pending["worklog_session_name"],
+            "pending_question": pending["question"], "developer_reply": answer,
+            "authenticated_developer_id": actor,
+            "scope": "Answer only the recorded recipe 01 question; revalidate before checkpoint.",
+        }, ensure_ascii=False, sort_keys=True)
+        try:
+            result = self._invoke_project_skill(store, binding, message, actor, name, kind=kind,
+                                                inputs={"developer_instructions": instructions})
+        except ConversationError:
+            # A later recipe step may fail after the refinement checkpoint was recorded.
+            # The answered question is no longer pending in that case.
+            checkpoint = self.worklog_root / pending["worklog_session_name"] / "session.json"
+            if checkpoint.is_file() and not checkpoint.is_symlink():
+                store.set_pending(None)
+            raise
+        if result.kind == "workflow_result" and store.get_pending() is not None:
+            raise ConversationError("Refinement returned without recording its checkpoint; the question remains pending.")
+        return result
+
+    def _refinement_pause(self, store: IssueConversationStore, binding: IssueBinding,
+                          message: InboundMessage, actor: str, name: str,
+                          turn_id: str, output: str) -> OutboundMessage | None:
+        if self.contexts is None:
+            return None
+        try:
+            kind, refinement_name = project_handoff_skill(self.contexts.project, "issue_refinement")
+        except ConversationError:
+            return None
+        if kind != "recipe" or name != refinement_name:
+            return None
+        try:
+            paused = json.loads(output)
+        except ValueError:
+            return None
+        if not isinstance(paused, dict) or paused.get("status") != "paused":
+            return None
+        detail = paused.get("output")
+        if not isinstance(detail, dict) or detail.get("status") != "user-decision-required":
+            return None  # Another recipe step can pause after the refinement checkpoint.
+        questions = detail.get("questions")
+        if (not isinstance(questions, list) or len(questions) != 1
+                or not isinstance(questions[0], dict)
+                or not isinstance(questions[0].get("question"), str)
+                or not questions[0]["question"]):
+            raise ConversationError("Refinement must pause with exactly one question.")
+        root = store.state_dir / "artifacts" / turn_id
+        pauses = list(root.glob("step-*/pause.json"))
+        if len(pauses) != 1 or pauses[0].is_symlink() or pauses[0].stat().st_size > 512 * 1024:
+            raise ConversationError("Refinement question artifact is missing or ambiguous.")
+        raw_pause = pauses[0].read_bytes()
+        try:
+            recorded_pause = json.loads(raw_pause)
+            plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise ConversationError("Refinement pause or plan artifact is unreadable.") from exc
+        if recorded_pause != detail:
+            raise ConversationError("Refinement question does not match the recorded artifact.")
+        execution = plan.get("execution") if isinstance(plan, dict) else None
+        steps = execution.get("steps") if isinstance(execution, dict) else None
+        if not isinstance(plan, dict) or plan.get("recipe") != name or not isinstance(steps, list):
+            raise ConversationError("Refinement plan does not match the requested recipe.")
+        sessions = [step.get("with", {}).get("worklog_session_name") for step in steps
+                    if isinstance(step, dict) and isinstance(step.get("with"), dict)]
+        sessions = [session for session in sessions if isinstance(session, str)]
+        if len(set(sessions)) != 1:
+            raise ConversationError("Refinement plan has no unique worklog session.")
+        session = sessions[0]
+        match = re.fullmatch(rf"issue-{binding.issue}/(attempt-[0-9]{{2,}})/[A-Za-z0-9_-]+", session)
+        if match is None or match[1] != _attempt(store.issue_root):
+            raise ConversationError("Refinement session no longer matches this issue attempt.")
+        pending = {"schema_version": 1, "issue": binding.issue, "kind": "refinement_input",
+                   "question": questions[0]["question"], "question_at": message.received_at,
+                   "source_turn_id": turn_id, "pause_sha256": hashlib.sha256(raw_pause).hexdigest(),
+                   "worklog_session_name": session, "attempt": match[1],
+                   "adapter": message.channel.adapter,
+                   "conversation_id": message.channel.conversation_id, "actor": actor}
+        store.set_pending(pending)
+        prefix = "!" if message.channel.adapter == "discord" else "/"
+        prompt = (f"Recipe 01 in pausa nello stesso attempt. {questions[0]['question']}\n"
+                  f"Rispondi qui con un messaggio di testo oppure usa {prefix}refine --answer <risposta>."
+                  if message.language == "it" else
+                  f"Recipe 01 is paused in the same attempt. {questions[0]['question']}\n"
+                  f"Reply here with text or use {prefix}refine --answer <answer>.")
+        return self._reply(message, "input_request", prompt)
+
     def _invoke_project_skill(self, store: IssueConversationStore, binding: IssueBinding,
                               message: InboundMessage, actor: str, name: str,
                               *, kind: str | None = None, inputs: dict[str, str] | None = None) -> OutboundMessage:
@@ -2511,6 +2636,14 @@ class ConversationService:
             self.recover_issue(binding.issue)
         output = value["output"].strip() or ("Skill completata senza output." if message.language == "it"
                                               else "Skill completed without output.")
+        refinement_pause = self._refinement_pause(store, binding, message, actor, name, turn_id, output)
+        if refinement_pause is not None:
+            return refinement_pause
+        pending = store.get_pending()
+        if (pending is not None and pending.get("kind") == "refinement_input"
+                and pending.get("issue") == binding.issue
+                and (self.worklog_root / pending["worklog_session_name"] / "session.json").is_file()):
+            store.set_pending(None)
         revision_paused = False
         action_report: dict[str, Any] | None = None
         if inputs is not None and "expected_sha256" in inputs:
