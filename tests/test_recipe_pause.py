@@ -191,3 +191,38 @@ print(json.dumps({'schema_version': 1, 'issue_number': data['issue']['number']})
             self.assertEqual(2,call.call_count)
             records=json.loads((directory/'results.json').read_text())['results']
             self.assertEqual([{'step':'implement_issue','status':'failed','exit_code':3}],records)
+
+    def test_guarded_journal_resume_executes_only_direct_suffix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)
+            prefix=[{'step':'correct_implementation','status':'succeeded','output':'corrected'},
+                    {'step':'checkpoint_correction','status':'succeeded','output':'corrected'}]
+            step={'id':'publish_branch','uses':'project-push',
+                  'application':{'script_execution':{'capability':'project.branch-push'},
+                                 'execution_policy':{'network':'enabled'}}}
+            plan={'recipe':'project-recipe-correction','execution':{'steps':[{}, {}, step]}}
+            recovery={'suffix_policy':'guarded-script','source':{'plan':plan,'results':prefix},
+                      'dependencies':{'source':'verified'},'expected_steps':[
+                          'correct_implementation','checkpoint_correction'],
+                      'next_step':'publish_branch'}
+            def advance(arguments, supplied=None):
+                self.assertEqual(('runtime','recipe','advance'),arguments)
+                return json.dumps({'status':'ready','step':step} if len(supplied['results'])==2 else
+                                  {'status':'complete','output':'finished'})
+            with patch('ai_evo_skills.recipe_runtime.validate_recipe_snapshot'), \
+                 patch('ai_evo_skills.recovery.evidence_template',return_value={'checks':[]}), \
+                 patch('ai_evo_skills.recovery.recover_prefix',return_value=(
+                     {'results':prefix},{'next_step':'publish_branch'})), \
+                 patch('ai_evo_skills.cli.validated_context',return_value=SimpleNamespace()), \
+                 patch('ai_evo_skills.cli.catalog_skill_role',return_value='project-save'), \
+                 patch('ai_evo_skills.conversation_skill_runner._call',side_effect=advance) as calls, \
+                 patch('ai_evo_skills.conversation_skill_runner._execute_step',return_value='pushed') as execute:
+                output=execute_resolved_recipe(plan['recipe'],'codex',{},directory,30,
+                                               recovery=recovery,verify_recovery=lambda:{'ready':True})
+            self.assertEqual('finished',output)
+            self.assertEqual(2,calls.call_count,'the preserved plan must not be replanned')
+            execute.assert_called_once()
+            self.assertEqual('publish_branch',execute.call_args.args[0]['id'])
+            self.assertEqual(['correct_implementation','checkpoint_correction'],
+                             [entry['step'] for entry in json.loads(
+                                 (directory/'results.json').read_text())['results'][:2]])

@@ -258,6 +258,16 @@ change the underlying conversation status or the activity publisher's separate f
 
 ## Remote confirmations and recovery
 
+When a supervisor recipe pauses on an exact pending remote effect, the catalog
+returns its typed request ID. The core compares it with the current gate request
+and presents the frozen question in the active adapter. Approval does not execute
+the effect. For a project-mapped recipe journal recovery, `!resume` (`/resume`
+in the CLI) asks the catalog to certify the original journal and approval. The
+host can then recover a previously successful prefix and execute only a direct
+command suffix from the preserved plan. The project rechecks the journal just
+before execution, and the effect command rechecks the remote version and gate.
+No AI step or successful command is replayed.
+
 A catalog helper requests confirmation before each remote effect with `work conversations effect request`. When the same effect is about to occur, it calls `effect authorize` with a freshly read resource version. After remote verification, it calls `effect complete`. The request is tied to issue, attempt, effect (`push_branch`, `pr_create`, `pr_update`, `pr_draft`, `issue_label`, `issue_create_child`, or `issue_link_child`), target, and a SHA-256 digest of the version. It expires after 30 minutes and can be consumed only once. `effect status` also shows confirmations that are already approved or consumed. Consumption without a verified outcome blocks later effects for the issue until an operator reconciles the result. `!approve <reference>` on Discord, `/approve <reference>` in the CLI, and an explicit sentence naming the effect, issue, and attempt use the same state. The matching `revoke` command cancels a pending or approved request; `stop` revokes the current confirmation before ending the turn. Autopilot can authorize only operations present in the current decision and allowed by its goal: `branch-only` permits branch publication, while `draft-pr` also permits the guarded PR operations. Issue labels and child coordination remain subject to their separate effect checks; unsupported effects still require an explicit confirmation or are rejected.
 
 In parallel project jobs, checkpoints remain in the epic session. Before a push or PR, the catalog records provenance in the sub-issue attempt. The gate uses the sub-issue's issue, Assignee, repository, and attempt. Inconsistent metadata or provenance stops the effect for reconciliation.
@@ -671,19 +681,30 @@ an issue/profile, not an authorization to skip checks. The supervisor receives
 source to a new assignment, return a structured recovery descriptor, and recheck
 it before execution and again after planning.
 
-The host recompiles the same recipe with its original inputs. `recover_prefix`
-requires identical resolved successful steps, valid output contracts and verified
-dependency fingerprints. Validation of the old recorded prefix does not validate
-the pending step against its obsolete input schema; the new plan must validate
-that step. The entire expected prefix must be reusable, otherwise stop, never
-rerun its AI. The remaining steps must be direct commands with network disabled.
-Keep original plan/results immutable and write recovery evidence in the new run.
-No automatic publication or new workflow attempt is implied.
+For offline journal recovery, the host recompiles the recipe with its original
+inputs and limits the suffix to direct offline commands. A catalog may instead
+return `suffix_policy=guarded-script` after verifying an approved remote effect.
+In that case the host validates and reuses the saved plan, including its network
+policy, and limits the suffix to direct scripts and host worklog checkpoints.
+`recover_prefix` still requires identical successful steps, valid output
+contracts and verified dependency fingerprints. The entire expected prefix
+must be reusable, otherwise stop; never rerun its AI. Keep the original journal
+immutable and write recovery evidence in the new run. The remote command
+rechecks its own gate and resource version before publication. No new workflow
+attempt is implied.
 
-The Enabu catalog currently enables only its local 03 at the checkpoint following
-breakdown. Other project workflows retain their existing resume guards. A crash
-inside recovered execution is preserved for reconciliation rather than blind
-retry. Update both repositories and restart an already-running bridge.
+Enabu maps local 03 recovery and correction 04 after an exact push approval.
+When a supervisor pauses on a typed remote effect request, the core compares
+the request ID with the live gate and presents the frozen question in the
+active adapter. Discord offers approve/revoke buttons; after approval it offers
+`Riprendi`. Text adapters show `/resume`. A crash inside recovered execution
+remains available for reconciliation. Update both repositories and restart an
+already-running bridge.
+If the exact request expires before approval, `/resume` reissues only its
+unchanged effect coordinates and version, presents a new reference, and writes
+private renewal lineage. It does not execute the recipe. A catalog can verify
+that lineage against the original paused journal before allowing a subsequent
+approved `/resume`.
 
 ### Catalog wording for remote confirmations
 

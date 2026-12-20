@@ -3794,6 +3794,82 @@ else:
         self.assertEqual(({"label": "Approva push", "command": "!approve " + pending["request_id"]},),
                          approval.actions)
 
+    def test_supervisor_effect_pause_presents_exact_pending_gate_without_oracle_fallback(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from test_native_remote_confirmation import install_template
+        project=self.root
+        (project/'.ai-evo').mkdir()
+        self.root=project/'.ai-evo-work';self.root.mkdir()
+        issue=self.root/'issue-42';(issue/'attempt-01').mkdir(parents=True)
+        (issue/'issue-metadata.json').write_text(json.dumps({
+            'schema_version':1,'issue':42,'repository':'owner/repo','assignees':['alice']}))
+        template=install_template(project)
+        catalog=json.loads(template.read_text())
+        catalog['effects']['push_branch']=catalog['effects']['issue_implementation_plan']
+        template.write_text(json.dumps(catalog))
+        request=RemoteEffectGate(project,self.root,42).request(
+            'attempt-01','push_branch','owner/repo:refs/heads/issue-42','a'*64,
+            require_explicit=True)
+        service=ConversationService(self.root,self.root/'conversations/identities.json',
+                                    ConversationConfig('chat','supervise','codex'),Mock())
+        binding=IssueBinding(42,issue,'discord','thread-42')
+        message=InboundMessage(ChannelRef('discord','thread-42'),'push-pause','alice',
+                               '/resume',NOW.isoformat(),language='it')
+        result={'schema_version':1,'issue':42,'profile':'supervised-draft-prs',
+                'status':'handoff-required','reason':'Effect paused','missing_inputs':[],
+                'resume':{'issue':42,'profile':'supervised-draft-prs'},'summary':None,
+                'daily_activity':None,'remote_effect_request_id':request['request_id']}
+        with patch.object(service,'_run',return_value=result):
+            reply=service._supervise(IssueConversationStore(self.root,42),binding,message,
+                                     'alice','supervised-draft-prs')
+        self.assertIn('Publish plan for #42?',reply.text)
+        self.assertNotIn('investigate-error',reply.text)
+        self.assertEqual(['!approve '+request['request_id'],'!revoke '+request['request_id']],
+                         [action['command'] for action in reply.actions])
+        self.assertEqual('pending',RemoteEffectGate(project,self.root,42).status()['status'])
+        with patch.object(service,'_run',return_value={**result,'remote_effect_request_id':'b'*24}):
+            with self.assertRaisesRegex(ConversationError,'request changed'):
+                service._supervise(IssueConversationStore(self.root,42),binding,message,
+                                   'alice','supervised-draft-prs')
+        identities=Mock();identities.assignee.return_value=True
+        approved=service._handle_authorized(IssueConversationStore(self.root,42),binding,
+            InboundMessage(message.channel,'approve-push','alice',
+                           '/approve '+request['request_id'],NOW.isoformat(),language='it'),
+            {'repository':'owner/repo','assignees':['alice']},identities,
+            SimpleNamespace(developer_id='alice'))
+        self.assertEqual('approved',RemoteEffectGate(project,self.root,42).status()['status'])
+        self.assertEqual(['!resume'],[action['command'] for action in approved.actions])
+
+    def test_expired_effect_resume_reissues_same_scope_before_supervisor(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        project=self.root
+        (project/'.ai-evo').mkdir()
+        self.root=project/'.ai-evo-work';self.root.mkdir()
+        issue=self.root/'issue-42';(issue/'attempt-01').mkdir(parents=True)
+        (issue/'issue-metadata.json').write_text(json.dumps({
+            'schema_version':1,'issue':42,'repository':'owner/repo','assignees':['alice']}))
+        gate=RemoteEffectGate(project,self.root,42)
+        old=gate.request('attempt-01','push_branch','owner/repo:refs/heads/issue-42',
+                         'a'*64,now=datetime.now(timezone.utc)-timedelta(minutes=31),
+                         require_explicit=True)
+        service=ConversationService(self.root,self.root/'conversations/identities.json',
+                                    ConversationConfig('chat','supervise','codex'),Mock())
+        identities=Mock();identities.assignee.return_value=True
+        reply=service._handle_authorized(IssueConversationStore(self.root,42),
+            IssueBinding(42,issue,'discord','thread-42'),
+            InboundMessage(ChannelRef('discord','thread-42'),'renew','alice',
+                           '/resume',NOW.isoformat(),language='it'),
+            {'repository':'owner/repo','assignees':['alice']},identities,
+            SimpleNamespace(developer_id='alice'))
+        fresh=gate.pending()
+        self.assertNotEqual(old['request_id'],fresh['request_id'])
+        self.assertEqual(old['target'],fresh['target'])
+        self.assertEqual(old['resource_version'],fresh['resource_version'])
+        self.assertEqual('input_request',reply.kind)
+        self.assertEqual('!approve '+fresh['request_id'],reply.actions[0]['command'])
+
     def test_cli_status_presents_catalog_remote_question_without_approving(self):
         from test_native_remote_confirmation import fixture, install_template
         from ai_evo_skills.conversation_binding import IssueBinding

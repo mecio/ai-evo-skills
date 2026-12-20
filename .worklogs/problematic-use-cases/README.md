@@ -5,6 +5,7 @@ Questo registro conserva i percorsi che hanno prodotto risposte ripetute o decis
 | Caso | Sintomo | Controllo automatico |
 | --- | --- | --- |
 | [Domanda aperta della recipe 01 senza risposta](recipe-01-open-answer.md) | La pausa `user-decision-required` appare come risultato e non riprende la stessa recipe | `test_conversation_refine.py`, `test_refinement_answer.py` e workflow 01 offline |
+| [Push della correzione 04 in pausa](issue-12986-correction-push-pause.md) | Il gate chiede consenso, ma il supervisor suggerisce un'indagine e non riprende il journal dopo approvazione | `test_supervisor_effect_pause_presents_exact_pending_gate_without_oracle_fallback`, `test_correction_effect_recovery.py` |
 | [Codici esito generici non specifici](generic-outcome-fallback.md) | Un `blocked` generico appare già mappato e impedisce di proporre una causa verificata | `test_outcome_resolution_cache.py` e `test_outcome_resolution_contracts.py` |
 | [Metadati conversazione fuori contratto](issue-12986-conversation-input-contract.md) | Run rifiutato per `response_language` non dichiarato | Test mirati presentation/host/runner indicati nel caso |
 | [Richiesta operativa persa](conversation-request-lost.md) | Il supervisor riparte dalla domanda iniziale dopo una richiesta esplicita | `test_service_never_runs_other_issue_or_non_assignee_proposal` in `tests/test_conversation_core.py` |

@@ -237,6 +237,52 @@ class RemoteEffectGate:
                 return None
             return value
 
+    def renew_expired(self) -> dict[str, Any] | None:
+        """Reissue only an expired, untouched explicit request with the same scope."""
+        with self.store.locked():
+            previous = self._read()
+            now = _now()
+            if (previous is None or previous['status'] != 'pending'
+                    or previous['request_id'] == 'autopilot'
+                    or _date(previous['expires_at']) > now):
+                return None
+            self._check(previous['attempt'], previous['effect'], previous['target'],
+                        previous['resource_version'])
+            if any((item.get('attempt'), item.get('effect'), item.get('target')) ==
+                   (previous['attempt'], previous['effect'], previous['target'])
+                   for item in self._history()):
+                raise ConversationError('remote effect already completed')
+            path = self.store.state_dir / 'remote-effect-renewal.json'
+            lineage = _read_json(path)
+            coordinates = {key: previous[key] for key in
+                           ('attempt', 'effect', 'target', 'resource_version')}
+            if lineage is not None and not isinstance(lineage, dict):
+                raise ConversationError('invalid remote confirmation renewal lineage')
+            if lineage is not None and lineage.get('current_request_id') == previous['request_id']:
+                if (set(lineage) != {'schema_version', 'root_request_id',
+                                    'current_request_id', 'coordinates', 'generation'}
+                        or lineage['schema_version'] != 1
+                        or lineage['coordinates'] != coordinates
+                        or type(lineage['generation']) is not int
+                        or lineage['generation'] < 1):
+                    raise ConversationError('remote confirmation renewal lineage changed')
+                root_id, generation = lineage['root_request_id'], lineage['generation'] + 1
+            else:
+                root_id, generation = previous['request_id'], 1
+            request_id = hashlib.sha256(json.dumps((self.issue, *coordinates.values(),
+                                                    uuid.uuid4().hex)).encode()).hexdigest()[:24]
+            value = {**previous, 'request_id': request_id, 'created_at': _stamp(now),
+                     'expires_at': _stamp(now + timedelta(minutes=30))}
+            from .remote_effect_presentation import from_catalog
+            presentation = from_catalog(self.project_root, value)
+            if presentation is not None:
+                value['presentation'] = presentation
+            self._save(value)
+            _write_json(path, {'schema_version': 1, 'root_request_id': root_id,
+                               'current_request_id': request_id,
+                               'coordinates': coordinates, 'generation': generation})
+            return value
+
     def status(self) -> dict[str, Any] | None:
         with self.store.locked():
             return self._read()

@@ -141,7 +141,13 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
     arguments = ("runtime", "recipe", "plan", name, "--adapter", adapter,
                  "--conversation-origin")
     arguments += tuple(item for key, value in inputs.items() for item in ("--input", f"{key}={value}"))
-    plan = json.loads(_call(arguments))
+    preserved = recovery is not None and recovery.get('suffix_policy') == 'guarded-script'
+    plan = recovery['source']['plan'] if preserved else json.loads(_call(arguments))
+    if preserved:
+        from .recipe_runtime import validate_recipe_snapshot
+        validate_recipe_snapshot(plan)
+        if plan.get('recipe') != name:
+            raise RuntimeError('preserved recipe plan names another recipe')
     _write_json(directory / "plan.json", plan)
     results: list[dict[str, Any]] = []
     if recovery is not None:
@@ -160,8 +166,9 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
         pending = plan['execution']['steps'][len(state['results']):]
         if not pending or any('for_each' in step or (
                 'script_execution' not in step.get('application', {}) and step.get('uses') != worklog_command)
-                or step['application']['execution_policy']['network'] != 'disabled' for step in pending):
-            raise RuntimeError('journal recovery suffix must contain only direct offline commands or host worklog checkpoints')
+                or (not preserved and step['application']['execution_policy']['network'] != 'disabled')
+                for step in pending):
+            raise RuntimeError('journal recovery suffix must contain only permitted direct commands or host worklog checkpoints')
         # Never retry AI or silently accept a shorter prefix.
         if verify_recovery is None or verify_recovery().get('ready') is not True:
             raise RuntimeError('project must reverify recovery dependencies before execution')

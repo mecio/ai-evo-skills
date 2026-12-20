@@ -1350,7 +1350,12 @@ class ConversationService:
             approved = gate.approve(reference, developer.developer_id)
             return self._reply(message, "command_result",
                                f"Confermato {approved['effect']} per issue #{binding.issue}, "
-                               f"{approved['attempt']}, riferimento {reference}.")
+                               f"{approved['attempt']}, riferimento {reference}. "
+                               + ("Usa !resume per riprendere la recipe dal checkpoint."
+                                  if message.channel.adapter == "discord" else
+                                  "Usa /resume per riprendere la recipe dal checkpoint."),
+                               actions=({"label": "Riprendi", "command": "!resume"},)
+                               if message.channel.adapter == "discord" else ())
         if command and command.name == "take":
             change = store.request_take(message.channel.channel_key, developer.developer_id)
             if change["status"] in {"owner", "already-owner"}:
@@ -2202,6 +2207,15 @@ class ConversationService:
                 if active.get("execution_exit_code") is None:
                     return self._reply(message, "error", "Un turno della issue è ancora attivo; usa /status.")
                 self.recover_issue(binding.issue, allow_actor_owner=True)
+            renewed = gate.renew_expired()
+            if renewed is not None:
+                from .remote_effect_presentation import present
+                view = present(renewed, message.language)
+                reference = renewed['request_id']
+                return self._reply(message, "input_request", view['text'],
+                    actions=({"label": view['approve_label'], "command": f"!approve {reference}"},
+                             {"label": view['decline_label'], "command": f"!revoke {reference}"})
+                    if message.channel.adapter == "discord" else ())
             if store.cancel_request() is not None:
                 return self._reply(message, "error", "La richiesta di stop richiede recovery prima di /resume.")
             if store.get_pending() is not None:
@@ -2918,6 +2932,17 @@ class ConversationService:
                     "resume", "investigate_error"} for item in next_actions)
                 or len(set(next_actions)) != len(next_actions)):
             raise ConversationError("invalid supervisor next actions")
+        remote_id = value.get("remote_effect_request_id")
+        remote_request = None
+        if remote_id is not None:
+            if (status != "handoff-required" or decision is not None or next_actions is not None
+                    or not isinstance(remote_id, str) or not re.fullmatch(r"[0-9a-f]{24}", remote_id)):
+                raise ConversationError("invalid supervisor remote effect pause")
+            remote_request = RemoteEffectGate(self.worklog_root.parent, self.worklog_root,
+                                              binding.issue).pending()
+            if (remote_request is None or remote_request["request_id"] != remote_id
+                    or remote_request["issue"] != binding.issue):
+                raise ConversationError("supervisor remote effect request changed")
         if (action_before is not None and status == "incomplete"
                 and missing in (None, []) and decision is None
                 and _continued_segments < 8 and store.cancel_request() is None):
@@ -2931,7 +2956,8 @@ class ConversationService:
                                        requested_action=requested_action,
                                        _continued_segments=_continued_segments + 1)
         store.set_pending(None)
-        if decision is None:
+        oracle = None
+        if decision is None and remote_request is None:
             oracle = consult_next_step_oracle(
                 self.contexts.project if self.contexts is not None else self.worklog_root.parent,
                 {"schema_version": 1, "issue": binding.issue, "profile": profile,
@@ -2949,6 +2975,16 @@ class ConversationService:
         if message.language == "it":
             store.save_status_translation(reason, "it", reason)
         kind = "input_request" if waiting else "workflow_result"
+        if remote_request is not None:
+            from .remote_effect_presentation import present
+            view = present(remote_request, message.language)
+            actions = ({"label": view["approve_label"], "command": f"!approve {remote_id}"},
+                       {"label": view["decline_label"], "command": f"!revoke {remote_id}"})
+            text = view["text"] + ("\n\nDopo la conferma usa !resume per continuare la stessa recipe."
+                                    if message.language == "it" else
+                                    "\n\nAfter approval use /resume to continue the same recipe.")
+            return self._reply(message, "input_request", text,
+                               actions=actions if message.channel.adapter == "discord" else ())
         if decision is not None:
             prefix = "!" if message.channel.adapter == "discord" else "/"
             question = ('\n\n'.join(value.get('_recipe_presentations', [])) + '\n\n' if value.get('_recipe_presentations') else '') + decision["question"] + "\n\n" + "\n".join(
