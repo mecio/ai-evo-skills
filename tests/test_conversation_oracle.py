@@ -16,7 +16,7 @@ class ConversationOracleTest(unittest.TestCase):
         self.project = Path(temporary.name)
         self.config = self.project / '.ai-evo-prj/skills/config'
         self.config.mkdir(parents=True)
-        self.mapping = self.config / 'conversations.yaml'
+        self.mapping = self.config / 'conversation-routing.yaml'
         self.policy = self.config / 'steps.json'
         self.mapping.write_text(
             'schema_version: 1\nhandoffs:\n'
@@ -66,7 +66,7 @@ class ConversationOracleTest(unittest.TestCase):
         self.assertIsNone(consult(self.project, self.request))
         self.mapping.write_text('schema_version: 1\nhandoffs:\n'
                                 '  next_step_oracle: {kind: json-policy, path: ../steps.json, protocol: 1}\n')
-        with self.assertRaisesRegex(ConversationError, 'invalid next-step oracle mapping'):
+        with self.assertRaisesRegex(ConversationError, 'invalid project conversation routing at /handoffs/next_step_oracle/path'):
             load_policy(self.project)
         self.mapping.write_text('schema_version: 1\nhandoffs:\n'
                                 '  next_step_oracle: {kind: json-policy, path: skills/config/steps.json, protocol: 1}\n')

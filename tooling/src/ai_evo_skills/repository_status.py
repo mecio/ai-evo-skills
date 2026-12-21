@@ -8,6 +8,7 @@ import subprocess
 import tomllib
 
 from .conversation_models import ConversationError
+from .conversation_routing import ConversationRouting
 from .conversation_progression import load_progression
 from .human_confirmation_setup import NAME
 from .setup_sync import load_requirements, _discord_inspect, SetupSyncError
@@ -75,14 +76,14 @@ def collect_status(start: Path):
     tracked = _git(project, 'ls-files', '--', '.ai-evo-work')
     check('work-ignore', True, 'ready' if ignored.returncode == 0 and not tracked.stdout else 'missing',
           'Work area must be ignored and untracked.', '.ai-evo/bin/ai-evo-skills workspace setup')
-    index = project/'.ai-evo-prj/skills/config/conversations.yaml'
-    progression = None
-    if index.exists():
-        try:
+    routing = None
+    try:
+        routing = ConversationRouting.from_project(project, optional=True)
+        if routing is not None:
             progression = load_progression(project)
             check('progression', True, 'ready', 'Project station mapping is valid.')
-        except ConversationError as exc:
-            check('progression', True, 'invalid', str(exc), '.ai-evo/bin/ai-evo-skills workspace setup')
+    except ConversationError as exc:
+        check('progression', True, 'invalid', str(exc), '.ai-evo/bin/ai-evo-skills workspace setup')
     if context is not None:
         for target in context.config['targets']:
             adapter = target['adapter']
@@ -98,7 +99,7 @@ def collect_status(start: Path):
             check('client-'+adapter, True, 'ready' if shutil.which(adapter) else 'missing',
                   'Executable found; authentication and client loading not checked.' if shutil.which(adapter)
                   else 'Client executable not found on PATH; install it for this selected adapter.')
-            if index.exists() and adapter in {'codex', 'claude'}:
+            if routing is not None and adapter in {'codex', 'claude'}:
                 try:
                     registered = _mcp(project, adapter)
                     check('human-input-'+adapter, True, 'ready' if registered else 'missing',

@@ -24,7 +24,7 @@ class ConversationRefineTest(unittest.TestCase):
         recipe = self.skills/'catalog/recipes'/self.name
         recipe.mkdir(parents=True)
         (recipe/'SKILL.md').write_text(f'---\nname: {self.name}\ndescription: Refine\nmetadata: {{ai-evo-kind: recipe, ai-evo-version: "1.0"}}\n---\n')
-        self.index = self.skills/'config/conversations.yaml'
+        self.index = self.skills/'config/conversation-routing.yaml'
         self.index.parent.mkdir()
         self.mapping()
         self.work = self.project/'.ai-evo-work'
@@ -111,7 +111,7 @@ class ConversationRefineTest(unittest.TestCase):
     def test_acme_maps_refinement_to_an_existing_recipe(self):
         root = Path(__file__).resolve().parents[1]
         import yaml
-        mapping = yaml.safe_load((root/'examples/acme/conversations.example.yaml').read_text())['handoffs']['issue_refinement']
+        mapping = yaml.safe_load((root/'examples/acme/conversation-routing.example.yaml').read_text())['handoffs']['issue_refinement']
         self.assertEqual(mapping['kind'],'recipe')
         self.assertTrue((root/'examples/acme/catalog/recipes'/mapping['name']/'recipe.yaml').is_file())
 

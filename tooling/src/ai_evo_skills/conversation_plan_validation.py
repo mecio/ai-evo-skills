@@ -8,10 +8,9 @@ import stat
 import subprocess
 from pathlib import Path
 from typing import Any
-import yaml
 
 from .conversation_models import ConversationError
-from .yaml_loading import load_strict_yaml
+from .conversation_routing import ConversationRouting
 
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -25,17 +24,7 @@ def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
                     "plan_content_preflight", "wip_adoption", "recipe_journal_recovery", "sync_base",
                     "investigation_resolution", "implementation_recovery", "workflow_actions"}:
         raise ConversationError("unknown local handoff")
-    index = project / ".ai-evo-prj/skills/config/conversations.yaml"
-    try:
-        if index.is_symlink() or not index.is_file() or index.stat().st_size > 64 * 1024:
-            raise ConversationError("project conversation index is missing or unsafe")
-        value = load_strict_yaml(index.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
-        raise ConversationError("cannot read project conversation index") from exc
-    handoffs = value.get("handoffs") if isinstance(value, dict) else None
-    entry = handoffs.get(role) if isinstance(handoffs, dict) else None
-    if not isinstance(entry, dict):
-        raise ConversationError(f"project handoff is not configured: {role}")
+    entry = ConversationRouting.from_project(project).handoff(role)
     if (set(entry) != {"kind", "path", "protocol"} or entry.get("kind") != "local-script"
             or type(entry.get("protocol")) is not int or entry["protocol"] != 1
             or not isinstance(entry.get("path"), str) or not SCRIPT.fullmatch(entry["path"])):

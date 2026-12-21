@@ -87,10 +87,10 @@ without reconstructing it from conversation history.
 
 The catalog install above creates the `.ai-evo-prj` layout, including the read-only
 issue discussion command, supervisor and a conservative context probe. Start from the
-[conversation index example](conversations.example.yaml):
+[conversation index example](conversation-routing.example.yaml):
 
 ```bash
-cp .ai-evo/examples/acme/conversations.example.yaml .ai-evo-prj/skills/config/conversations.yaml
+cp .ai-evo/examples/acme/conversation-routing.example.yaml .ai-evo-prj/skills/config/conversation-routing.yaml
 cp .ai-evo/examples/acme/progression.example.yaml .ai-evo-prj/skills/config/progression.yaml
 ```
 

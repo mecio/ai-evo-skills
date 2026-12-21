@@ -235,7 +235,7 @@ class SetupSyncTest(unittest.TestCase):
         self.assertFalse((self.root / ".ai-evo-work").exists())
 
     def test_conversation_progression_is_required_and_validated_during_setup(self) -> None:
-        index = self.root / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.root / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         index.parent.mkdir(parents=True)
         index.write_text("schema_version: 1\n")
         missing = self.invoke("--skip", "discord-publisher")

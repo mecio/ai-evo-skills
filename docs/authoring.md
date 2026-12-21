@@ -280,7 +280,7 @@ project configuration. `execution-capabilities.yaml` accepts `skill_roles`
 capability), and `script_roles` (role to executable in `.ai-evo-prj/scripts`).
 The loader rejects references to missing targets. Conversation-specific command
 roles, such as `handoffs.issue_base_record`, belong in
-`skills/config/conversations.yaml` and must resolve to an existing command.
+`skills/config/conversation-routing.yaml` and must resolve to an existing command.
 See the Acme configuration for available role names; projects declare only the
 roles their workflows use.
 

@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from .conversation_models import ConversationError
+from .conversation_routing import ConversationRouting
 from .yaml_loading import load_strict_yaml
 
 
@@ -72,17 +73,8 @@ def project_skill_names(project: Path, kind: str, query: str | None = None) -> l
 
 def project_handoff_skill(project: Path, role: str) -> tuple[str, str]:
     """Resolve a bridge handoff from the project-owned conversation index."""
-    index = project / ".ai-evo-prj" / "skills" / "config" / "conversations.yaml"
-    try:
-        if index.is_symlink() or not index.is_file() or index.stat().st_size > 64 * 1024:
-            raise ConversationError("project conversation index is missing or unsafe")
-        value = load_strict_yaml(index.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        raise ConversationError("cannot read project conversation index") from exc
-    mapping = value.get("handoffs") if isinstance(value, dict) else None
-    entry = mapping.get(role) if isinstance(mapping, dict) else None
-    if not isinstance(entry, dict):
-        raise ConversationError(f"project handoff is not configured: {role}")
+    routing = ConversationRouting.from_project(project)
+    entry = routing.handoff(role)
     if role == "implementation_plan" and entry.get("kind") == "local-script":
         if (set(entry) != {"kind", "path", "protocol"}
                 or not isinstance(entry.get("path"), str)

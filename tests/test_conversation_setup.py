@@ -27,7 +27,7 @@ from progression_fixture import write_progression
 class ConversationSetupTest(unittest.TestCase):
     def test_setup_accepts_valid_catalog_question_template_and_rejects_invalid(self):
         from test_native_remote_confirmation import install_template
-        index=self.project/'.ai-evo-prj/skills/config/conversations.yaml'
+        index=self.project/'.ai-evo-prj/skills/config/conversation-routing.yaml'
         original=index.read_text()
         index.unlink()
         # Preserve the existing setup fixture while installing just the presentation mapping.
@@ -54,7 +54,7 @@ class ConversationSetupTest(unittest.TestCase):
             policy = "read-only\n  network: disabled" if "discuss" in name else "read-write\n  network: enabled"
             (path / "SKILL.md").write_text(
                 f"# Example\n```yaml ai-evo-interface\ninputs: {{}}\nexecution-policy:\n  workspace: {policy}\n```\n")
-        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         index.parent.mkdir(parents=True)
         index.write_text("schema_version: 1\ncommands:\n"
                          "  issue_discussion: demo-cmd-discuss-github-issue\n"
@@ -73,11 +73,41 @@ class ConversationSetupTest(unittest.TestCase):
             ("git", "config", "--get", "user.name"): "Sample Dev",
         }
 
+    def test_routing_schema_rejects_unknown_role_and_wrong_issue_creation_kind(self) -> None:
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
+        original = index.read_text()
+        for entry in (
+                "unknown_role: {kind: recipe, name: demo-recipe-create-issue}",
+                "issue_creation: {kind: cmd, name: demo-cmd-discuss-github-issue}"):
+            with self.subTest(entry=entry):
+                index.write_text(original + "handoffs:\n  " + entry + "\n")
+                with self.assertRaisesRegex(ConversationSetupError, "invalid catalog handoff mapping"):
+                    _catalog_commands(self.project)
+
+    def test_setup_accepts_mapped_issue_creation_recipe(self) -> None:
+        recipe = self.project / ".ai-evo-prj/skills/catalog/recipes/demo-recipe-create-issue"
+        recipe.mkdir(parents=True)
+        (recipe / "SKILL.md").write_text("# Example issue creation recipe\n")
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
+        with index.open("a") as stream:
+            stream.write("handoffs:\n"
+                         "  issue_creation: {kind: recipe, name: demo-recipe-create-issue}\n")
+        self.assertEqual("demo-cmd-discuss-github-issue", _catalog_commands(self.project)[0])
+
+    def test_old_conversation_mapping_name_is_rejected(self) -> None:
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
+        old_index = index.with_name("conversations.yaml")
+        index.rename(old_index)
+        with self.assertRaisesRegex(ConversationSetupError, "conversation-routing.yaml"):
+            _catalog_commands(self.project)
+        self.assertTrue(old_index.is_file())
+        self.assertFalse(index.exists())
+
     def probe(self, command: tuple[str, ...], _project: Path) -> str | None:
         return self.defaults.get(command)
 
     def test_setup_validates_project_oracle_and_existing_recovery_handoffs(self) -> None:
-        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         config = index.parent
         for name in ("demo-investigation", "demo-recovery"):
             script = self.project / ".ai-evo-prj/scripts" / name
@@ -102,7 +132,7 @@ class ConversationSetupTest(unittest.TestCase):
             _catalog_commands(self.project)
 
     def test_catalog_handoff_mapping_requires_existing_skill(self) -> None:
-        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         with index.open("a") as stream:
             stream.write("handoffs:\n  implementation_plan: {kind: recipe, name: demo-recipe-plan}\n")
         with self.assertRaisesRegex(ConversationSetupError, "handoff.*missing"):
@@ -119,7 +149,7 @@ class ConversationSetupTest(unittest.TestCase):
             _catalog_commands(self.project)
 
     def test_plan_validation_handoff_requires_local_executable(self) -> None:
-        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         with index.open("a") as stream:
             stream.write("handoffs:\n  plan_validation: {kind: local-script, "
                          "path: scripts/demo-plan-validation, protocol: 1}\n")
@@ -135,7 +165,7 @@ class ConversationSetupTest(unittest.TestCase):
                          _catalog_commands(self.project)[2])
 
     def test_plan_revision_apply_handoff_requires_local_executable(self) -> None:
-        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         with index.open("a") as stream:
             stream.write("handoffs:\n  plan_revision_apply: {kind: local-script, "
                          "path: scripts/demo-plan-apply, protocol: 1}\n")
@@ -465,7 +495,7 @@ class ConversationSetupTest(unittest.TestCase):
 
     @patch("ai_evo_skills.conversation_setup._preflight")
     def test_missing_catalog_index_stops_before_prompt_or_write(self, _preflight) -> None:
-        (self.project / ".ai-evo-prj/skills/config/conversations.yaml").unlink()
+        (self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml").unlink()
         with self.assertRaisesRegex(ConversationSetupError, "catalog conversation index"):
             guided_setup(self.project, self.root, prompt=lambda _: self.fail("unexpected prompt"),
                          probe=self.probe, start=False)

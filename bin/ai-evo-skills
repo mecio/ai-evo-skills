@@ -95,7 +95,7 @@ Or continue with the manual application bootstrap:
      .ai-evo-prj/.ai-evo-work directories. The defaults are siblings of the core.
      For scripts, pass --project-root, --namespace and --adapter.
   2. Add project commands and recipes. If using issue conversations, define
-     .ai-evo-prj/skills/config/conversations.yaml and progression.yaml.
+     .ai-evo-prj/skills/config/conversation-routing.yaml and progression.yaml.
   3. In the application checkout, run .ai-evo/bin/ai-evo-skills workspace setup, then catalog validate
      and workspace publish. Setup reports any missing prerequisite and guide.
 Guide: .ai-evo/docs/first-skill.md#install-and-initialize

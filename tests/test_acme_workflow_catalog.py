@@ -39,7 +39,7 @@ def load_extensionless(name: str, path: Path):
 
 class AcmeWorkflowCatalogTest(unittest.TestCase):
     def test_conversation_starter_maps_existing_catalog_roles(self) -> None:
-        index = yaml.safe_load((EXAMPLE / "conversations.example.yaml").read_text())
+        index = yaml.safe_load((EXAMPLE / "conversation-routing.example.yaml").read_text())
         self.assertEqual(1, index["schema_version"])
         for name in index["commands"].values():
             self.assertTrue((CATALOG / "commands" / name / "SKILL.md").is_file(), name)
@@ -87,7 +87,7 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
             config = catalog / "skills/config"
             config.mkdir(parents=True)
             (config / "acme-worktrees.yaml").write_text("current_trunk: main\n")
-            (config / "conversations.yaml").write_text((EXAMPLE / "conversations.example.yaml").read_text())
+            (config / "conversation-routing.yaml").write_text((EXAMPLE / "conversation-routing.example.yaml").read_text())
             (config / "progression.yaml").write_text((EXAMPLE / "progression.example.yaml").read_text())
             worklog = base / "worklog"
             issue = worklog / "issue-42"

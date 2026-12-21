@@ -24,7 +24,7 @@ class ConversationPlanValidationTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.project = Path(temporary.name)
-        config = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        config = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         config.parent.mkdir(parents=True)
         config.write_text("schema_version: 1\nhandoffs:\n"
                           "  plan_validation: {kind: local-script, "
@@ -71,7 +71,7 @@ class ConversationPlanValidationTest(unittest.TestCase):
                 self.assertEqual("inspect", run.call_args.args[0][1])
 
     def test_revision_preflight_validates_project_json(self) -> None:
-        config = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        config = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         config.write_text(config.read_text() +
                           "  plan_revision_preflight: {kind: local-script, "
                           "path: scripts/demo-plan-validation, protocol: 1}\n")
@@ -85,7 +85,7 @@ class ConversationPlanValidationTest(unittest.TestCase):
                           "--base-branch", "main"], run.call_args.args[0][1:])
 
     def test_content_preflight_checks_both_digests_and_project_response(self) -> None:
-        config = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        config = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         config.write_text(config.read_text() +
                           "  plan_content_preflight: {kind: local-script, "
                           "path: scripts/demo-plan-validation, protocol: 1}\n")
@@ -111,7 +111,7 @@ class ConversationPlanValidationTest(unittest.TestCase):
                 self.project, self.project, 42, HASH, json_digest))
 
     def test_content_preflight_invokes_configured_project_script(self) -> None:
-        config = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        config = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         config.write_text(config.read_text() +
                           "  plan_content_preflight: {kind: local-script, "
                           "path: scripts/demo-plan-validation, protocol: 1}\n")
@@ -208,7 +208,7 @@ class ConversationPlanValidationTest(unittest.TestCase):
             plan_validation_script(self.project, self.project)
 
     def test_plan_report_uses_local_script_without_ai(self) -> None:
-        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         index.write_text("schema_version: 1\nhandoffs:\n"
                          "  implementation_plan: {kind: local-script, "
                          "path: scripts/demo-plan-validation, protocol: 1}\n")
@@ -225,7 +225,7 @@ class ConversationPlanValidationTest(unittest.TestCase):
             self.assertEqual(100_000, len(report_plan(self.project, self.project, 42)["markdown"]))
 
     def test_plan_report_accepts_persisted_json_envelope_and_rejects_bad_digest(self) -> None:
-        index = self.project / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.project / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         index.write_text("schema_version: 1\nhandoffs:\n"
                          "  implementation_plan: {kind: local-script, "
                          "path: scripts/demo-plan-validation, protocol: 1}\n")

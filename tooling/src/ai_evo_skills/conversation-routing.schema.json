@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Core conversation routing contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "commands": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "issue_discussion",
+        "issue_supervision"
+      ],
+      "properties": {
+        "issue_discussion": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,127}$"
+        },
+        "issue_supervision": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,127}$"
+        },
+        "project_discussion": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,127}$"
+        }
+      }
+    },
+    "supervisor_control_script": {
+      "type": "string",
+      "pattern": "^scripts/[A-Za-z0-9_.-]+$"
+    },
+    "context_probe_script": {
+      "type": "string",
+      "pattern": "^scripts/[A-Za-z0-9_.-]+$"
+    },
+    "context_probe_protocol": {
+      "const": 1
+    },
+    "handoffs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workflow_actions": {
+          "$ref": "#/$defs/local_script"
+        },
+        "sync_base": {
+          "$ref": "#/$defs/local_script"
+        },
+        "recipe_journal_recovery": {
+          "$ref": "#/$defs/local_script"
+        },
+        "investigation_resolution": {
+          "$ref": "#/$defs/local_script"
+        },
+        "implementation_recovery": {
+          "$ref": "#/$defs/local_script"
+        },
+        "wip_adoption": {
+          "$ref": "#/$defs/local_script"
+        },
+        "plan_content_preflight": {
+          "$ref": "#/$defs/local_script"
+        },
+        "plan_validation": {
+          "$ref": "#/$defs/local_script"
+        },
+        "plan_revision_choices": {
+          "$ref": "#/$defs/local_script"
+        },
+        "plan_revision_preflight": {
+          "$ref": "#/$defs/local_script"
+        },
+        "plan_revision_base": {
+          "$ref": "#/$defs/local_script"
+        },
+        "plan_revision_apply": {
+          "$ref": "#/$defs/local_script"
+        },
+        "plan_revision": {
+          "$ref": "#/$defs/skill"
+        },
+        "issue_base_record": {
+          "$ref": "#/$defs/skill"
+        },
+        "issue_refinement": {
+          "$ref": "#/$defs/skill"
+        },
+        "implementation_recovery_recipe": {
+          "$ref": "#/$defs/skill"
+        },
+        "ordinary_resume_recipe": {
+          "$ref": "#/$defs/skill"
+        },
+        "issue_creation": {
+          "$ref": "#/$defs/recipe"
+        },
+        "implementation_plan": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/skill"
+            },
+            {
+              "$ref": "#/$defs/local_script"
+            }
+          ]
+        },
+        "next_step_oracle": {
+          "$ref": "#/$defs/json_policy"
+        },
+        "remote_effect_questions": {
+          "$ref": "#/$defs/json_template"
+        }
+      }
+    }
+  },
+  "dependentRequired": {
+    "context_probe_script": [
+      "context_probe_protocol"
+    ],
+    "context_probe_protocol": [
+      "context_probe_script"
+    ]
+  },
+  "$defs": {
+    "skill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "recipe",
+            "cmd"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,127}$"
+        }
+      }
+    },
+    "recipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "kind": {
+          "const": "recipe"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,127}$"
+        }
+      }
+    },
+    "local_script": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "path",
+        "protocol"
+      ],
+      "properties": {
+        "kind": {
+          "const": "local-script"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^scripts/[A-Za-z0-9_.-]+$"
+        },
+        "protocol": {
+          "const": 1
+        }
+      }
+    },
+    "json_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "path",
+        "protocol"
+      ],
+      "properties": {
+        "kind": {
+          "const": "json-policy"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^skills/config/[A-Za-z0-9_.-]+\\.json$"
+        },
+        "protocol": {
+          "const": 1
+        }
+      }
+    },
+    "json_template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "path",
+        "protocol"
+      ],
+      "properties": {
+        "kind": {
+          "const": "json-template"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protocol": {
+          "const": 1
+        }
+      }
+    }
+  }
+}

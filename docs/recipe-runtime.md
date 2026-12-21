@@ -19,6 +19,22 @@ the planner expands them when reached through `uses` but rejects their name as a
 `skills/catalog/recipes/_steps` follow the same nested-only boundary and are flattened into the resolved plan.
 Neither internal collection is published to native client skill directories.
 
+## Shared recipe entry
+
+`runtime recipe plan` creates a `RecipeEntry` for the selected project catalog.
+It checks that the public recipe exists and the requested AI adapter is enabled,
+then applies the existing input resolver and the recipe's catalog-owned input
+schema. Explicit inputs are checked before the resolver; the completed values
+are checked again before the planner expands steps. A failed check produces no
+plan. The object contains no project-specific field names or routing values.
+
+CLI, native Codex and Claude sessions invoke this planning command directly.
+The conversation host uses the same command through `execute_resolved_recipe`,
+including for a Discord pending recipe resolved by `ProjectRecipeBus`.
+Adapter transport, identity, draft state, human consent and remote-effect gates
+remain in their existing components. The same validated entry precedes the
+ordinary recipe journal and runtime for every adapter.
+
 ## Input resolvers
 
 A directly invocable recipe can declare an `input-resolver` for deterministic, project-owned recovery of

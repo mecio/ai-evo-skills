@@ -70,7 +70,7 @@ class ProgressionMappingTest(unittest.TestCase):
 
     def test_catalog_validate_requires_progression_for_conversations(self) -> None:
         self.mapping.unlink()
-        (self.mapping.parent / "conversations.yaml").write_text("schema_version: 1\n")
+        (self.mapping.parent / "conversation-routing.yaml").write_text("schema_version: 1\n")
         context = SimpleNamespace(repo=self.project, skills=self.project / ".ai-evo-prj/skills")
         with patch("ai_evo_skills.cli.load_context", return_value=(context, [])):
             with self.assertRaisesRegex(EvoError, "progression mapping is missing"):

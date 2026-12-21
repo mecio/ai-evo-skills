@@ -10,15 +10,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import yaml
 
 from .conversation_models import ConversationError
+from .conversation_routing import ConversationRouting
 from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_publisher import load_state
 from .worklog_paths import locate_issue_worklog
 from .activity import validate_coordinates
 from .conversation_identity import read_issue_assignees
-from .yaml_loading import load_strict_yaml
 
 
 def _git(root: Path, *args: str) -> str:
@@ -42,17 +41,10 @@ class ConversationContexts:
 
     def _script(self) -> Path:
         catalog = (self.project / ".ai-evo-prj").resolve(strict=True)
-        index = catalog / "skills" / "config" / "conversations.yaml"
-        try:
-            data = load_strict_yaml(index.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, yaml.YAMLError) as exc:
-            raise ConversationError("cannot read catalog conversation context index") from exc
-        if (not isinstance(data, dict) or type(data.get("context_probe_protocol")) is not int
-                or data["context_probe_protocol"] != 1
-                or not isinstance(data.get("context_probe_script"), str)
-                or not re.fullmatch(r"scripts/[A-Za-z0-9_.-]+", data["context_probe_script"])):
+        probe = ConversationRouting.from_project(self.project).context_probe()
+        if probe is None:
             raise ConversationError("catalog conversation context probe is not configured")
-        script = catalog / data["context_probe_script"]
+        script = catalog / probe[0]
         if (script.is_symlink() or not script.is_file() or not os.access(script, os.X_OK)
                 or not script.resolve(strict=True).is_relative_to(catalog)):
             raise ConversationError("catalog conversation context probe is unsafe")

@@ -185,7 +185,7 @@ class NativeHumanConfirmationTest(unittest.TestCase):
             config=root/'.ai-evo-prj/skills/config';config.mkdir(parents=True)
             (root/'.ai-evo-prj/setup.yaml').write_text('{}')
             (root/'.ai-evo-skills.yaml').write_text('targets: [{adapter: codex, enabled: true}, {adapter: claude, enabled: true}]')
-            (config/'conversations.yaml').write_text('handoffs: {wip_adoption: {kind: local-script, path: scripts/human-input, protocol: 1}}')
+            (config/'conversation-routing.yaml').write_text('schema_version: 1\nhandoffs: {wip_adoption: {kind: local-script, path: scripts/human-input, protocol: 1}}')
             (config/'progression.yaml').write_text('{}')
             with patch('ai_evo_skills.setup_sync.load_progression'):
                 results=_prerequisites(root)

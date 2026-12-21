@@ -118,7 +118,7 @@ class NativeRemoteConfirmationTest(unittest.TestCase):
 def install_template(root, malformed=False):
     catalog = root/'.ai-evo-prj'
     (catalog/'skills/config').mkdir(parents=True)
-    (catalog/'skills/config/conversations.yaml').write_text('handoffs:\n  remote_effect_questions: {kind: json-template, path: question.json, protocol: 1}\n')
+    (catalog/'skills/config/conversation-routing.yaml').write_text('schema_version: 1\nhandoffs:\n  remote_effect_questions: {kind: json-template, path: question.json, protocol: 1}\n')
     message = {'question':'Publish plan for #${issue}?', 'description':'Update managed section in ${repository}.',
                'scope':'Only this plan; no implementation.', 'approve_label':'Publish plan', 'decline_label':'Do not publish'}
     if malformed: message['question'] = '${model_supplied_consent}'

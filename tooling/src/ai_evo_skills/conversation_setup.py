@@ -23,6 +23,7 @@ from .conversation_model_routing import (ADAPTERS, ModelRouting,
                                          ensure_default as ensure_model_routing_default, routing_path)
 from .conversation_service import ConversationConfig
 from .conversation_oracle import load_policy as load_next_step_oracle_policy
+from .conversation_routing import ConversationRouting
 from .conversation_store import _private_directory, _read_json, _write_json
 from .discord_publisher import PublisherError, load_global_config, load_secrets
 from .service_supervisor import ConversationLifecycle
@@ -67,31 +68,21 @@ def _replace_primary(previous: list[str], value: str) -> list[str]:
 def _catalog_commands(project: Path) -> tuple[str, str, str]:
     """Resolve the catalog-owned conversation roles without developer input."""
     catalog = project / ".ai-evo-prj" / "skills"
-    index = catalog / "config" / "conversations.yaml"
     try:
         load_progression(project)
+        routing = ConversationRouting.from_project(project)
     except ConversationError as exc:
-        raise ConversationSetupError(str(exc)) from exc
-    try:
-        if index.is_symlink() or not index.is_file() or index.stat().st_size > 64 * 1024:
-            raise ConversationSetupError(
-                f"catalog conversation index is missing or unsafe: {index}; "
-                "ask the catalog maintainer to provide skills/config/conversations.yaml")
-        value = load_strict_yaml(index.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        raise ConversationSetupError(f"cannot read catalog conversation index: {index}: {exc}") from exc
-    required = {"schema_version", "commands", "supervisor_control_script"}
-    optional = {"context_probe_script", "context_probe_protocol", "handoffs"}
-    if (not isinstance(value, dict) or not required <= set(value)
-            or set(value) - required - optional
-            or ("context_probe_script" in value) != ("context_probe_protocol" in value)
-            or type(value["schema_version"]) is not int or value["schema_version"] != 1
-            or not isinstance(value["commands"], dict)
-            or not {"issue_discussion", "issue_supervision"} <= set(value["commands"])
-            or set(value["commands"]) - {"issue_discussion", "issue_supervision", "project_discussion"}):
-        raise ConversationSetupError(f"invalid catalog conversation index: {index}")
-    chat = value["commands"]["issue_discussion"]
-    supervisor = value["commands"]["issue_supervision"]
+        message = str(exc)
+        prefix = ("invalid catalog handoff mapping" if "at /handoffs" in message
+                  else "invalid catalog conversation index")
+        raise ConversationSetupError(f"{prefix}: {message}") from exc
+    value = routing.value
+    if ("commands" not in value or "supervisor_control_script" not in value
+            or "issue_discussion" not in value["commands"]
+            or "issue_supervision" not in value["commands"]):
+        raise ConversationSetupError("catalog conversation index needs issue discussion, supervision and control script")
+    chat = routing.command("issue_discussion")
+    supervisor = routing.command("issue_supervision")
     control = value["supervisor_control_script"]
     if (not all(isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9-]{2,127}", name)
                 for name in (chat, supervisor)) or chat == supervisor
@@ -104,8 +95,6 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
         if skill.is_symlink() or not skill.is_file():
             raise ConversationSetupError(f"catalog command for {role} is missing: {skill}")
     handoffs = value.get("handoffs", {})
-    if not isinstance(handoffs, dict) or set(handoffs) - {"implementation_plan", "plan_validation", "plan_revision", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply", "issue_base_record", "remote_effect_questions", "sync_base", "recipe_journal_recovery", "issue_refinement", "wip_adoption", "ordinary_resume_recipe", "plan_content_preflight", "next_step_oracle", "investigation_resolution", "implementation_recovery", "implementation_recovery_recipe", "workflow_actions"}:
-        raise ConversationSetupError(f"invalid catalog handoff mapping in {index}")
     for role, entry in handoffs.items():
         if role == 'next_step_oracle':
             try:
@@ -120,8 +109,7 @@ def _catalog_commands(project: Path) -> tuple[str, str, str]:
             except (ValueError, OSError) as exc:
                 raise ConversationSetupError(f'invalid remote-effect questions: {exc}') from exc
             continue
-        if role in {"investigation_resolution", "implementation_recovery", "workflow_actions", "sync_base", "recipe_journal_recovery", "wip_adoption", "plan_content_preflight", "plan_validation", "plan_revision_choices", "plan_revision_preflight", "plan_revision_base", "plan_revision_apply"} or (role == "implementation_plan" and
-                                         isinstance(entry, dict) and entry.get("kind") == "local-script"):
+        if entry["kind"] == "local-script":
             if (not isinstance(entry, dict) or set(entry) != {"kind", "path", "protocol"}
                     or entry.get("kind") != "local-script" or type(entry.get("protocol")) is not int
                     or entry["protocol"] != 1 or not isinstance(entry.get("path"), str)
@@ -340,8 +328,7 @@ def guided_setup(project: Path, root: Path, *, prompt: Prompt = input,
                      if key not in {"chat_command", "supervisor_command", "ai_adapter",
                                     "supervisor_control_script"} and value is not None}
                     if current_config else {})
-        index = load_strict_yaml((project / ".ai-evo-prj/skills/config/conversations.yaml").read_text())
-        project_chat = index["commands"].get("project_discussion")
+        project_chat = ConversationRouting.from_project(project).command("project_discussion", optional=True)
         if project_chat:
             optional["project_chat_command"] = project_chat
             optional["project_repository"] = _ask(prompt, "Project repository (owner/name)",

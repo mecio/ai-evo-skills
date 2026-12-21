@@ -24,7 +24,7 @@ def install(project, *, defer_setup=False):
     for source,destination in [('catalog','skills/catalog'),('scripts','scripts'),('config','skills/config'),('supervisors','skills/supervisors')]:
         for path in sorted((EXAMPLE/source).rglob('*')):
             if path.is_file() and '__pycache__' not in path.parts and path.suffix!='.pyc':mapping.append((path,target/destination/path.relative_to(EXAMPLE/source)))
-    for source,destination in [('conversations.example.yaml','skills/config/conversations.yaml'),('progression.example.yaml','skills/config/progression.yaml'),('acme-recipes.md','skills/acme-recipes.md'),('post-workflow-publishers.md','skills/post-workflow-publishers.md')]:mapping.append((EXAMPLE/source,target/destination))
+    for source,destination in [('conversation-routing.example.yaml','skills/config/conversation-routing.yaml'),('progression.example.yaml','skills/config/progression.yaml'),('acme-recipes.md','skills/acme-recipes.md'),('post-workflow-publishers.md','skills/post-workflow-publishers.md')]:mapping.append((EXAMPLE/source,target/destination))
     scaffolds={target/'skills/catalog/recipe-input-glossary.yaml':(CORE/'templates/project/recipe-input-glossary.tpl.yaml').read_bytes(),target/'skills/config/effort-profiles/acme-default.yaml':(CORE/'templates/skills/effort-profile.tpl.yaml').read_text().replace('<namespace>','acme').replace('<profile-name>','default').replace('description: "TODO: describe the resource and output policy."', 'description: Default resource-conscious profile for this project.').encode()}
     for source,dest in mapping:
         if dest.is_symlink() or not dest.resolve().is_relative_to(target):raise ValueError('unsafe destination: '+str(dest))

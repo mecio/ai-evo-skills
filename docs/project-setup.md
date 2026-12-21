@@ -37,7 +37,7 @@ A normal installation can use a separate specification repository:
     ├── custom/recipes/                     personal, Git-ignored compositions
     └── config/                            effort profiles and optional helper configuration
         ├── effort-profiles/
-        ├── conversations.yaml              catalog roles for issue conversations, when used
+        ├── conversation-routing.yaml              catalog roles for issue conversations, when used
         └── progression.yaml                station mapping for progressbar, when used
 ```
 
@@ -68,7 +68,7 @@ Create links to separate repositories before using the in-project mode if those 
 
 `workspace setup` checks the core link, initialized project configuration and developer work root. It creates a
 missing work directory and application ignore rule for an older initialized checkout. If
-`skills/config/conversations.yaml` exists, setup requires and validates `skills/config/progression.yaml`, including
+`skills/config/conversation-routing.yaml` exists, setup requires and validates `skills/config/progression.yaml`, including
 all mapped catalog recipes. It then reads `.ai-evo-prj/setup.yaml` and reconciles required, explicitly selected or
 detected local providers under `.ai-evo-work`. Selecting the Discord provider may prepare private directories and
 skeleton files; existing legacy connector and Claude session paths may be migrated. Setup does not install or

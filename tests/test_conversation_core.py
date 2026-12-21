@@ -53,7 +53,7 @@ class ConversationCoreTest(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock
         self.store.initialize_owner("discord")
-        index = self.root / ".ai-evo-prj/skills/config/conversations.yaml"
+        index = self.root / ".ai-evo-prj/skills/config/conversation-routing.yaml"
         index.parent.mkdir(parents=True)
         index.write_text("schema_version: 1\nhandoffs: {}\n")
         context = SimpleNamespace(project=self.root,
@@ -154,8 +154,9 @@ class ConversationCoreTest(unittest.TestCase):
         scripts = project / ".ai-evo-prj/scripts"
         config.mkdir(parents=True)
         scripts.mkdir(parents=True)
-        (config / "conversations.yaml").write_text(
-            "handoffs:\n  plan_revision_apply: {kind: local-script, path: scripts/plan-apply, protocol: 1}\n")
+        (config / "conversation-routing.yaml").write_text(
+            "schema_version: 1\nhandoffs:\n"
+            "  plan_revision_apply: {kind: local-script, path: scripts/plan-apply, protocol: 1}\n")
         script = scripts / "plan-apply"
         script.write_text("""#!/usr/bin/env python3
 import argparse, json
@@ -1480,7 +1481,7 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         from unittest.mock import Mock
         config = self.root / ".ai-evo-prj/skills/config"
         config.mkdir(parents=True)
-        (config / "conversations.yaml").write_text(
+        (config / "conversation-routing.yaml").write_text(
             "schema_version: 1\nhandoffs:\n"
             "  next_step_oracle: {kind: json-policy, path: skills/config/steps.json, protocol: 1}\n")
         (config / "steps.json").write_text(json.dumps({
@@ -2687,7 +2688,7 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         self.assertIn("`!switch-ai-catalog [codex|claude]`", help_text)
         self.assertNotIn("!new-issue", help_text)
         from ai_evo_skills.conversation_help import ISSUE_COMMAND_ORDER
-        self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "usage", "toolbar", "new-issue", "issue", "import-issue", "switch-ai", "switch-ai-core"},
+        self.assertEqual(set(COMMAND_HELP) - {"issues", "overview", "usage", "toolbar", "new-issue", "reconcile-issue", "issue", "import-issue", "switch-ai", "switch-ai-core"},
                          set(ISSUE_COMMAND_ORDER))
         for name in ISSUE_COMMAND_ORDER:
             self.assertEqual(1, len(re.findall(rf"`!{name}(?:`| )", help_text)))
@@ -2978,16 +2979,29 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
         approved = {**base, "stage": "creation-approval", "text_approved": True}
         step = {"schema_version": 1, "status": "creation-approval", "response": "Create remotely?",
                 "draft_context": approved, "approved_draft": None}
-        with self.assertRaisesRegex(ConversationError, "not explicitly approved"):
-            service._validate_step(step, {"context": review}, "sì")
-        service._validate_step(step, {"context": review}, "Approvo il testo della bozza")
+        from ai_evo_skills.issue_creation import _approval_token
+        binding = {"draft_id": "a" * 32, "repository": "owner/repo",
+                   "session_name": "issue-pending-321/attempt-01/00-design-attempt-01"}
+        digest = _approval_token({**binding, "context": review})
+        with self.assertRaisesRegex(ConversationError, "structured action"):
+            service._validate_step(step, {**binding,"context": review}, "sì")
+        with self.assertRaisesRegex(ConversationError, "structured action"):
+            service._validate_step(step, {**binding,"context": review}, "Approvo il testo della bozza")
+        with self.assertRaisesRegex(ConversationError, "stale"):
+            service._validate_step(step, {**binding,"context": review}, "/confirm-draft " + "0" * 64)
+        service._validate_step(step, {**binding,"context": review}, "/confirm-draft " + digest)
         ready = {"schema_version": 1, "status": "ready", "response": "Creating",
                  "draft_context": {**base, "stage": "ready", "text_approved": True},
                  "approved_draft": {"schema_version": 1, "title": "Fix parser", "body": "Details",
                                     "assignees": ["alice-gh"], "creation_authorized": True}}
-        with self.assertRaisesRegex(ConversationError, "not explicitly authorized"):
-            service._validate_step(ready, {"context": approved}, "sì")
-        service._validate_step(ready, {"context": approved}, "Autorizzo la creazione della issue")
+        with self.assertRaisesRegex(ConversationError, "structured action"):
+            service._validate_step(ready, {**binding,"context": approved}, "sì")
+        with self.assertRaisesRegex(ConversationError, "structured action"):
+            service._validate_step(ready, {**binding,"context": approved}, "Autorizzo la creazione della issue")
+        service._validate_step(ready, {**binding,"context": approved}, "/confirm-create " + digest)
+        with self.assertRaisesRegex(ConversationError,"stale"):
+            service._validate_step(ready, {**binding,"draft_id":"b"*32,"context":approved},
+                                   "/confirm-create " + digest)
 
     def test_implementation_plan_effect_is_scoped_and_requires_explicit_confirmation(self) -> None:
         (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({

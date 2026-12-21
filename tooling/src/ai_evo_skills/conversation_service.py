@@ -18,6 +18,7 @@ from .conversation_identity import IdentityDirectory, _unique_object, read_issue
 from .conversation_wip_adoption import wip_adoption
 from .human_confirmation import prepare_wip, question_text, resolve_wip
 from .conversation_models import ChannelRef, ConversationError, InboundMessage, OutboundMessage
+from .conversation_routing import ConversationRouting
 from .conversation_model_routing import ModelRouting
 from .conversation_router import (clear_work_request, explicit_opposition,
                                   explicit_remote_confirmation, explicit_remote_revocation,
@@ -461,9 +462,8 @@ class ConversationService:
         if selected is None:
             return None
         coordinator = Path(selected["coordinator_root"])
-        index = self.contexts.project / ".ai-evo-prj/skills/config/conversations.yaml"
-        if not index.exists() and not index.is_symlink():
-            return None  # Older catalogs may not have a conversation index.
+        if ConversationRouting.from_project(self.contexts.project, optional=True) is None:
+            return None
         try:
             return inspect_workflow_actions(self.contexts.project, coordinator, store.issue), coordinator
         except ConversationError as exc:
@@ -2224,8 +2224,7 @@ class ConversationService:
             if active is None and self.contexts is not None:
                 selected = self.contexts.bound_issue(binding.issue)
                 if selected is not None:
-                    index = self.contexts.project / ".ai-evo-prj/skills/config/conversations.yaml"
-                    if index.exists() or index.is_symlink():
+                    if ConversationRouting.from_project(self.contexts.project, optional=True) is not None:
                         try:
                             reconcile_workflow_actions(self.contexts.project,
                                 Path(selected["coordinator_root"]), binding.issue)

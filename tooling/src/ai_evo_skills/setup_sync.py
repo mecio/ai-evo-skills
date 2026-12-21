@@ -18,6 +18,7 @@ from .connector_paths import (_ensure_private_directory, discord_directory, ensu
 from .integration_sessions import migrate_claude_sessions
 from .worklog_paths import WorklogLayoutError, discover_issue_worklogs
 from .conversation_models import ConversationError
+from .conversation_routing import ConversationRouting
 from .conversation_progression import load_progression
 from .yaml_loading import load_strict_yaml
 
@@ -79,13 +80,15 @@ def _prerequisites(workspace: Path) -> list[SetupResult]:
                                    ".ai-evo/docs/project-setup.md#initialization-details"))
     else:
         results.append(SetupResult("project", "ready", "Project catalog and configuration are present"))
-    index = project / "skills/config/conversations.yaml"
-    if os.path.lexists(index):
+    try:
+        routing = ConversationRouting.from_catalog(project, optional=True)
+    except ConversationError as exc:
+        results.append(SetupResult("progression", "invalid", str(exc),
+                                   ".ai-evo/docs/conversation-channels.md#setup"))
+        routing = None
+    if routing is not None:
         progression = project / "skills/config/progression.yaml"
-        if index.is_symlink() or not index.is_file():
-            results.append(SetupResult("progression", "invalid", "Conversation index must be a regular project file",
-                                       ".ai-evo/docs/conversation-channels.md#setup"))
-        elif not os.path.lexists(progression):
+        if not os.path.lexists(progression):
             results.append(SetupResult("progression", "missing", "Define the project's station progression in skills/config/progression.yaml",
                                        ".ai-evo/docs/conversation-channels.md#catalog-skill-routing"))
         else:
@@ -128,10 +131,9 @@ def _prerequisites(workspace: Path) -> list[SetupResult]:
         actions.append("ignored .ai-evo-work in application .gitignore")
     results.append(SetupResult("work", "fixed" if actions else "ready",
                                "Developer work area is present and ignored", actions=actions))
-    if index.is_file() and (workspace / ".ai-evo/bin/ai-evo-skills").is_file():
+    if routing is not None and (workspace / ".ai-evo/bin/ai-evo-skills").is_file():
         try:
-            settings = load_strict_yaml(index.read_text())
-            if isinstance(settings, dict) and "wip_adoption" in settings.get("handoffs", {}):
+            if routing.handoff("wip_adoption", optional=True) is not None:
                 from .human_confirmation_setup import install
                 targets = load_strict_yaml(config.read_text()).get("targets", [])
                 adapters = sorted({target.get("adapter") for target in targets

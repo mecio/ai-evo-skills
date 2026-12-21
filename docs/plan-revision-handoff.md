@@ -24,7 +24,7 @@ Lo script di applicazione deve essere idempotente per gli stessi input: dopo una
 
 ## Verifica del contenuto prima dell'approvazione
 
-Un progetto può configurare l'handoff facoltativo `plan_content_preflight` in `.ai-evo-prj/skills/config/conversations.yaml`. Il core lo invoca prima di proporre l'approvazione in `!plan-info`, `!plan-progress` e `!approve-plan`, e prima di accettare un digest esplicito. Il protocollo 1 è:
+Un progetto può configurare l'handoff facoltativo `plan_content_preflight` in `.ai-evo-prj/skills/config/conversation-routing.yaml`. Il core lo invoca prima di proporre l'approvazione in `!plan-info`, `!plan-progress` e `!approve-plan`, e prima di accettare un digest esplicito. Il protocollo 1 è:
 
 ```text
 check --issue N --expected-sha256 MARKDOWN_SHA256 --plan-json-sha256 PLAN_JSON_SHA256

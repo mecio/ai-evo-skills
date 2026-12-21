@@ -5,8 +5,8 @@ from pathlib import Path
 from string import Template
 from jsonschema import Draft202012Validator
 from .conversation_models import ConversationError
+from .conversation_routing import ConversationRouting
 from .output_contract import strict_json
-from .yaml_loading import load_strict_yaml
 
 TEMPLATE_SCHEMA = strict_json(Path(__file__).with_name('remote-effect-questions.schema.json').read_text())
 SCHEMA = strict_json(Path(__file__).with_name('remote-effect-presentation.schema.json').read_text())
@@ -22,17 +22,12 @@ def validate(value):
 
 def from_catalog(workspace, request):
     catalog = Path(workspace)/'.ai-evo-prj'
-    index = catalog/'skills/config/conversations.yaml'
-    if not index.exists(): return None  # Older catalogs retain the core fallback.
-    if index.is_symlink(): raise ConversationError('unsafe conversation configuration')
-    config = load_strict_yaml(index.read_text())
-    if not isinstance(config,dict) or not isinstance(config.get('handoffs',{}),dict):
-        raise ConversationError('invalid conversation configuration')
-    entry = config.get('handoffs', {}).get('remote_effect_questions')
-    if entry is None: return None
-    if (not isinstance(entry, dict) or set(entry) != {'kind','path','protocol'}
-            or entry['kind'] != 'json-template' or type(entry['protocol']) is not int or entry['protocol'] != 1):
-        raise ConversationError('invalid remote-effect template mapping')
+    routing = ConversationRouting.from_project(Path(workspace), optional=True)
+    if routing is None:
+        return None
+    entry = routing.handoff('remote_effect_questions', optional=True)
+    if entry is None:
+        return None
     relative = Path(entry['path']) if isinstance(entry['path'],str) else Path('/')
     if relative.is_absolute() or '..' in relative.parts or relative.suffix != '.json':
         raise ConversationError('unsafe remote-effect template path')

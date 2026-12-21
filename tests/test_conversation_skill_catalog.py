@@ -32,6 +32,16 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         )
         return directory
 
+    def test_old_mapping_name_is_not_resolved(self) -> None:
+        self.add_skill("catalog/recipes", "demo-recipe-create-issue", "recipe")
+        config = self.skills / "config"
+        config.mkdir()
+        (config / "conversations.yaml").write_text(
+            "schema_version: 1\nhandoffs:\n"
+            "  issue_creation: {kind: recipe, name: demo-recipe-create-issue}\n")
+        with self.assertRaisesRegex(ConversationError, "legacy conversations.yaml is unsupported"):
+            project_handoff_skill(self.project, "issue_creation")
+
     def test_lists_project_entrypoints_and_filters_by_name(self) -> None:
         self.add_skill("catalog/recipes", "demo-recipe-resume-work", "recipe")
         self.add_skill("catalog/recipes", "demo-recipe-build-work", "recipe")
@@ -115,7 +125,7 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.add_skill("catalog/recipes", "demo-recipe-resume-work", "recipe")
         self.add_skill("catalog/recipes", "demo-recipe-report-plan", "recipe")
         self.add_skill("catalog/commands", "demo-cmd-check-work", "command")
-        index = self.skills / "config/conversations.yaml"
+        index = self.skills / "config/conversation-routing.yaml"
         index.parent.mkdir()
         index.write_text("schema_version: 1\nhandoffs:\n"
                          "  implementation_plan: {kind: recipe, name: demo-recipe-report-plan}\n")
@@ -226,7 +236,7 @@ class ConversationSkillCatalogTest(unittest.TestCase):
         self.assertEqual(4, len(agent.calls))
 
     def test_missing_handoff_mapping_fails_closed(self) -> None:
-        index = self.skills / "config/conversations.yaml"
+        index = self.skills / "config/conversation-routing.yaml"
         index.parent.mkdir()
         index.write_text("schema_version: 1\n")
         with self.assertRaisesRegex(ConversationError, "project handoff is not configured"):

@@ -4,7 +4,9 @@ The conversation service uses the same worklogs as recipes. Each managed Discord
 
 ## Setup
 
-The project needs `.ai-evo-work/` and a catalog-owned command index at `.ai-evo-prj/skills/config/conversations.yaml`. The source catalog provides `skills/config/conversations.yaml`:
+The project needs `.ai-evo-work/` and a catalog-owned command index at `.ai-evo-prj/skills/config/conversation-routing.yaml`. The source catalog provides `skills/config/conversation-routing.yaml`:
+The previous filename `conversations.yaml` is not read; rename that project file before starting conversation setup or the bridge.
+The core [`ConversationRouting`](../tooling/src/ai_evo_skills/conversation_routing.py) reader opens only this project-owned file, validates it against the schema, and resolves `commands`, `handoffs`, and the context probe. It does not write catalog values. Runtime readers use the same validated loader; setup additionally checks referenced skill files and executable scripts.
 
 ```yaml
 schema_version: 1
@@ -121,22 +123,22 @@ The password is requested in the terminal. `integrations/connectors/identities.j
 
 ## Catalog skill routing
 
-The bridge owns the public command names and the authorization checks. The application project owns the catalog skill names. The shared mapping is `.ai-evo-prj/skills/config/conversations.yaml`; setup copies the discussion and supervision roles into the private `.ai-evo-work/conversations/config.json`. The `implementation_plan` handoff is read from the project index when `!plan-info` runs, so changing that mapping does not require regenerating the private configuration. After changing a `commands` role, stop the bridge, run `work conversations setup --override --no-start`, and start it again so the private configuration receives the new name.
+The bridge owns the public command names and the authorization checks. The application project owns the catalog skill names. The shared mapping is `.ai-evo-prj/skills/config/conversation-routing.yaml`; setup copies the discussion and supervision roles into the private `.ai-evo-work/conversations/config.json`. The `implementation_plan` handoff is read from the project index when `!plan-info` runs, so changing that mapping does not require regenerating the private configuration. After changing a `commands` role, stop the bridge, run `work conversations setup --override --no-start`, and start it again so the private configuration receives the new name.
 
 | Bridge request | Catalog target | Where the target is configured |
 | --- | --- | --- |
-| Issue discussion and read-only questions | `commands.issue_discussion` | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!run`, `!resume`, `!rebase-branch`, and replies to supervisor questions | `commands.issue_supervision` | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!resume` project actions | Optional `handoffs.workflow_actions` local script (`protocol: 1`): `inspect`, `revalidate`, `reconcile`; the catalog verifies recovery evidence, and the core validates `conversation-workflow-actions.schema.json`, ownership, and the current fingerprint | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!plan-info` | `handoffs.implementation_plan`, with `kind: local-script` and a validated `path`, or a recipe/command `name` | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!plan-progress` | The same `handoffs.implementation_plan` local-script report, rendered as issue title, structured metadata and next action | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!revise-plan` choices | `handoffs.plan_revision_choices`, with `kind: local-script`, `path`, and `protocol: 1` | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!revise-plan` preflight | Optional `handoffs.plan_revision_preflight`, with `kind: local-script`, `path`, and `protocol: 1`; returns `ready` or a JSON clarification before the recipe starts | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!revise-plan` base preparation | Optional `handoffs.plan_revision_base`, with `kind: local-script`, `path`, and `protocol: 1`; verifies and records the selected base before offering plan confirmation | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!revise-plan` deterministic application | Optional `handoffs.plan_revision_apply`, with `kind: local-script`, `path`, and `protocol: 1`; applies verified local metadata and returns the script receipt, or delegates a workflow that still needs a recipe | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!revise-plan` confirmed revision | `handoffs.plan_revision`, with `kind: recipe` and a validated `name` | `.ai-evo-prj/skills/config/conversations.yaml` |
-| Discussion in the `issue-project` thread | Optional `commands.project_discussion` | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!new-issue` recipe | `handoffs.issue_creation` with `kind: recipe` and a validated `name`; the core preserves the pending draft across turns | `.ai-evo-prj/skills/config/conversations.yaml` |
+| Issue discussion and read-only questions | `commands.issue_discussion` | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!run`, `!resume`, `!rebase-branch`, and replies to supervisor questions | `commands.issue_supervision` | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!resume` project actions | Optional `handoffs.workflow_actions` local script (`protocol: 1`): `inspect`, `revalidate`, `reconcile`; the catalog verifies recovery evidence, and the core validates `conversation-workflow-actions.schema.json`, ownership, and the current fingerprint | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!plan-info` | `handoffs.implementation_plan`, with `kind: local-script` and a validated `path`, or a recipe/command `name` | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!plan-progress` | The same `handoffs.implementation_plan` local-script report, rendered as issue title, structured metadata and next action | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!revise-plan` choices | `handoffs.plan_revision_choices`, with `kind: local-script`, `path`, and `protocol: 1` | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!revise-plan` preflight | Optional `handoffs.plan_revision_preflight`, with `kind: local-script`, `path`, and `protocol: 1`; returns `ready` or a JSON clarification before the recipe starts | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!revise-plan` base preparation | Optional `handoffs.plan_revision_base`, with `kind: local-script`, `path`, and `protocol: 1`; verifies and records the selected base before offering plan confirmation | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!revise-plan` deterministic application | Optional `handoffs.plan_revision_apply`, with `kind: local-script`, `path`, and `protocol: 1`; applies verified local metadata and returns the script receipt, or delegates a workflow that still needs a recipe | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!revise-plan` confirmed revision | `handoffs.plan_revision`, with `kind: recipe` and a validated `name` | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| Discussion in the `issue-project` thread | Optional `commands.project_discussion` | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
+| `!new-issue` recipe | `handoffs.issue_creation` with `kind: recipe` and a validated `name`; the core preserves the pending draft across turns | `.ai-evo-prj/skills/config/conversation-routing.yaml` |
 | `!<catalog-skill-name>` in an issue thread | Exact command or recipe name supplied by the developer | Catalog entry name; no alias mapping |
 
 `workflow_actions` is a project-owned local script. `inspect --issue N` returns a
@@ -185,7 +187,7 @@ CLI commands include `/status`, `/progress`, `/progressbar`, `/plan-info`, `/rev
 
 `!skill` explains the available listing forms. `!skill recipe` lists project recipe entrypoints from the shared catalog and custom recipes; `!skill cmd` lists shared catalog commands. Add one name fragment, such as `!skill recipe resume`, to filter case-insensitively. Internal recipe steps and iterations are omitted. These listing commands do not execute skills.
 
-In an issue thread, `!plan-info` (or `/plan-info` in the conversation CLI) invokes the `implementation_plan` handoff configured in `.ai-evo-prj/skills/config/conversations.yaml` with the thread's issue number. The project skill decides the report content. The command uses the same Assignee, ownership and context checks as other catalog skill invocations. When the project configures `handoffs.plan_validation: {kind: local-script, path: scripts/<name>, protocol: 1}`, `/approve-plan <sha256>` validates the current canonical plan through a deterministic local helper. The bridge reads the current issue, attempt and digest, passes the authenticated developer identity as `actor`, verifies the receipt, then asks for a separate `/run <profile>` to continue. `!approve-plan` is the Discord form. This validation is a workflow and audit gate, not a cryptographic attestation against processes with worklog write access. `/approve <reference>` remains limited to remote effects.
+In an issue thread, `!plan-info` (or `/plan-info` in the conversation CLI) invokes the `implementation_plan` handoff configured in `.ai-evo-prj/skills/config/conversation-routing.yaml` with the thread's issue number. The project skill decides the report content. The command uses the same Assignee, ownership and context checks as other catalog skill invocations. When the project configures `handoffs.plan_validation: {kind: local-script, path: scripts/<name>, protocol: 1}`, `/approve-plan <sha256>` validates the current canonical plan through a deterministic local helper. The bridge reads the current issue, attempt and digest, passes the authenticated developer identity as `actor`, verifies the receipt, then asks for a separate `/run <profile>` to continue. `!approve-plan` is the Discord form. This validation is a workflow and audit gate, not a cryptographic attestation against processes with worklog write access. `/approve <reference>` remains limited to remote effects.
 For a ready local plan, `!plan-info` also offers the next supported Discord action: `!revise-plan` for incomplete metadata, `!approve-plan` for a complete plan awaiting approval, or `!run` after approval. **Approve plan** opens the current approval view in blue; **Confirm approval** is green because it records consent for the exact displayed digest. Once phase 04 has started, it offers `!resume` only for a verified stopped assignment; active or completed implementation has no next-action button. A successful `!revise-plan confirm` offers approval, and an approval receipt offers `!run` and `!plan-info`.
 For a supervisor handoff that names supported bridge navigation, a project catalog output may include `next_actions` with one to three supported identifiers (plan_info, revise_plan, run_menu, status, sync_base, resume, investigate_error). The bridge validates the identifiers and renders command buttons without treating the handoff as an approval. `next_actions` is separate from `decision_request`; the two cannot be combined. For an existing `plan-settings-required` pause, `!status` offers `Piano` and `Completa piano` to the owning Assignee even if the historical supervisor output predates this field.
 The core includes generic JSON response fragments for `next_actions`, `decision_request`, and `clarification_request` in the AI execution handoff only when the selected catalog command's output schema permits those fields. The project catalog supplies the workflow rule and current evidence; it does not duplicate the bridge response templates.
@@ -354,7 +356,7 @@ include private CLI output.
 `!help` lists these commands; append `--help` to one for its syntax and details.
 
 Catalogs may add the optional `commands.project_discussion` role to
-`skills/config/conversations.yaml` (schema version 1). The command must enforce
+`skills/config/conversation-routing.yaml` (schema version 1). The command must enforce
 `workspace: read-only`, `network: disabled`, no capabilities, and structured JSON output.
 Inputs are `repository`, `developer_id`, `developer_message`, `conversation_context`;
 the runner supplies `response_language`. No `issue` input is passed. Output requires
@@ -516,7 +518,7 @@ from the thread, never from an extra issue argument. External terminal callers u
 .ai-evo/bin/ai-evo-skills work conversations cli --issue 123 --text '/refine'
 ```
 
-The project declares the role in `.ai-evo-prj/skills/config/conversations.yaml`:
+The project declares the role in `.ai-evo-prj/skills/config/conversation-routing.yaml`:
 
 ```yaml
 handoffs:
@@ -714,7 +716,7 @@ approved `/resume`.
 
 ### Catalog wording for remote confirmations
 
-Catalogs may map `handoffs.remote_effect_questions` in `skills/config/conversations.yaml` to `{kind: json-template, path: skills/templates/remote-effect-questions.tpl.json, protocol: 1}`. The core validates the template against `remote-effect-questions.schema.json`; catalogs own operation names, explanations, scope and explicit approval/refusal labels in `it` and `en`. Only `${issue}`, `${attempt}`, `${effect}`, `${target}`, `${repository}` substitutions from the gate are allowed. Configured invalid templates fail closed; catalogs without this optional mapping keep the legacy presentation.
+Catalogs may map `handoffs.remote_effect_questions` in `skills/config/conversation-routing.yaml` to `{kind: json-template, path: skills/templates/remote-effect-questions.tpl.json, protocol: 1}`. The core validates the template against `remote-effect-questions.schema.json`; catalogs own operation names, explanations, scope and explicit approval/refusal labels in `it` and `en`. Only `${issue}`, `${attempt}`, `${effect}`, `${target}`, `${repository}` substitutions from the gate are allowed. Configured invalid templates fail closed; catalogs without this optional mapping keep the legacy presentation.
 
 `remote_effect_presentation` freezes the rendered bilingual messages and template SHA-256 with each explicit request. Mandatory target/version/reference/expiry details are appended by the core. Changing the template cannot silently change an existing question. The native tool can enrich older pending records without changing their scope, reference or expiry. Recipe and command input/output schemas are unchanged.
 
@@ -789,3 +791,26 @@ the project resolver verifies the receipt and source artifact before accepting
 the same worklog session. A repeated tool call for the same pause returns the
 recorded answer without asking again. Do not supply an answer through tool arguments or open
 `--new-attempt`. If Discord owns the issue, answer in its thread instead.
+
+When issue creation has an `inflight` journal, the core retains the approved
+draft and pending recipe session. `!reconcile-issue` in the project thread
+reenters the mapped recipe's `create` phase. The catalog reads GitHub and
+returns a registered question for each matching candidate. The core presents
+that question in the active adapter, accepts the same actor's answer, and
+resumes the same phase. An unresolved outcome remains paused; the creation
+POST is never repeated. Candidate matching rules stay in the catalog.
+If the recipe returns a validated `partial` result after GitHub creation,
+the core presents its issue number, URL and reason in the same Discord thread.
+The draft stays pending; `!reconcile-issue` reenters the same recipe session
+to finish local promotion without another POST.
+
+For a managed issue-creation dialogue, the core presents two separate actions:
+`confirm-draft` at `draft-review`, then `confirm-create` at
+`creation-approval`. Each carries a token derived from the SHA-256 digest of
+the exact title, body, and Assignee list together with the draft identity,
+repository, and pending session. The core checks the current stage, token,
+actor, adapter, and repository before accepting the next recipe 00 dialogue
+turn. Free-form approval phrases cannot advance either gate. A changed draft
+invalidates both old actions. Discord renders buttons. For a direct recipe 00
+run, the catalog presents two separate digest-bound questions through the
+active CLI, Codex, or Claude adapter before the creation command can POST.

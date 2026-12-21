@@ -27,6 +27,7 @@ from .autopilot import (
     set_enabled as set_autopilot_enabled, set_pending_decision, status as autopilot_status,
 )
 from .yaml_loading import load_strict_yaml
+from .conversation_routing import ConversationRouting
 from .catalog_description import render_description
 from .recipe_output import load_contract, bind_contract
 from .catalog_model_routing import (CatalogModelRoutingError, command_choice,
@@ -1315,12 +1316,12 @@ def cmd_validate(_: argparse.Namespace) -> None:
     context, errors = load_context()
     if errors:
         raise EvoError("validation failed:\n" + "\n".join(f"- {error}" for error in errors))
-    if (os.path.lexists(context.skills / "config/conversations.yaml")
-            or os.path.lexists(context.skills / "config/progression.yaml")):
-        try:
+    try:
+        routing = ConversationRouting.from_project(context.repo, optional=True)
+        if routing is not None or os.path.lexists(context.skills / "config/progression.yaml"):
             load_progression(context.repo)
-        except ConversationError as exc:
-            raise EvoError(f"validation failed:\n- {exc}") from exc
+    except ConversationError as exc:
+        raise EvoError(f"validation failed:\n- {exc}") from exc
     print(f"Valid: {len(context.registry)} skills, {len(context.profiles)} effort profiles, {len(context.config['targets'])} targets.")
 
 
@@ -3251,6 +3252,35 @@ def resolve_recipe_inputs(context: Context, root: Skill, explicit: dict[str, str
     return supplied
 
 
+@dataclass(frozen=True)
+class RecipeEntry:
+    """Validated entry to the selected project's ordinary recipe planner.
+
+    CLI, native AI sessions and conversation runners all reach this object
+    through ``runtime recipe plan``. Adapter transport and human gates remain
+    outside it; input resolution and schema validation stay project-owned.
+    """
+
+    context: Context
+    skill: Skill
+    adapter: str
+    inputs: dict[str, str]
+
+    @classmethod
+    def prepare(cls, context: Context, name: str, adapter: str,
+                input_tokens: list[str]) -> RecipeEntry:
+        if diagnostic := recipe_name_error(name, context.config["namespace"]):
+            raise EvoError(diagnostic)
+        skill = context.registry.get(name)
+        if not skill or skill.kind != "recipe" or skill.internal:
+            raise EvoError(f"unknown recipe {name}")
+        if adapter not in {target["adapter"] for target in context.config["targets"] if target["enabled"]}:
+            raise EvoError(f"adapter {adapter} is not enabled for this project")
+        inputs = resolve_recipe_inputs(context, skill, explicit_inputs(skill.inputs, input_tokens),
+                                       adapter=adapter)
+        return cls(context, skill, adapter, inputs)
+
+
 def cmd_recipe_plan(args: argparse.Namespace) -> None:
     # A supervisor may run on the core AI while coordinating catalog work on
     # another AI. The bridge injects this only into the supervisor subprocess.
@@ -3259,15 +3289,8 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
         if catalog_adapter not in {"codex", "claude"}:
             raise EvoError("invalid conversation catalog adapter")
         args.adapter = catalog_adapter
-    context = validated_context()
-    if diagnostic := recipe_name_error(args.name, context.config["namespace"]):
-        raise EvoError(diagnostic)
-    root = context.registry.get(args.name)
-    if not root or root.kind != "recipe" or root.internal:
-        raise EvoError(f"unknown recipe {args.name}")
-    if args.adapter not in {target["adapter"] for target in context.config["targets"] if target["enabled"]}:
-        raise EvoError(f"adapter {args.adapter} is not enabled for this project")
-    initial = resolve_recipe_inputs(context, root, explicit_inputs(root.inputs, args.input), adapter=args.adapter)
+    entry = RecipeEntry.prepare(validated_context(), args.name, args.adapter, args.input)
+    context, root, initial = entry.context, entry.skill, entry.inputs
     plan: list[dict[str, Any]] = []
     progress_weights: dict[str, int] = {}
     deep_steps: dict[str, str] = {}

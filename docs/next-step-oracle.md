@@ -5,7 +5,7 @@ and adapter presentation. The project catalog owns the rules. No project command
 or recipe name is embedded in the core.
 
 A catalog opts in through the handoffs.next_step_oracle entry in
-.ai-evo-prj/skills/config/conversations.yaml:
+.ai-evo-prj/skills/config/conversation-routing.yaml:
 
 ~~~yaml
 handoffs:

@@ -1,4 +1,4 @@
-# Copy to .ai-evo-prj/skills/config/conversations.yaml after installing the
+# Copy to .ai-evo-prj/skills/config/conversation-routing.yaml after installing the
 # Acme catalog and scripts. Adjust the trunk in acme-worktrees.yaml first.
 schema_version: 1
 commands:

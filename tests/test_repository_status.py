@@ -101,7 +101,7 @@ class RepositoryStatusTest(unittest.TestCase):
         self.initialize()
         from progression_fixture import write_progression
         write_progression(self.root)
-        index = self.root/'.ai-evo-prj/skills/config/conversations.yaml'
+        index = self.root/'.ai-evo-prj/skills/config/conversation-routing.yaml'
         index.write_text('schema_version: 1\n')
         codex = self.root/'.codex'; codex.mkdir(exist_ok=True)
         (codex/'config.toml').write_text('[mcp_servers.ai-evo-human-input]\ncommand="other"\nargs=[]\n')

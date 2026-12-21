@@ -9,10 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator, ValidationError
-import yaml
 
 from .conversation_models import ConversationError
-from .yaml_loading import load_strict_yaml
+from .conversation_routing import ConversationRouting
 
 
 @lru_cache(maxsize=1)
@@ -58,24 +57,12 @@ def validate_transition_proposal(value: Any, route: dict[str, Any],
 
 def load_policy(project: Path) -> dict[str, Any] | None:
     """Resolve an optional project mapping; reject a malformed configured policy."""
-    index = project / '.ai-evo-prj/skills/config/conversations.yaml'
-    if not index.is_file():
+    routing = ConversationRouting.from_project(project, optional=True)
+    if routing is None:
         return None
-    if index.is_symlink() or index.stat().st_size > 64 * 1024:
-        raise ConversationError('invalid project conversation mapping for next-step oracle')
-    try:
-        mapping = load_strict_yaml(index.read_text(encoding='utf-8'))
-    except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
-        raise ConversationError('cannot read project conversation mapping for next-step oracle') from exc
-    handoffs = mapping.get('handoffs') if isinstance(mapping, dict) else None
-    entry = handoffs.get('next_step_oracle') if isinstance(handoffs, dict) else None
+    entry = routing.handoff('next_step_oracle', optional=True)
     if entry is None:
         return None
-    if (not isinstance(entry, dict) or set(entry) != {'kind', 'path', 'protocol'}
-            or entry['kind'] != 'json-policy' or type(entry['protocol']) is not int
-            or entry['protocol'] != 1 or not isinstance(entry['path'], str)
-            or not re.fullmatch(r'skills/config/[A-Za-z0-9_.-]+\.json', entry['path'])):
-        raise ConversationError('invalid next-step oracle mapping')
     path = project / '.ai-evo-prj' / entry['path']
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
         raise ConversationError('missing or unsafe next-step oracle policy')

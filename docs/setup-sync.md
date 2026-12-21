@@ -8,7 +8,7 @@ providers. It does not replace project initialization or skill publication.
 | Area | Required before setup can report ready | How it is prepared |
 |---|---|---|
 | `.ai-evo` core | A link to a core checkout with `bin/ai-evo-skills`; the Python environment installed | Link the checkout, then run `core install`. The installer prints the remaining steps. |
-| `.ai-evo-prj` project | `workspace init` configuration and `setup.yaml`; if `skills/config/conversations.yaml` exists, a valid `skills/config/progression.yaml` mapping to existing catalog recipes | Run `workspace init --namespace ... --adapter ...`; author the catalog and copy or adapt the [progression example](../examples/acme/progression.example.yaml) for issue conversations. |
+| `.ai-evo-prj` project | `workspace init` configuration and `setup.yaml`; if `skills/config/conversation-routing.yaml` exists, a valid `skills/config/progression.yaml` mapping to existing catalog recipes | Run `workspace init --namespace ... --adapter ...`; author the catalog and copy or adapt the [progression example](../examples/acme/progression.example.yaml) for issue conversations. |
 | `.ai-evo-work` developer work | An existing directory or valid link, ignored by the application repository | Core-checkout `workspace init` creates a linked private directory beside the core by default; the in-project mode creates a local directory. Both add ignore rules. `workspace setup` repairs missing local work structure on older initialized checkouts. |
 
 The [first-skill guide](first-skill.md#install-and-initialize) gives the initial command sequence.
