@@ -28,7 +28,7 @@ It reads the catalog index without prompting for internal command or script name
 ai-evo-skills work conversations setup --no-start
 ```
 
-Later, `work conversations start --adapter discord` runs the same first-run setup automatically if configuration is missing; with complete configuration it starts without prompts. Keep `setup` for explicit changes: `setup --override --no-start` lets you change the AI adapter and optionally your Discord identity while preserving other mapped developers. Stop the bridge before overriding its configuration. The publisher remains a separate process: start it with `work discord start`. To configure optional parent-channel issue creation or follow-up storage, edit the private configuration using the contract below.
+Later, `work conversations start --adapter discord` runs the same first-run setup automatically if configuration is missing; with complete configuration it starts without prompts. Keep `setup` for explicit changes: `setup --override --no-start` lets you change the AI adapter and optionally your Discord identity while preserving other mapped developers. Stop the bridge before overriding its configuration. The publisher remains a separate process: start it with `work discord start`. Parent-channel issue creation requires the project recipe mapping. Follow-up storage can be configured in the private file described below. Old creation command fields are accepted for configuration compatibility but do not execute issue creation.
 
 Setup creates `.ai-evo-work/conversations/config.json`, `.ai-evo-work/integrations/connectors/claude/model-routing.json`, `.ai-evo-work/integrations/connectors/codex/model-routing.json`, `.ai-evo-work/integrations/connectors/github/config.json` and `.ai-evo-work/integrations/connectors/discord/accounts.json` with private directories (`0700`) and files (`0600`). An existing `conversations/identities.json` is split into the provider files. Older top-level `discord/` and `connectors/` directories move into `integrations/connectors/` while the bridge is stopped. Before startup setup also makes existing conversation directories and regular files private, including per-issue language, cursor, and transcript files. Symlinks remain invalid; a failed permission repair is reported. The chat command must enforce `workspace: read-only` and `network: disabled`, have no remote capabilities, and return a JSON object matching its output schema. The conversation runner adds `response_language` (`en` or `it`) and `output_adapter` (`discord` or `cli`) to the resolved handoff after catalog planning. User-facing fields such as `response` and `reason` follow the language and use follow-up actions available in the receiving channel. English is the default language.
 
@@ -136,7 +136,7 @@ The bridge owns the public command names and the authorization checks. The appli
 | `!revise-plan` deterministic application | Optional `handoffs.plan_revision_apply`, with `kind: local-script`, `path`, and `protocol: 1`; applies verified local metadata and returns the script receipt, or delegates a workflow that still needs a recipe | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!revise-plan` confirmed revision | `handoffs.plan_revision`, with `kind: recipe` and a validated `name` | `.ai-evo-prj/skills/config/conversations.yaml` |
 | Discussion in the `issue-project` thread | Optional `commands.project_discussion` | `.ai-evo-prj/skills/config/conversations.yaml` |
-| `!new-issue` design and creation steps | `creation_step_command` and `creation_command` | Private `.ai-evo-work/conversations/config.json` |
+| `!new-issue` recipe | `handoffs.issue_creation` with `kind: recipe` and a validated `name`; the core preserves the pending draft across turns | `.ai-evo-prj/skills/config/conversations.yaml` |
 | `!<catalog-skill-name>` in an issue thread | Exact command or recipe name supplied by the developer | Catalog entry name; no alias mapping |
 
 `workflow_actions` is a project-owned local script. `inspect --issue N` returns a
@@ -246,7 +246,7 @@ ai-evo-skills work conversations stop --adapter discord
 ai-evo-skills work conversations restart --adapter discord
 ```
 
-`run` stays in the foreground; `start` launches a separate process. `restart` stops that process and starts it with the existing configuration. If issue turns require recovery after stopping, it reports them without starting the bridge. The bridge receives issue dialogue only in managed publisher threads. In the parent channel or `issue-project` thread, `!new-issue` starts issue design for a mapped developer with `can_create_issue`. The developer selects a checkout with `!context <id>` before the first design turn; the choice belongs to that draft and is promoted to the issue after verified creation. The core stores a draft per actor and channel, verifies text approval, and requests remote creation authorization in a later turn. If the remote call has an uncertain outcome, creation stops for manual reconciliation. On connection, the bridge rereads REST messages from its local cursor. On first startup it sets the parent channel cursor without replaying older history. Bot messages, webhooks, DMs, archived threads, and attachments do not start AI turns. Long replies are split into parts with delivery markers; the Discord client disables mentions.
+`run` stays in the foreground; `start` launches a separate process. `restart` stops that process and starts it with the existing configuration. If issue turns require recovery after stopping, it reports them without starting the bridge. The bridge receives issue dialogue only in managed publisher threads. In the parent channel or `issue-project` thread, `!new-issue` starts the project-mapped issue creation recipe for a mapped developer with `can_create_issue`. The developer selects a checkout with `!context <id>` before the first design turn; the choice belongs to that draft and is promoted to the issue after verified creation. The core stores a draft per actor and channel, verifies text approval, and requests remote creation authorization in a later turn. If the remote call has an uncertain outcome, creation stops for manual reconciliation. On connection, the bridge rereads REST messages from its local cursor. On first startup it sets the parent channel cursor without replaying older history. Bot messages, webhooks, DMs, archived threads, and attachments do not start AI turns. Long replies are split into parts with delivery markers; the Discord client disables mentions.
 
 `restart` returns `busy` without signaling the bridge while an issue turn is active. Retry after the turn finishes.
 
@@ -318,10 +318,16 @@ An active supervisor assignment alone does not establish a live AI process.
 Command and catalog-skill `--help` also work without a
 checkout; workflow commands and direct skill execution require a numbered issue.
 AI project discussion is read-only and offline; action proposals never start a supervisor.
-In the Discord `issue-project` thread, `!new-issue` starts the separate creation
-dialogue when creation is configured for the project repository and the mapped developer
-has `can_create_issue`. The developer selects a draft checkout with `!context <id>`,
-approves the proposed title and description, and separately authorizes the GitHub write.
+In the Discord `issue-project` thread, `!new-issue` resolves the project-owned
+`handoffs.issue_creation` recipe when the mapped developer has `can_create_issue`.
+The Discord adapter retains the draft and asks for its checkout with
+`!context <id>` when missing. It then sends typed inputs and the stable
+pending session to the core recipe bus. The bus resolves the project mapping
+and invokes the ordinary recipe planner/runtime for each dialogue turn. It validates the structured
+reply, requires explicit approval of the unchanged title, body and Assignee, and
+requires a separate authorization for the GitHub write. The create phase invokes
+the same recipe and pending session with the exact approved draft. An uncertain
+remote outcome remains stopped for reconciliation; the core never creates twice.
 This also works when the publisher parent is a Forum or media channel, where users
 cannot send a message directly to the parent.
 
