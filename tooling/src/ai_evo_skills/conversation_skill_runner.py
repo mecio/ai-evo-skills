@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -227,10 +228,22 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     timeout = float(request.get("timeout", 900))
     extra = request.get("inputs", {})
-    if (not isinstance(extra, dict) or set(extra) - {"expected_sha256", "context", "execution_mode", "workspace_mode", "base_branch", "developer_instructions"}
-            or any(not isinstance(value, str) for value in extra.values())):
+    pending = request.get("pending", False)
+    if type(pending) is not bool:
+        raise RuntimeError("invalid pending recipe flag")
+    if pending:
+        if (kind != "recipe" or issue != 0 or request.get("draft_id") is None
+                or not isinstance(request["draft_id"], str)
+                or not re.fullmatch(r"[0-9a-f]{32}", request["draft_id"])):
+            raise RuntimeError("invalid pending recipe binding")
+        allowed = set(extra) if isinstance(extra, dict) and len(extra) <= 32 else set()
+    else:
+        allowed = {"expected_sha256", "context", "execution_mode", "workspace_mode", "base_branch", "developer_instructions"}
+    if (not isinstance(extra, dict) or set(extra) - allowed
+            or any(not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key)
+                   or not isinstance(value, str) or len(value) > 262144 for key, value in extra.items())):
         raise RuntimeError("invalid project skill inputs")
-    inputs = {"issue": str(issue), **extra}
+    inputs = dict(extra) if pending else {"issue": str(issue), **extra}
     if kind == "cmd":
         arguments = ("runtime", "command", "plan", name, "--adapter", adapter,
                      "--conversation-origin", "--inputs-json-stdin")
@@ -247,7 +260,7 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
         try:
             output = execute_resolved_recipe(name, adapter, inputs, directory, timeout)
         except RuntimeError as exc:
-            if "unknown input issue" not in str(exc):
+            if pending or "unknown input issue" not in str(exc):
                 raise
             output = execute_resolved_recipe(name, adapter, {}, directory, timeout)
     else:

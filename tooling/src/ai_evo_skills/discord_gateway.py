@@ -92,7 +92,7 @@ class DiscordGatewayBridge:
         self.creation = (IssueCreationService(worklog_root, service.identities_path,
                                               service.config, service.agent,
                                               getattr(service, "contexts", None))
-                         if getattr(getattr(service, "config", None), "creation_step_command", None)
+                         if getattr(getattr(service, "config", None), "project_repository", None)
                          else None)
         repository = getattr(getattr(service, "config", None), "project_repository", None)
         self.issue_import = (ProjectIssueImportService(worklog_root, repository,
@@ -288,7 +288,7 @@ class DiscordGatewayBridge:
                 creation_responses = (
                     self.creation.handle(message)
                     if self.creation is not None
-                    and self.service.config.creation_repository == self.service.config.project_repository
+                    and self.creation.handles_project_repository()
                     and not message.text.startswith(("/switch-ai-core", "/switch-ai-catalog", "/switch-ai"))
                     else [])
                 try:

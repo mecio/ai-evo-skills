@@ -339,10 +339,14 @@ class CatalogAgentRunner:
                      artifacts: Path, *, project_root: Path,
                      inputs: dict[str, str] | None = None,
                      on_start: Callable[[int, int], None] | None = None,
-                     on_finish: Callable[[int], None] | None = None) -> CommandResult:
-        """Run a named catalog entrypoint with the bound issue as its only input."""
+                     on_finish: Callable[[int], None] | None = None,
+                     pending_draft_id: str | None = None) -> CommandResult:
+        """Run a named catalog entrypoint with a verified issue or pending draft."""
+        pending = pending_draft_id is not None
         if (not turn_id or not name or kind not in {"cmd", "recipe"}
-                or type(issue) is not int or issue < 1 or adapter not in {"codex", "claude"}):
+                or type(issue) is not int or (issue < 1 and not (pending and kind == "recipe" and issue == 0))
+                or pending and not re.fullmatch(r"[0-9a-f]{32}", pending_draft_id)
+                or adapter not in {"codex", "claude"}):
             raise ConversationError("invalid project skill invocation")
         execution_root = project_root.resolve(strict=True)
         original = subprocess.run(("git", "-C", str(self.project_root), "rev-parse", "--path-format=absolute",
@@ -356,8 +360,10 @@ class CatalogAgentRunner:
         environment["AI_EVO_CONVERSATION_REQUIRED"] = "1"
         environment.pop("AI_EVO_CONVERSATION_DRAFT_ID", None)
         environment.pop("AI_EVO_CATALOG_ADAPTER", None)
+        if pending:
+            environment["AI_EVO_CONVERSATION_DRAFT_ID"] = pending_draft_id
         request = {"name": name, "kind": kind, "issue": issue, "adapter": adapter,
-                   "inputs": inputs or {},
+                   "inputs": inputs or {}, "pending": pending, "draft_id": pending_draft_id,
                    "artifacts": str(artifacts), "timeout": self.timeout}
         artifacts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self._lock:

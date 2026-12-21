@@ -2950,10 +2950,15 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
                 "attempt-01", "pr_create", "owner/repo:pr/head/fix/base/main",
                 "c" * 64, now=NOW + timedelta(minutes=5))["request_id"])
 
-    def test_creation_requires_distinct_text_and_remote_approval_and_never_replays_write(self) -> None:
-        directory = self.root / "conversations"
-        directory.mkdir(mode=0o700)
-        identities = directory / "identities.json"
+    def test_creation_requires_recipe_mapping_and_distinct_human_approvals(self) -> None:
+        config = ConversationConfig("chat", "supervise", "codex", creation_step_command="design-step",
+                                    creation_command="create-issue", creation_repository="owner/repo",
+                                    project_chat_command="project-chat", project_repository="owner/repo")
+        class LegacyAgent:
+            def run(self, *args, **kwargs):
+                raise AssertionError("legacy creation commands must never execute")
+        (self.root / "conversations").mkdir(mode=0o700)
+        identities = self.root / "identities.json"
         identities.write_text(json.dumps({"schema_version": 1, "identities": [{
             "developer_id": "alice", "display_name": "Alice", "github_login": "alice-gh",
             "git_emails": [], "git_names": [], "external_accounts": [
@@ -2961,67 +2966,28 @@ print(json.dumps({'issue': a.issue, 'status': 'applied', 'receipt': receipt}))
             "role": "developer", "enabled": True, "can_create_issue": True,
             "repository_allowlist": ["owner/repo"]}]}))
         identities.chmod(0o600)
-        config = ConversationConfig("chat", "supervise", "codex", creation_step_command="design-step",
-                                    creation_command="create-issue", creation_repository="owner/repo",
-                                    project_chat_command="project-chat", project_repository="owner/repo",
-                                    project_thread_id="12345678901234567")
+        service = IssueCreationService(self.root, identities, config, LegacyAgent())
+        channel = ChannelRef("discord", "12345678901234567", "guild", "12345678901234567")
+        message = InboundMessage(channel, "1", "user-1", "/new-issue", "2026-11-30T12:00:00Z")
+        self.assertIn("not configured", service.handle(message)[0].text)
+        self.assertEqual([], service.handle(InboundMessage(
+            channel, "2", "user-1", "ordinary discussion", "2026-11-30T12:00:00Z")))
         base = {"schema_version": 1, "facts": [], "title": "Fix parser", "body": "Details",
                 "assignees": ["alice-gh"]}
-        class FakeAgent:
-            def __init__(self):
-                self.steps = [
-                    {"schema_version": 1, "status": "draft-review", "response": "Approve text?",
-                     "draft_context": {**base, "stage": "draft-review", "text_approved": False},
-                     "approved_draft": None},
-                    {"schema_version": 1, "status": "creation-approval", "response": "Create remotely?",
-                     "draft_context": {**base, "stage": "creation-approval", "text_approved": True},
-                     "approved_draft": None},
-                    {"schema_version": 1, "status": "ready", "response": "Creating",
-                     "draft_context": {**base, "stage": "ready", "text_approved": True},
-                     "approved_draft": {"schema_version": 1, "title": "Fix parser", "body": "Details",
-                                        "assignees": ["alice-gh"], "creation_authorized": True}},
-                ]
-                self.writes = 0
-                self.adapters = []
-            def run(self, _turn, command, _adapter, inputs, _artifacts, *, read_only=False):
-                self.adapters.append(_adapter)
-                if command == "design-step":
-                    self.assert_read_only(read_only)
-                    return self.steps.pop(0)
-                self.writes += 1
-                self.assert_read_only(not read_only)
-                self.draft = json.loads(inputs["issue_draft"])
-                return {"schema_version": 1, "number": 51,
-                        "url": "https://github.com/owner/repo/issues/51",
-                        "title": "Fix parser", "body": "Details"}
-            @staticmethod
-            def assert_read_only(value):
-                if not value:
-                    raise AssertionError("wrong command policy")
-        fake = FakeAgent()
-        service = IssueCreationService(self.root, identities, config, fake)
-        channel = ChannelRef("discord", "12345678901234567", "guild", "12345678901234567")
-        from ai_evo_skills.conversation_store import set_project_ai_selection
-        set_project_ai_selection(self.root, "claude", kind="catalog")
-        def message(number, content):
-            return InboundMessage(channel, str(number), "user-1", content, "2026-11-30T12:00:00Z")
-        with patch.object(service.agent, "run", side_effect=AssertionError("Help must not invoke AI")):
-            self.assertIn("!new-issue", service.handle(message(0, "/new-issue --help"))[0].text)
-        self.assertIn("Approve", service.handle(message(1, "/new-issue fix parser"))[0].text)
-        proposed_approval = fake.steps[0]
+        review = {**base, "stage": "draft-review", "text_approved": False}
+        approved = {**base, "stage": "creation-approval", "text_approved": True}
+        step = {"schema_version": 1, "status": "creation-approval", "response": "Create remotely?",
+                "draft_context": approved, "approved_draft": None}
         with self.assertRaisesRegex(ConversationError, "not explicitly approved"):
-            service.handle(message(2, "sì"))
-        fake.steps.insert(0, proposed_approval)
-        self.assertIn("Create", service.handle(message(2, "Approvo il testo della bozza"))[0].text)
-        self.assertIn("issues/51", service.handle(message(3, "Autorizzo la creazione della issue"))[0].text)
-        self.assertEqual(1, fake.writes)
-        self.assertEqual(["claude"] * 5, fake.adapters)
-        unknown = InboundMessage(channel, "4", "unknown", "/new-issue", "2026-11-30T12:00:00Z")
-        self.assertIn("not authorized", service.handle(unknown)[0].text)
-        self.assertEqual([], service.handle(InboundMessage(
-            channel, "5", "unknown", "messaggio ordinario", "2026-11-30T12:00:00Z")))
-        self.assertIn("issues/51", service.handle(message(3, "Autorizzo la creazione della issue"))[0].text)
-        self.assertEqual(1, fake.writes)
+            service._validate_step(step, {"context": review}, "sì")
+        service._validate_step(step, {"context": review}, "Approvo il testo della bozza")
+        ready = {"schema_version": 1, "status": "ready", "response": "Creating",
+                 "draft_context": {**base, "stage": "ready", "text_approved": True},
+                 "approved_draft": {"schema_version": 1, "title": "Fix parser", "body": "Details",
+                                    "assignees": ["alice-gh"], "creation_authorized": True}}
+        with self.assertRaisesRegex(ConversationError, "not explicitly authorized"):
+            service._validate_step(ready, {"context": approved}, "sì")
+        service._validate_step(ready, {"context": approved}, "Autorizzo la creazione della issue")
 
     def test_implementation_plan_effect_is_scoped_and_requires_explicit_confirmation(self) -> None:
         (self.root / "issue-42" / "issue-metadata.json").write_text(json.dumps({

@@ -86,7 +86,8 @@ class AgentPort(Protocol):
     def invoke_skill(self, turn_id: str, name: str, kind: str, issue: int, adapter: str,
                      artifacts: Path, *, project_root: Path,
                      inputs: dict[str, str] | None = None,
-                     on_start: Any = None, on_finish: Any = None) -> Any: ...
+                     on_start: Any = None, on_finish: Any = None,
+                     pending_draft_id: str | None = None) -> Any: ...
 
 
 @dataclass(frozen=True)

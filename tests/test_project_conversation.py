@@ -484,7 +484,7 @@ class ProjectConversationTest(unittest.TestCase):
         self.contexts.candidates.assert_not_called()
         self.agent.run.assert_not_called()
 
-    def test_discord_project_help_describes_creation_preview_and_import(self):
+    def test_discord_project_help_omits_unmapped_creation_and_describes_import(self):
         from dataclasses import replace
         from ai_evo_skills.discord_channel import discord_command_text
 
@@ -500,14 +500,13 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIn("!issues [tag ...] — Filter assigned issues", help_text)
         self.assertIn("!switch-ai-core [codex|claude] — Switch conversation and supervisor AI", help_text)
         self.assertIn("switch conversation and supervisor AI", send(6, "!switch-ai-core --help"))
-        self.assertIn("!new-issue — Start guided issue creation", help_text)
-        self.assertIn("draft approval and publication authorization", help_text)
+        self.assertNotIn("!new-issue —", help_text)
         self.assertIn("!issue <number> — Show GitHub issue details", help_text)
         self.assertIn("!import-issue <number> — Import an existing issue", help_text)
         self.assertIn("!import-issue <number>", send(4, "!import-issue --help"))
         send(2, "!language it")
         italian = send(3, "!help")
-        self.assertIn("!new-issue — Avvia la creazione guidata", italian)
+        self.assertNotIn("!new-issue —", italian)
         self.assertIn("!issue <numero> — Mostra i dettagli", italian)
         self.assertIn("!import-issue <numero> — Importa una issue", italian)
         self.assertIn("!issues [tag ...] — Filtra le issue", italian)
@@ -831,10 +830,7 @@ class ProjectConversationTest(unittest.TestCase):
         from ai_evo_skills.discord_gateway import DiscordGatewayBridge
         from ai_evo_skills.conversation_models import OutboundMessage
 
-        self.service.config = replace(self.service.config, project_thread_id="123",
-                                      creation_step_command="design-step",
-                                      creation_command="create-issue",
-                                      creation_repository="acme/repo")
+        self.service.config = replace(self.service.config, project_thread_id="123")
         rest, sink = Mock(), Mock()
         rest.get_thread.return_value = {"parent_id": "456", "archived": False, "locked": False}
         bridge = DiscordGatewayBridge(self.root, "456", "789", rest, self.service)
@@ -851,6 +847,7 @@ class ProjectConversationTest(unittest.TestCase):
             return []
 
         bridge.creation = Mock()
+        bridge.creation.handles_project_repository.return_value = True
         bridge.creation.handle.side_effect = creation_reply
         bridge.issue_import = Mock()
         bridge.issue_import.handle.side_effect = lambda message: (

@@ -13,6 +13,7 @@ import uuid
 from .conversation_models import ConversationError
 from .conversation_identity import IdentityDirectory
 from .conversation_router import parse_command
+from .conversation_skill_catalog import project_handoff_skill
 from .conversation_store import (IssueConversationStore, _private_directory, _read_json, _write_json,
                                  project_ai_selection, set_project_ai_selection)
 from .conversation_activity_status import _small_object
@@ -37,6 +38,17 @@ class ProjectConversationStore(IssueConversationStore):
         _private_directory(self.project_dir)
         self.state_dir = self.project_dir / "conversations"
         self.lock_path = self.lock_dir / "issue-project.lock"
+
+
+def _issue_creation_recipe_available(service) -> bool:
+    project = getattr(getattr(service, "agent", None), "project_root", None)
+    if not isinstance(project, Path):
+        return False
+    try:
+        kind, _ = project_handoff_skill(project, "issue_creation")
+    except ConversationError:
+        return False
+    return kind == "recipe"
 
 
 def _assigned_issues_request(text: str) -> bool:
@@ -341,7 +353,7 @@ def handle_project(service, binding, message):
                 "!context", "!skill recipe", "!skill cmd", "!status", "!help",
                 "!language it", "!language en",
             )
-            if config.creation_step_command and config.creation_repository == config.project_repository:
+            if _issue_creation_recipe_available(service):
                 commands += ("!new-issue",)
             actions = tuple({"label": command, "command": command} for command in commands)
             response = ("Scegli un comando. Per cercare o importare una issue specifica, scrivi "
@@ -366,11 +378,12 @@ def handle_project(service, binding, message):
                             f"- {prefix}help — Mostra questo elenco.")
                 if binding.adapter == "discord":
                     response += ("\n- !toolbar — Mostra i comandi come pulsanti."
-                                 "\n- !new-issue — Avvia la creazione guidata; richiede approvazione "
-                                 "della bozza e autorizzazione alla pubblicazione."
                                  "\n- !issue <numero> — Mostra i dettagli di una issue GitHub senza importarla."
                                  "\n- !import-issue <numero> — Importa una issue esistente e crea o "
                                  "recupera il suo thread Discord.")
+                    if _issue_creation_recipe_available(service):
+                        response += ("\n- !new-issue — Avvia la recipe di creazione; richiede "
+                                     "approvazione della bozza e autorizzazione alla pubblicazione.")
             else:
                 response = (f"issue-project · {config.project_repository}\n"
                             f"- {prefix}issues [tag ...] — Filter assigned issues by title and milestone.\n"
@@ -386,11 +399,12 @@ def handle_project(service, binding, message):
                             f"- {prefix}help — Show this list.")
                 if binding.adapter == "discord":
                     response += ("\n- !toolbar — Show commands as buttons."
-                                 "\n- !new-issue — Start guided issue creation; draft approval "
-                                 "and publication authorization are required."
                                  "\n- !issue <number> — Show GitHub issue details without importing it."
                                  "\n- !import-issue <number> — Import an existing issue and create or "
                                  "recover its Discord thread.")
+                    if _issue_creation_recipe_available(service):
+                        response += ("\n- !new-issue — Start the issue-creation recipe; "
+                                     "draft approval and publication authorization are required.")
         elif text == "/skill" or text.startswith("/skill "):
             command = parse_command(text)
             reply = service._list_skills(message, command.argument)
