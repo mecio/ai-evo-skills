@@ -354,7 +354,7 @@ def handle_project(service, binding, message):
                 "!language it", "!language en",
             )
             if _issue_creation_recipe_available(service):
-                commands += ("!new-issue",)
+                commands += ("!new-issue", "!reconcile-issue")
             actions = tuple({"label": command, "command": command} for command in commands)
             response = ("Scegli un comando. Per cercare o importare una issue specifica, scrivi "
                         "`!issue <numero>` o `!import-issue <numero>` nel thread."
@@ -384,6 +384,7 @@ def handle_project(service, binding, message):
                     if _issue_creation_recipe_available(service):
                         response += ("\n- !new-issue — Avvia la recipe di creazione; richiede "
                                      "approvazione della bozza e autorizzazione alla pubblicazione.")
+                        response += "\n- !reconcile-issue — Rilegge journal e GitHub dopo una creazione incerta, senza ripetere il POST."
             else:
                 response = (f"issue-project · {config.project_repository}\n"
                             f"- {prefix}issues [tag ...] — Filter assigned issues by title and milestone.\n"
@@ -405,6 +406,7 @@ def handle_project(service, binding, message):
                     if _issue_creation_recipe_available(service):
                         response += ("\n- !new-issue — Start the issue-creation recipe; "
                                      "draft approval and publication authorization are required.")
+                        response += "\n- !reconcile-issue — Recheck the journal and GitHub after uncertain creation, without another POST."
         elif text == "/skill" or text.startswith("/skill "):
             command = parse_command(text)
             reply = service._list_skills(message, command.argument)

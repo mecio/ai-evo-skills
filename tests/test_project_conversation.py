@@ -573,6 +573,35 @@ class ProjectConversationTest(unittest.TestCase):
         self.assertIsNone(_decision_interaction_raw(
             interaction, parent_id='456', bot_user_id='999', project_thread_id='123'))
 
+    def test_digest_bound_creation_buttons_route_in_parent_and_project_only(self):
+        from ai_evo_skills.discord_channel import DiscordConversationSink,discord_command_text
+        from ai_evo_skills.discord_gateway import _decision_interaction_raw
+        from ai_evo_skills.conversation_models import OutboundMessage
+        digest='a'*64
+        client=Mock();client.find_message.return_value=None;client.send_message.return_value='500'
+        for stage,style in (('draft',1),('create',3)):
+            command=f'!confirm-{stage} {digest}'
+            self.assertLessEqual(len('ai-evo:command:'+command),100)
+            reply=OutboundMessage(ChannelRef('discord','456'),'input_request',
+                'Confirm exact draft',f'creation-{stage}',f'creation-{stage}',
+                actions=({'label':'Confirm','command':command,'style':style},))
+            DiscordConversationSink(client).send(reply)
+            button=client.send_message.call_args.kwargs['components'][0]['components'][0]
+            self.assertEqual(style,button['style'])
+            self.assertEqual('/'+command[1:],discord_command_text(command))
+            for channel_id,parent in (('456',None),('123','456')):
+                interaction=SimpleNamespace(data={'custom_id':'ai-evo:command:'+command},
+                    message=SimpleNamespace(author=SimpleNamespace(id=999)),
+                    channel=SimpleNamespace(id=channel_id,parent_id=parent),
+                    guild=SimpleNamespace(id=789),id=600,
+                    user=SimpleNamespace(id=111,bot=False),
+                    created_at=SimpleNamespace(isoformat=lambda:'2026-12-21T12:00:00+00:00'))
+                self.assertEqual(command,_decision_interaction_raw(interaction,
+                    parent_id='456',bot_user_id='999',project_thread_id='123')['content'])
+            interaction.channel.id='124'
+            self.assertIsNone(_decision_interaction_raw(interaction,
+                parent_id='456',bot_user_id='999',project_thread_id='123'))
+
     def test_project_toolbar_buttons_route_only_in_project_thread_and_replay(self):
         from dataclasses import replace
         from unittest.mock import AsyncMock

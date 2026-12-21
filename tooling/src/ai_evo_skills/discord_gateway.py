@@ -48,11 +48,19 @@ def _decision_interaction_raw(interaction: Any, *, parent_id: str,
     channel = getattr(interaction, "channel", None)
     if (bot_user_id is None or source is None or channel is None
             or str(getattr(getattr(source, "author", None), "id", "")) != bot_user_id
-            or str(getattr(channel, "parent_id", "")) != parent_id):
+            or (str(getattr(channel, "parent_id", "")) != parent_id
+                and str(getattr(channel, "id", "")) != parent_id)):
         return None
     command = custom_id[len("ai-evo:command:"):]
+    creation_command = bool(re.fullmatch(r"!(?:reconcile-issue|confirm-(?:draft|create) [0-9a-f]{64})", command))
+    creation_channel = str(channel.id) in {parent_id, project_thread_id}
+    if creation_command and not creation_channel:
+        return None
+    if str(channel.id)==parent_id and not (creation_command or re.fullmatch(
+            r"!confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}",command)):
+        return None
     if not (re.fullmatch(
-            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|switch-ai(?:-core|-catalog)? (?:codex|claude)|(?:approve|revoke) [0-9a-f]{24}|approve-plan [0-9a-f]{64}|confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}|confirm-wip [0-9a-f]{32} (?:yes|no)|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
+            r"!(?:(?:choose|clarify) [0-9a-f]{16} [a-z][a-z0-9_-]{0,31}|discuss-choice [0-9a-f]{16}|reconcile-issue|confirm-(?:draft|create) [0-9a-f]{64}|switch-ai(?:-core|-catalog)? (?:codex|claude)|(?:approve|revoke) [0-9a-f]{24}|approve-plan [0-9a-f]{64}|confirm-catalog [0-9a-f]{32} [a-z][a-z0-9_-]{0,31}|confirm-wip [0-9a-f]{32} (?:yes|no)|run supervised-(?:local|branch-only|draft-prs)|revise-plan(?: (?:confirm|choices (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,3}|(?:pick|confirm-pick) [0-9a-f]{16} (?:context|execution_mode|workspace_mode|base_branch) [1-9][0-9]{0,4} [0-9a-f]{12}))?)",
             command) or (command in PROJECT_TOOLBAR_COMMANDS or PROJECT_IMPORT_ACTION.fullmatch(command)) and str(channel.id) == project_thread_id
             or (command in ISSUE_TOOLBAR_COMMANDS or command in ISSUE_TOOLBAR_NAVIGATION
                 or re.fullmatch(r"!resolve-error [0-9a-f]{24} (?:preview|yes|no)", command)
