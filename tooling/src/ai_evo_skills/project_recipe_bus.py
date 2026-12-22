@@ -39,12 +39,14 @@ class ProjectRecipeBus:
 
     def execute_pending(self, route: PendingRecipeRoute, *, draft_id: str,
                         turn_id: str, adapter: str, inputs: dict[str, str],
-                        artifacts: Path) -> dict[str, Any]:
+                        artifacts: Path,
+                        post_step_guard: dict[str, Any] | None = None) -> dict[str, Any]:
         if self.mapped_recipe(route.role, route.execution_root) != route.recipe:
             raise ConversationError("selected checkout has a different project recipe")
         result = self.agent.invoke_skill(turn_id, route.recipe, "recipe", 0, adapter,
                                          artifacts, project_root=route.execution_root,
-                                         inputs=inputs, pending_draft_id=draft_id)
+                                         inputs=inputs, pending_draft_id=draft_id,
+                                         post_step_guard=post_step_guard)
         envelope = result.value if hasattr(result, "value") else result
         if (not isinstance(envelope, dict) or envelope.get("kind") != "recipe"
                 or envelope.get("name") != route.recipe):

@@ -35,6 +35,46 @@ Adapter transport, identity, draft state, human consent and remote-effect gates
 remain in their existing components. The same validated entry precedes the
 ordinary recipe journal and runtime for every adapter.
 
+For a pending issue-creation dialogue, the host supplies a bound step guard
+with the prior draft, session and exact adapter action. The conversation
+runner resolves the catalog's `dialogue` area to its single step and applies
+the core's state, digest and confirmation checks immediately after that
+step's schema-valid output. A rejected turn cannot execute the recipe's
+closure step. After closure and final output validation succeed, the host
+persists the new pending state and presents the next action. Both confirmation
+turns and the subsequent creation phase retain the original pending session;
+the guard does not replace the catalog's input/output contracts or effect gates.
+
+## Declared macro areas
+
+A catalog recipe may declare `flow.areas` and `flow.transitions` in its
+`recipe.yaml`. Areas group the recipe's existing root step IDs; every root
+step must belong to exactly one area. Transitions name the allowed moves
+between areas. For example:
+
+```yaml
+flow:
+  areas:
+    entry: [verify_context]
+    analysis: [analyze]
+    closure: [report]
+  transitions:
+    - { from: entry, to: analysis }
+    - { from: analysis, to: closure }
+```
+
+Each recipe declares only the areas it uses; the ACME issue creation example
+uses analysis, creation and closure. `RecipeCoordinator` in the core validates this mapping during catalog
+validation and planning, carries it in the runtime plan, and checks each
+boundary against the ordered result journal before returning a ready step.
+Only steps whose conditions are true count as visited. Nested and iterative
+steps inherit the area of their root recipe step. A missing edge stops the
+recipe before the next command runs. Recipes without `flow` keep the existing
+runtime behavior. The coordinator does not execute commands or replace step
+conditions, input/output schemas, human consent, remote-effect gates, or the
+separate oracle between recipes. The project owns the area mapping; the core
+contains no project-specific recipe names.
+
 ## Input resolvers
 
 A directly invocable recipe can declare an `input-resolver` for deterministic, project-owned recovery of

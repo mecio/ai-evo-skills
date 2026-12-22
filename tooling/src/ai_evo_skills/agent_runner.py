@@ -340,7 +340,8 @@ class CatalogAgentRunner:
                      inputs: dict[str, str] | None = None,
                      on_start: Callable[[int, int], None] | None = None,
                      on_finish: Callable[[int], None] | None = None,
-                     pending_draft_id: str | None = None) -> CommandResult:
+                     pending_draft_id: str | None = None,
+                     post_step_guard: dict[str, Any] | None = None) -> CommandResult:
         """Run a named catalog entrypoint with a verified issue or pending draft."""
         pending = pending_draft_id is not None
         if (not turn_id or not name or kind not in {"cmd", "recipe"}
@@ -364,7 +365,8 @@ class CatalogAgentRunner:
             environment["AI_EVO_CONVERSATION_DRAFT_ID"] = pending_draft_id
         request = {"name": name, "kind": kind, "issue": issue, "adapter": adapter,
                    "inputs": inputs or {}, "pending": pending, "draft_id": pending_draft_id,
-                   "artifacts": str(artifacts), "timeout": self.timeout}
+                   "artifacts": str(artifacts), "timeout": self.timeout,
+                   "post_step_guard": post_step_guard}
         artifacts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self._lock:
             if turn_id in self._running:

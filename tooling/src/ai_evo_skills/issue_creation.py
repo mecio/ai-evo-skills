@@ -63,7 +63,8 @@ class IssueCreationService:
 
     def _recipe_turn(self, route: PendingRecipeRoute, phase: str, current: dict[str, Any],
                      draft_id: str, ai_adapter: str, artifacts: Path,
-                     turn_id: str, **extra: str) -> dict[str, Any]:
+                     turn_id: str, *, post_step_guard: dict[str, Any] | None = None,
+                     **extra: str) -> dict[str, Any]:
         inputs = {"conversation_phase": phase, "command_executor": ai_adapter,
                   "problem_description": current["problem_description"],
                   "worklog_session_name": current["session_name"],
@@ -71,7 +72,8 @@ class IssueCreationService:
                                                        "conversation_draft_id": draft_id}, ensure_ascii=False),
                   "conversation_draft_id": draft_id, **extra}
         return self.bus.execute_pending(route, draft_id=draft_id, turn_id=turn_id,
-                                        adapter=ai_adapter, inputs=inputs, artifacts=artifacts)
+                                        adapter=ai_adapter, inputs=inputs, artifacts=artifacts,
+                                        post_step_guard=post_step_guard)
 
     def _reply(self, message: InboundMessage, text: str,
                actions: tuple[dict[str, Any], ...] = ()) -> OutboundMessage:
@@ -182,7 +184,8 @@ class IssueCreationService:
         _write_json(path,current)
         return [self._reply(message,response,actions)]
 
-    def _validate_context(self, value: Any, stage: str) -> None:
+    @staticmethod
+    def _validate_context(value: Any, stage: str) -> None:
         if (not isinstance(value, dict)
                 or set(value) != {"schema_version", "stage", "facts", "title", "body",
                                      "assignees", "text_approved"}
@@ -204,7 +207,8 @@ class IssueCreationService:
         if value["text_approved"] != (stage in {"creation-approval", "ready"}):
             raise ConversationError("invalid issue draft approval stage")
 
-    def _validate_step(self, result: Any, prior: dict[str, Any], message: str) -> None:
+    @staticmethod
+    def _validate_step(result: Any, prior: dict[str, Any], message: str) -> None:
         if (not isinstance(result, dict)
                 or set(result) != {"schema_version", "status", "response", "draft_context", "approved_draft"}
                 or result["schema_version"] != 1 or result["status"] not in _STAGES
@@ -212,7 +216,7 @@ class IssueCreationService:
             raise ConversationError("invalid issue design step output")
         stage = result["status"]
         context = result["draft_context"]
-        self._validate_context(context, stage)
+        IssueCreationService._validate_context(context, stage)
         if stage != "ready" and result["approved_draft"] is not None:
             raise ConversationError("issue creation was proposed too early")
         previous = prior.get("context") or {}
@@ -421,6 +425,13 @@ class IssueCreationService:
                 raise ConversationError("legacy issue draft needs reconciliation before recipe execution")
             value = self._recipe_turn(route, "dialogue", current, draft_id, ai_adapter,
                                       artifacts, turn_id,
+                                      post_step_guard={
+                                          "kind": "issue-creation-dialogue", "area": "dialogue",
+                                          "prior": {"context": current["context"],
+                                                    "draft_id": draft_id,
+                                                    "repository": repository,
+                                                    "session_name": current["session_name"]},
+                                          "message": message.text},
                                       developer_message=message.text,
                                       draft_context=inputs["draft_context"])
             self._validate_step(value, current, message.text)

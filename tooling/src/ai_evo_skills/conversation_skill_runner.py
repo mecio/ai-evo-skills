@@ -137,7 +137,8 @@ def _record_analysis_transition(transition: dict[str, Any], timeout: float) -> s
 
 
 def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
-                            directory: Path, timeout: float, *, recovery=None, verify_recovery=None) -> str:
+                            directory: Path, timeout: float, *, recovery=None, verify_recovery=None,
+                            post_step_guard: dict[str, Any] | None = None) -> str:
     """Advance a selected recipe in the host process, outside an AI tool sandbox."""
     arguments = ("runtime", "recipe", "plan", name, "--adapter", adapter,
                  "--conversation-origin")
@@ -149,6 +150,31 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
         validate_recipe_snapshot(plan)
         if plan.get('recipe') != name:
             raise RuntimeError('preserved recipe plan names another recipe')
+    guard_step = None
+    if post_step_guard is not None:
+        if (not isinstance(post_step_guard, dict)
+                or set(post_step_guard) != {'kind', 'area', 'prior', 'message'}
+                or post_step_guard['kind'] != 'issue-creation-dialogue'
+                or post_step_guard['area'] != 'dialogue'
+                or not isinstance(post_step_guard['prior'], dict)
+                or set(post_step_guard['prior']) != {
+                    'context', 'draft_id', 'repository', 'session_name'}
+                or post_step_guard['prior']['context'] is not None
+                and not isinstance(post_step_guard['prior']['context'], dict)
+                or not isinstance(post_step_guard['prior']['draft_id'], str)
+                or not re.fullmatch(r'[0-9a-f]{32}', post_step_guard['prior']['draft_id'])
+                or not all(isinstance(post_step_guard['prior'][key], str)
+                           and post_step_guard['prior'][key]
+                           for key in ('repository', 'session_name'))
+                or not isinstance(post_step_guard['message'], str)
+                or not post_step_guard['message']):
+            raise RuntimeError('invalid pending dialogue guard')
+        area_steps = plan.get('flow', {}).get('areas', {}).get(post_step_guard['area'])
+        if not isinstance(area_steps, list) or len(area_steps) != 1:
+            raise RuntimeError('pending dialogue guard requires one mapped recipe step')
+        guard_step = area_steps[0]
+        if not any(step['id'] == guard_step for step in plan['execution']['steps']):
+            raise RuntimeError('pending dialogue guard step is absent from the recipe plan')
     _write_json(directory / "plan.json", plan)
     results: list[dict[str, Any]] = []
     if recovery is not None:
@@ -180,6 +206,9 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
         transition = json.loads(_call(("runtime", "recipe", "advance"),
                                       supplied={"plan": plan, "results": results}))
         if transition["status"] == "complete":
+            if guard_step is not None and not any(entry['step'] == guard_step and
+                    entry['status'] == 'succeeded' for entry in results):
+                raise RuntimeError('pending dialogue guard was not applied')
             _write_json(directory / "complete.json", transition)
             if transition.get('resolution') is not None:
                 _write_json(directory / 'resolution.json', transition['resolution'])
@@ -201,6 +230,13 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
                 result = (_record_worklog_transition(transition, timeout)
                           if save_command is not None and step.get("uses") == save_command
                           else _execute_step(step, directory, index, timeout))
+                if step['id'] == guard_step:
+                    from .issue_creation import IssueCreationService
+                    try:
+                        IssueCreationService._validate_step(
+                            json.loads(result), post_step_guard['prior'], post_step_guard['message'])
+                    except (ValueError, KeyError, TypeError) as exc:
+                        raise RuntimeError('pending dialogue gate rejected step output: ' + str(exc)) from exc
             except RuntimeError:
                 step_directory = directory / f'step-{index:03d}'
                 diagnostic = step_directory / 'diagnostic.json'
@@ -231,6 +267,9 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
     pending = request.get("pending", False)
     if type(pending) is not bool:
         raise RuntimeError("invalid pending recipe flag")
+    post_step_guard = request.get('post_step_guard')
+    if post_step_guard is not None and (not pending or kind != 'recipe'):
+        raise RuntimeError('step guard requires a pending recipe')
     if pending:
         if (kind != "recipe" or issue != 0 or request.get("draft_id") is None
                 or not isinstance(request["draft_id"], str)
@@ -258,11 +297,13 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
         output = _execute_step(plan, directory, 1, timeout)
     elif kind == "recipe":
         try:
-            output = execute_resolved_recipe(name, adapter, inputs, directory, timeout)
+            output = execute_resolved_recipe(name, adapter, inputs, directory, timeout,
+                                             post_step_guard=post_step_guard)
         except RuntimeError as exc:
             if pending or "unknown input issue" not in str(exc):
                 raise
-            output = execute_resolved_recipe(name, adapter, {}, directory, timeout)
+            output = execute_resolved_recipe(name, adapter, {}, directory, timeout,
+                                             post_step_guard=post_step_guard)
     else:
         raise RuntimeError("unknown project skill kind")
     _write_json(directory / "result.json", {"name": name, "kind": kind, "output": output})

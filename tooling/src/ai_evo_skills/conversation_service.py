@@ -88,7 +88,8 @@ class AgentPort(Protocol):
                      artifacts: Path, *, project_root: Path,
                      inputs: dict[str, str] | None = None,
                      on_start: Any = None, on_finish: Any = None,
-                     pending_draft_id: str | None = None) -> Any: ...
+                     pending_draft_id: str | None = None,
+                     post_step_guard: dict[str, Any] | None = None) -> Any: ...
 
 
 @dataclass(frozen=True)
