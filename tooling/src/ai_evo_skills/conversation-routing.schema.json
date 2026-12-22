@@ -43,6 +43,11 @@
     "context_probe_protocol": {
       "const": 1
     },
+    "native_question_routes": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,63}$"},
+      "additionalProperties": {"$ref": "#/$defs/recipe"}
+    },
     "handoffs": {
       "type": "object",
       "additionalProperties": false,

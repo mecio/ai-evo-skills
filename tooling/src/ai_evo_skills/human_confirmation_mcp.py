@@ -16,6 +16,8 @@ COMMAND_TOOL = 'execute_catalog_command'
 EFFECT_TOOL = 'confirm_remote_effect'
 RESOLUTION_TOOL = 'resolve_investigated_error'
 REFINEMENT_TOOL = 'answer_refinement_question'
+RECIPE_SUFFIX_TOOL = 'resume_recipe_suffix'
+RECIPE_QUESTION_TOOL = 'answer_recipe_question'
 
 
 def unique(pairs):
@@ -181,6 +183,21 @@ class HumanInputServer:
                     'required':['issue','artifacts_dir'], 'properties': {
                         'issue':{'type':'integer','minimum':1},
                         'artifacts_dir':{'type':'string','minLength':1}}},
+                'annotations': {'readOnlyHint': False, 'destructiveHint': False}}, {
+                'name': RECIPE_SUFFIX_TOOL,
+                'description': 'Resume the original mapped issue recipe from a validated paused final command. Reuses its plan, results, session and attempt; presents the existing catalog question here before retrying only that command.',
+                'inputSchema': {'type': 'object', 'additionalProperties': False,
+                    'required': ['issue', 'artifacts_dir'], 'properties': {
+                        'issue': {'type': 'integer', 'minimum': 1},
+                        'artifacts_dir': {'type': 'string', 'minLength': 1}}},
+                'annotations': {'readOnlyHint': False, 'destructiveHint': False}}, {
+                'name': RECIPE_QUESTION_TOOL,
+                'description': 'Ask the human the single validated question from a paused mapped recipe in this native adapter. Return a receipt bound to its original plan, pause, session and attempt.',
+                'inputSchema': {'type': 'object', 'additionalProperties': False,
+                    'required': ['issue', 'artifacts_dir', 'route'], 'properties': {
+                        'issue': {'type': 'integer', 'minimum': 1},
+                        'artifacts_dir': {'type': 'string', 'minLength': 1},
+                        'route': {'type': 'string', 'pattern': '^[a-z][a-z0-9_]{0,63}$'}}},
                 'annotations': {'readOnlyHint': False, 'destructiveHint': False}}]}})
         elif method == 'tools/call':
             if not isinstance(identity, (str, int)) or isinstance(identity, bool): raise ValueError('invalid request ID')
@@ -189,7 +206,7 @@ class HumanInputServer:
                 if previous != params: self.error(identity, -32600, 'Request ID reused with different arguments')
                 else: self.send({'id': identity, 'result': result})
                 return
-            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL, RESOLUTION_TOOL, REFINEMENT_TOOL}: raise ValueError('unknown core wrapper tool')
+            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL, RESOLUTION_TOOL, REFINEMENT_TOOL, RECIPE_SUFFIX_TOOL, RECIPE_QUESTION_TOOL}: raise ValueError('unknown core wrapper tool')
             args = params.get('arguments')
             if params['name'] in {TOOL, RESOLUTION_TOOL}:
                 if not isinstance(args, dict) or set(args) != {'issue'} or type(args['issue']) is not int or args['issue'] < 1:
@@ -201,14 +218,120 @@ class HumanInputServer:
                         or not isinstance(args['request_id'], str)
                         or not re.fullmatch(r'[0-9a-f]{24}', args['request_id'])):
                     raise ValueError('remote confirmation accepts only issue and request_id; never consent or actor')
-            elif params['name'] == REFINEMENT_TOOL:
+            elif params['name'] in {REFINEMENT_TOOL, RECIPE_SUFFIX_TOOL}:
                 if (not isinstance(args, dict) or set(args) != {'issue', 'artifacts_dir'}
                         or type(args['issue']) is not int or args['issue'] < 1
                         or not isinstance(args['artifacts_dir'], str) or not args['artifacts_dir']):
-                    raise ValueError('native refinement accepts only issue and artifacts_dir; never the human answer')
+                    raise ValueError('native recipe pause accepts only issue and artifacts_dir; never the human answer')
+            elif params['name'] == RECIPE_QUESTION_TOOL:
+                import re
+                if (not isinstance(args, dict) or set(args) != {'issue', 'artifacts_dir', 'route'}
+                        or type(args['issue']) is not int or args['issue'] < 1
+                        or not isinstance(args['artifacts_dir'], str) or not args['artifacts_dir']
+                        or not isinstance(args['route'], str)
+                        or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', args['route'])):
+                    raise ValueError('native recipe question accepts issue, artifacts_dir and mapped route; never the human answer')
             elif (not isinstance(args, dict) or set(args) != {'command', 'inputs'}):
                 raise ValueError('catalog wrapper accepts only command and inputs')
             try:
+                if params['name'] == RECIPE_QUESTION_TOOL:
+                    if not self.form_supported:
+                        raise ConversationError('This client does not support native form elicitation.')
+                    from .native_recipe_question import prepare, answer, existing
+                    prepared = prepare(self.workspace, args['issue'], args['artifacts_dir'],
+                                       adapter=self.adapter, route=args['route'])
+                    prior = existing(self.workspace, prepared, adapter=self.adapter)
+                    if prior is not None:
+                        result = self.result(identity, prior)
+                        self.completed[identity] = (params, result)
+                        return
+                    reply = self.ask_text(identity, prepared['question'])
+                    value = ({'schema_version': 1, 'status': 'declined', 'issue': args['issue']}
+                             if reply is None else answer(self.workspace, prepared, reply,
+                                adapter=self.adapter, mcp_session=self.session, actor=self.actor))
+                    result = self.result(identity, value)
+                    self.completed[identity] = (params, result)
+                    return
+                if params['name'] == RECIPE_SUFFIX_TOOL:
+                    if not self.form_supported:
+                        raise ConversationError('This client does not support native form elicitation.')
+                    from .conversation_store import IssueConversationStore
+                    from .native_refinement_answer import _developer
+                    from .conversation_routing import ConversationRouting
+                    from .recipe_suffix_resume import load
+                    from .catalog_confirmation import pending, recorded, present, answer, claim_native
+                    from .conversation_skill_runner import execute_resolved_recipe
+                    from .discord_publisher import resolve_worklog_root
+                    owner = IssueConversationStore(resolve_worklog_root(self.workspace), args['issue']).snapshot()['owner_channel']
+                    if owner is not None and owner != self.adapter:
+                        raise ConversationError('Resume this issue in its owning conversation adapter.')
+                    _developer(self.workspace, args['issue'])
+                    route = ConversationRouting.from_project(self.workspace)
+                    handoff = route.handoff('issue_refinement')
+                    if handoff.get('kind') != 'recipe':
+                        raise ConversationError('project refinement handoff must be a recipe')
+                    source = Path(args['artifacts_dir'])
+                    _, _, session_name = load(self.workspace, source, issue=args['issue'],
+                                              recipe=handoff['name'], adapter=self.adapter)
+                    native_root = resolve_worklog_root(self.workspace) / f"issue-{args['issue']}"
+                    relative = source.resolve(strict=True).relative_to(native_root)
+                    if not relative.parts or relative.parts[0] not in {'native-refinement', 'native-refinement-resume'}:
+                        raise ConversationError('native resume requires original native recipe artifacts')
+                    records = json.loads((source / 'results.json').read_text(encoding='utf-8'))['results']
+                    paused = json.loads((source / f"step-{len(records):03d}" / 'pause.json').read_text(encoding='utf-8'))
+                    semantic = paused.get('human_request') if isinstance(paused, dict) else None
+                    current = pending(self.workspace, args['issue'])
+                    if not isinstance(semantic, dict):
+                        raise ConversationError('original base pause has no catalog question')
+                    previous = recorded(self.workspace, args['issue'])
+                    if (previous is not None and previous['status'] == 'answered'
+                            and previous['request_sha256'] == semantic.get('request_sha256')
+                            and previous.get('delivery_adapter') != self.adapter):
+                        raise ConversationError('base answer belongs to another delivery adapter')
+                    if current is not None and (semantic.get('id') != current['id']
+                                                or semantic.get('request_sha256') != current['request_sha256']):
+                        raise ConversationError('a different catalog question is pending for this issue')
+                    selection = None
+                    if current is not None:
+                        origin = current.get('origin')
+                        if origin is None:
+                            current = claim_native(self.workspace, args['issue'], current['id'], adapter=self.adapter)
+                        elif origin != {'adapter': self.adapter, 'session': self.session, 'actor': self.actor}:
+                            raise ConversationError('catalog question belongs to another human adapter session')
+                        shown = present(self.workspace, args['issue'], current['id'],
+                                        adapter=self.adapter, session=self.session, actor=self.actor)
+                        selection = self.ask_catalog(identity, shown)
+                        if selection is not None:
+                            answer(self.workspace, args['issue'], current['id'], selection,
+                                   adapter=self.adapter, session=self.session, actor=self.actor)
+                    if current is not None and selection != 'yes':
+                        value = {'schema_version': 1, 'status': 'declined', 'issue': args['issue']}
+                    else:
+                        # A missing pending question has expired or was already answered.
+                        # Only the original final command may run: it either consumes its
+                        # scoped answer or asks the core for a fresh human decision.
+                        directory = (resolve_worklog_root(self.workspace) / f"issue-{args['issue']}" /
+                                     'native-refinement-resume' / uuid.uuid4().hex)
+                        directory.mkdir(parents=True, mode=0o700)
+                        prior_adapter = os.environ.get('AI_EVO_HUMAN_ADAPTER')
+                        previous_directory = Path.cwd()
+                        os.environ['AI_EVO_HUMAN_ADAPTER'] = self.adapter
+                        try:
+                            os.chdir(self.workspace)
+                            output = execute_resolved_recipe(handoff['name'], self.adapter, {'issue': str(args['issue'])},
+                                directory, 900, resume_source={'artifacts': str(source), 'issue': args['issue']})
+                        finally:
+                            os.chdir(previous_directory)
+                            if prior_adapter is None: os.environ.pop('AI_EVO_HUMAN_ADAPTER', None)
+                            else: os.environ['AI_EVO_HUMAN_ADAPTER'] = prior_adapter
+                        parsed = json.loads(output)
+                        value = {'schema_version': 1,
+                                 'status': 'paused' if isinstance(parsed, dict) and parsed.get('status') == 'paused' else 'complete',
+                                 'issue': args['issue'], 'session': session_name,
+                                 'artifacts_dir': str(directory), 'output': parsed}
+                    result = self.result(identity, value)
+                    self.completed[identity] = (params, result)
+                    return
                 if params['name'] == REFINEMENT_TOOL:
                     if not self.form_supported:
                         raise ConversationError('This client does not support native form elicitation; no answer was recorded.')
@@ -296,7 +419,7 @@ class HumanInputServer:
                 else:
                     presentation = None
                 result = self.result(identity, value, presentation=presentation)
-            except (ConversationError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
+            except (ConversationError, OSError, ValueError, RuntimeError, TimeoutError, subprocess.TimeoutExpired) as exc:
                 result = self.result(identity, {'status': 'blocked', 'reason': str(exc)}, True)
             self.completed[identity] = (params, result)
             if len(self.completed) > 100: self.completed.pop(next(iter(self.completed)))

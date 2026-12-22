@@ -1,6 +1,8 @@
 """Mapped refinement uses the existing issue command path and trust boundaries."""
 from dataclasses import replace
+from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -48,11 +50,12 @@ class ConversationRefineTest(unittest.TestCase):
     def mapping(self, kind='recipe', name=None):
         self.index.write_text(f'schema_version: 1\nhandoffs:\n  issue_refinement: {{kind: {kind}, name: {name or self.name}}}\n')
 
-    def send(self, command, *, adapter='discord', user='alice', conversation='thread-42', event=None):
+    def send(self, command, *, adapter='discord', user='alice', conversation='thread-42', event=None,
+             received_at='2026-12-16T12:00:00+00:00'):
         self.sequence += 1
         message = InboundMessage(ChannelRef(adapter, conversation), event or str(self.sequence), user+'@example.invalid' if adapter == 'cli' else user,
                                  discord_command_text(command) if adapter=='discord' else command,
-                                 '2026-12-16T12:00:00+00:00')
+                                 received_at)
         return self.service.handle(IssueBinding(42,self.work/'issue-42',adapter,conversation),message)[0]
 
     def test_discord_refine_is_mapped_and_replay_does_not_repeat(self):
@@ -114,6 +117,45 @@ class ConversationRefineTest(unittest.TestCase):
         mapping = yaml.safe_load((root/'examples/acme/conversation-routing.example.yaml').read_text())['handoffs']['issue_refinement']
         self.assertEqual(mapping['kind'],'recipe')
         self.assertTrue((root/'examples/acme/catalog/recipes'/mapping['name']/'recipe.yaml').is_file())
+
+    def check_base_answer(self, adapter):
+        from ai_evo_skills.catalog_confirmation import request, present
+        (self.project / '.ai-evo').mkdir()
+        source_turn = 'original-refinement'
+        source = self.store.state_dir / 'artifacts' / source_turn
+        source.mkdir(parents=True)
+        (source / 'plan.json').write_text(json.dumps({'profile': {'adapter': 'codex'}}))
+        semantic = {'command': 'demo-cmd-base', 'issue': 42, 'question': 'Use this exact base?',
+                    'options': [{'id': 'yes', 'label': 'Use base', 'description': 'Record it'},
+                                {'id': 'no', 'label': 'Wait', 'description': 'Leave it'}],
+                    'snapshot': {'oid': 'a' * 40}}
+        conversation = 'thread-42' if adapter == 'discord' else 'cli-42'
+        with patch.dict(os.environ, {'AI_EVO_HUMAN_ADAPTER': adapter}):
+            receipt = request(self.project, semantic)
+        present(self.project, 42, receipt['id'], adapter=adapter, session=conversation, actor='alice')
+        session = 'issue-42/attempt-01/01-refine-attempt-01'
+        self.store.set_pending({'schema_version': 1, 'kind': 'recipe_suffix', 'issue': 42,
+            'recipe': self.name, 'source_turn_id': source_turn, 'session': session,
+            'attempt': 'attempt-01', 'request_id': receipt['id'], 'adapter': adapter,
+            'conversation_id': conversation, 'actor': 'alice'})
+        current = datetime.now(timezone.utc).isoformat()
+        with patch('ai_evo_skills.recipe_suffix_resume.load', return_value=({'profile': {'adapter': 'codex'}}, [], session)) as checked:
+            prefix = '!' if adapter == 'discord' else '/'
+            reply = self.send(f"{prefix}confirm-catalog {receipt['id']} yes", adapter=adapter,
+                              conversation=conversation, received_at=current)
+        self.assertEqual('workflow_result', reply.kind, reply.text)
+        self.assertIsNone(self.store.get_pending())
+        self.assertEqual({'artifacts': str(source), 'issue': 42},
+                         self.agent.invoke_skill.call_args.kwargs['resume_source'])
+        checked.assert_called_once()
+        self.assertEqual('error', self.send(prefix + 'resume-base', adapter=adapter,
+                                            conversation=conversation).kind)
+
+    def test_base_answer_resumes_mapped_recipe_in_discord(self):
+        self.check_base_answer('discord')
+
+    def test_base_answer_resumes_mapped_recipe_in_cli(self):
+        self.check_base_answer('cli')
 
     def test_open_question_resumes_in_same_attempt_and_original_adapter(self):
         calls = []

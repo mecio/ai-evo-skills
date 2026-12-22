@@ -72,7 +72,14 @@ print(json.dumps({'schema_version': 1, 'issue_number': data['issue']['number']})
                 self.assertEqual(1, call.call_count)
                 diagnostic.write_text(json.dumps({'code': 'execution-timeout',
                                                   'native_exit_code': None, 'exit_code': 124}))
-                with self.assertRaisesRegex(Exception, 'completed native command'):
+                with self.assertRaisesRegex(RuntimeError, 'output delivery failed'):
+                    _execute_step(step, directory, 1, 30)
+                diagnostic.unlink()
+                with self.assertRaisesRegex(RuntimeError, 'output delivery failed'):
+                    _execute_step(step, directory, 1, 30)
+                diagnostic.write_text(json.dumps({'code': 'native-execution-failed',
+                                                  'native_exit_code': 13, 'exit_code': 13}))
+                with self.assertRaisesRegex(RuntimeError, 'output delivery failed'):
                     _execute_step(step, directory, 1, 30)
 
     def test_invalid_output_reports_original_schema_violation_without_delivery_recovery(self):
@@ -176,7 +183,7 @@ print(json.dumps({'schema_version': 1, 'issue_number': data['issue']['number']})
             directory=Path(temporary)
             step={'id':'implement_issue'}
             pause={'status':'clarification-required','reason':'missing dependency','response':'Choose base'}
-            def execute(step,directory,index,timeout):
+            def execute(step,directory,index,timeout,*,allow_current=False):
                 path=directory/f'step-{index:03d}'
                 path.mkdir()
                 (path/'pause.json').write_text(json.dumps(pause))

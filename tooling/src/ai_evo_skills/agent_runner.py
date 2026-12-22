@@ -341,7 +341,9 @@ class CatalogAgentRunner:
                      on_start: Callable[[int, int], None] | None = None,
                      on_finish: Callable[[int], None] | None = None,
                      pending_draft_id: str | None = None,
-                     post_step_guard: dict[str, Any] | None = None) -> CommandResult:
+                     post_step_guard: dict[str, Any] | None = None,
+                     resume_source: dict[str, Any] | None = None,
+                     human_adapter: str | None = None) -> CommandResult:
         """Run a named catalog entrypoint with a verified issue or pending draft."""
         pending = pending_draft_id is not None
         if (not turn_id or not name or kind not in {"cmd", "recipe"}
@@ -359,6 +361,12 @@ class CatalogAgentRunner:
             raise ConversationError("conversation checkout belongs to another repository")
         environment = dict(os.environ)
         environment["AI_EVO_CONVERSATION_REQUIRED"] = "1"
+        if human_adapter is not None:
+            if human_adapter not in {"discord", "cli"}:
+                raise ConversationError("invalid conversation human adapter")
+            environment["AI_EVO_HUMAN_ADAPTER"] = human_adapter
+        else:
+            environment.pop("AI_EVO_HUMAN_ADAPTER", None)
         environment.pop("AI_EVO_CONVERSATION_DRAFT_ID", None)
         environment.pop("AI_EVO_CATALOG_ADAPTER", None)
         if pending:
@@ -366,7 +374,7 @@ class CatalogAgentRunner:
         request = {"name": name, "kind": kind, "issue": issue, "adapter": adapter,
                    "inputs": inputs or {}, "pending": pending, "draft_id": pending_draft_id,
                    "artifacts": str(artifacts), "timeout": self.timeout,
-                   "post_step_guard": post_step_guard}
+                   "post_step_guard": post_step_guard, "resume_source": resume_source}
         artifacts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self._lock:
             if turn_id in self._running:

@@ -71,7 +71,9 @@ def request(workspace, semantic):
             now=datetime.now(timezone.utc)
             value={'schema_version':1,'kind':'catalog-choice','id':uuid.uuid4().hex,'issue':semantic['issue'],
                 'request_sha256':digest,'semantic':semantic,'status':'pending','origin':None,
-                'delivery_adapter':('discord' if os.environ.get('AI_EVO_CONVERSATION_REQUIRED')=='1' else os.environ.get('AI_EVO_HUMAN_ADAPTER','cli')),
+                'delivery_adapter':(os.environ.get('AI_EVO_HUMAN_ADAPTER') or
+                                    ('discord' if os.environ.get('AI_EVO_CONVERSATION_REQUIRED')=='1' else
+                                     os.environ.get('AI_EVO_ADAPTER') if os.environ.get('AI_EVO_ADAPTER') in {'codex','claude'} else 'cli')),
                 'created_at':now.isoformat(),'expires_at':(now+timedelta(minutes=30)).isoformat()}
             _private_directory(store.state_dir);_write_json(_path(store),value)
         return value
@@ -82,6 +84,39 @@ def pending(workspace,issue):
     with store.locked():
         value=_read(store)
         return value if value and value['status']=='pending' else None
+
+
+def recorded(workspace, issue):
+    """Return the unexpired request, including an answered one, for adapter checks."""
+    store = store_for(workspace, issue)
+    with store.locked():
+        return _read(store)
+
+
+def answered(workspace, issue, identity, *, adapter, session, actor):
+    store = store_for(workspace, issue)
+    with store.locked():
+        value = _read(store)
+        origin = value.get('origin') if value else None
+        return (value if value and value['id'] == identity and value['status'] == 'answered'
+                and origin == {'adapter': adapter, 'session': session, 'actor': actor}
+                and value.get('answered_by') == actor else None)
+
+
+def claim_native(workspace, issue, identity, *, adapter):
+    """Route an unpresented native question to the verified recipe coordinator."""
+    if adapter not in {'codex', 'claude'}:
+        raise ConversationError('invalid native question adapter')
+    store = store_for(workspace, issue)
+    with store.locked():
+        value = _read(store)
+        if (value is None or value['id'] != identity or value['status'] != 'pending'
+                or value['origin'] is not None
+                or value['delivery_adapter'] not in {'cli', 'codex', 'claude'}):
+            raise ConversationError('native catalog question is already presented or belongs to another adapter')
+        value['delivery_adapter'] = adapter
+        _write_json(_path(store), value)
+        return value
 
 
 def present(workspace,issue,identity,*,adapter,session,actor=''):

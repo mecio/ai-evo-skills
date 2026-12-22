@@ -30,8 +30,9 @@ def _call(arguments: tuple[str, ...], *, supplied: Any = None, timeout: float = 
     return result.stdout if preserve_output else result.stdout.strip()
 
 
-def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: float) -> str:
-    if step.get("application", {}).get("mode") != "delegated":
+def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: float,
+                  *, allow_current: bool = False) -> str:
+    if step.get("application", {}).get("mode") not in ({"delegated", "current"} if allow_current else {"delegated"}):
         raise RuntimeError("recipe step is not delegated to the selected AI adapter")
     arguments = ("runtime", "command", "execute", "--conversation-origin", "--timeout", str(timeout))
     if "output_contract" in step["application"]:
@@ -42,15 +43,16 @@ def _execute_step(step: dict[str, Any], directory: Path, index: int, timeout: fl
         output = _call(arguments, supplied=step, timeout=timeout + 45, **options)
     except RuntimeError:
         diagnostic = directory / f"step-{index:03d}" / "diagnostic.json"
-        if diagnostic.is_file():
-            try:
-                code = json.loads(diagnostic.read_text(encoding="utf-8")).get("code")
-                if code == "command-paused":
-                    raise RuntimeError("command paused")
-                if code == "invalid-output":
-                    raise  # Keep the original schema violation instead of attempting delivery recovery.
-            except (OSError, ValueError, AttributeError):
-                pass
+        if not diagnostic.is_file():
+            raise
+        try:
+            code = json.loads(diagnostic.read_text(encoding="utf-8")).get("code")
+        except (OSError, ValueError, AttributeError):
+            raise
+        if code == "command-paused":
+            raise RuntimeError("command paused")
+        if code != "output-delivery-failed":
+            raise  # Only a successful native command with lost delivery can be recovered.
         contract = step["application"].get("output_contract")
         if not isinstance(contract, dict) or not isinstance(contract.get("schema"), dict):
             raise
@@ -138,13 +140,25 @@ def _record_analysis_transition(transition: dict[str, Any], timeout: float) -> s
 
 def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
                             directory: Path, timeout: float, *, recovery=None, verify_recovery=None,
-                            post_step_guard: dict[str, Any] | None = None) -> str:
+                            post_step_guard: dict[str, Any] | None = None,
+                            resume_source: dict[str, Any] | None = None) -> str:
     """Advance a selected recipe in the host process, outside an AI tool sandbox."""
     arguments = ("runtime", "recipe", "plan", name, "--adapter", adapter,
                  "--conversation-origin")
     arguments += tuple(item for key, value in inputs.items() for item in ("--input", f"{key}={value}"))
+    if resume_source is not None and (recovery is not None or post_step_guard is not None):
+        raise RuntimeError('recipe suffix resume cannot combine with another recovery')
     preserved = recovery is not None and recovery.get('suffix_policy') == 'guarded-script'
-    plan = recovery['source']['plan'] if preserved else json.loads(_call(arguments))
+    if resume_source is not None:
+        if (not isinstance(resume_source, dict) or set(resume_source) != {'artifacts', 'issue'}
+                or not isinstance(resume_source['artifacts'], str)):
+            raise RuntimeError('invalid recipe suffix resume source')
+        from .recipe_suffix_resume import load
+        plan, results, _ = load(Path.cwd(), Path(resume_source['artifacts']),
+                                issue=resume_source['issue'], recipe=name, adapter=adapter)
+    else:
+        plan = recovery['source']['plan'] if preserved else json.loads(_call(arguments))
+        results = []
     if preserved:
         from .recipe_runtime import validate_recipe_snapshot
         validate_recipe_snapshot(plan)
@@ -176,7 +190,6 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
         if not any(step['id'] == guard_step for step in plan['execution']['steps']):
             raise RuntimeError('pending dialogue guard step is absent from the recipe plan')
     _write_json(directory / "plan.json", plan)
-    results: list[dict[str, Any]] = []
     if recovery is not None:
         from .recovery import evidence_template, recover_prefix
         source = recovery['source']
@@ -229,7 +242,9 @@ def execute_resolved_recipe(name: str, adapter: str, inputs: dict[str, str],
                     save_command = catalog_skill_role(validated_context(), "save_worklog_output")
                 result = (_record_worklog_transition(transition, timeout)
                           if save_command is not None and step.get("uses") == save_command
-                          else _execute_step(step, directory, index, timeout))
+                          else _execute_step(step, directory, index, timeout,
+                                             allow_current=resume_source is not None
+                                             and os.environ.get('AI_EVO_HUMAN_ADAPTER') in {'codex', 'claude'}))
                 if step['id'] == guard_step:
                     from .issue_creation import IssueCreationService
                     try:
@@ -268,6 +283,12 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
     if type(pending) is not bool:
         raise RuntimeError("invalid pending recipe flag")
     post_step_guard = request.get('post_step_guard')
+    resume_source = request.get('resume_source')
+    if resume_source is not None and (pending or kind != 'recipe' or issue < 1):
+        raise RuntimeError('recipe suffix resume requires an existing issue recipe')
+    if resume_source is not None and (not isinstance(resume_source, dict)
+                                      or resume_source.get('issue') != issue):
+        raise RuntimeError('recipe suffix resume issue differs from the requested issue')
     if post_step_guard is not None and (not pending or kind != 'recipe'):
         raise RuntimeError('step guard requires a pending recipe')
     if pending:
@@ -298,7 +319,8 @@ def invoke(request: dict[str, Any]) -> dict[str, str]:
     elif kind == "recipe":
         try:
             output = execute_resolved_recipe(name, adapter, inputs, directory, timeout,
-                                             post_step_guard=post_step_guard)
+                                             post_step_guard=post_step_guard,
+                                             resume_source=resume_source)
         except RuntimeError as exc:
             if pending or "unknown input issue" not in str(exc):
                 raise

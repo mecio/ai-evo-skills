@@ -83,6 +83,12 @@ class ConversationRouting:
             raise ConversationError(f"project handoff is not configured: {role}")
         return result
 
+    def native_question(self, role: str) -> dict[str, Any]:
+        result = self.value.get('native_question_routes', {}).get(role)
+        if result is None:
+            raise ConversationError(f'project native question route is not configured: {role}')
+        return result
+
     def context_probe(self) -> tuple[str, int] | None:
         path = self.value.get("context_probe_script")
         return (path, self.value["context_probe_protocol"]) if path is not None else None

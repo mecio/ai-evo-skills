@@ -89,7 +89,9 @@ class AgentPort(Protocol):
                      inputs: dict[str, str] | None = None,
                      on_start: Any = None, on_finish: Any = None,
                      pending_draft_id: str | None = None,
-                     post_step_guard: dict[str, Any] | None = None) -> Any: ...
+                     post_step_guard: dict[str, Any] | None = None,
+                     resume_source: dict[str, Any] | None = None,
+                     human_adapter: str | None = None) -> Any: ...
 
 
 @dataclass(frozen=True)
@@ -1533,10 +1535,20 @@ class ConversationService:
             identity, choice = command.argument.split(' ')
             if store.cancel_request() is not None:
                 raise ConversationError('Resolve the pending stop before answering this question.')
-            answer_catalog(self.worklog_root.parent, binding.issue, identity, choice,
-                           adapter=message.channel.adapter, session=message.channel.conversation_id,
-                           actor=developer.developer_id, received_at=message.received_at)
+            recorded_choice = answer_catalog(self.worklog_root.parent, binding.issue, identity, choice,
+                                             adapter=message.channel.adapter, session=message.channel.conversation_id,
+                                             actor=developer.developer_id, received_at=message.received_at)
+            suffix = store.get_pending()
+            if isinstance(suffix, dict) and suffix.get('kind') == 'recipe_suffix' and suffix.get('request_id') == identity:
+                if recorded_choice['choice'] != 'yes':
+                    store.set_pending(None)
+                    return self._reply(message, 'command_result',
+                                       'Base non registrata. La recipe 01 resta incompleta; richiedi una nuova scelta verificata prima di riprendere.')
+                return self._resume_refinement_base(store, binding, message, developer.developer_id,
+                                                    require_answer=True)
             return self._reply(message, 'command_result', 'Scelta registrata per le evidenze mostrate. Riprendi il comando o la recipe in pausa.')
+        if command and command.name == 'resume-base':
+            return self._resume_refinement_base(store, binding, message, developer.developer_id)
         pending_human = store.human_confirmation()
         answer = message.text.strip().casefold().rstrip(".")
         yes = {"sì", "si", "yes", "confermo", "confirm", "adottarli", "adotta i file", "adopt them", "adopt the files"}
@@ -2599,9 +2611,95 @@ class ConversationService:
                   f"Reply here with text or use {prefix}refine --answer <answer>.")
         return self._reply(message, "input_request", prompt)
 
+    def _refinement_base_pause(self, store: IssueConversationStore, binding: IssueBinding,
+                               message: InboundMessage, actor: str, name: str,
+                               turn_id: str, output: str) -> OutboundMessage | None:
+        if self.contexts is None:
+            return None
+        try:
+            paused = json.loads(output)
+        except ValueError:
+            return None
+        if not isinstance(paused, dict) or paused.get('status') != 'paused':
+            return None
+        try:
+            kind, mapped = project_handoff_skill(self.contexts.project, 'issue_refinement')
+        except ConversationError:
+            return None
+        if kind != 'recipe' or name != mapped:
+            return None
+        source = store.state_dir / 'artifacts' / turn_id
+        from .recipe_suffix_resume import load
+        selected = self.contexts.bound_issue(binding.issue)
+        if selected is None:
+            raise ConversationError('Refinement context is no longer bound.')
+        plan = json.loads((source / 'plan.json').read_text(encoding='utf-8'))
+        _, _, session = load(Path(selected['coordinator_root']), source, issue=binding.issue,
+                             recipe=mapped, adapter=plan['profile']['adapter'])
+        detail = paused.get('output')
+        request = detail.get('human_request') if isinstance(detail, dict) else None
+        if not isinstance(request, dict) or request.get('kind') != 'catalog-choice':
+            raise ConversationError('Refinement base pause has no structured catalog question.')
+        from .catalog_confirmation import present, text
+        shown = present(Path(selected['coordinator_root']), binding.issue, request['id'],
+                        adapter=message.channel.adapter,
+                        session=message.channel.conversation_id, actor=actor)
+        if shown.get('request_sha256') != request.get('request_sha256'):
+            raise ConversationError('Refinement base question changed before presentation.')
+        store.set_pending({'schema_version': 1, 'kind': 'recipe_suffix', 'issue': binding.issue,
+                           'recipe': mapped, 'source_turn_id': turn_id, 'session': session,
+                           'attempt': _attempt(store.issue_root), 'request_id': request['id'],
+                           'adapter': message.channel.adapter,
+                           'conversation_id': message.channel.conversation_id, 'actor': actor})
+        actions = tuple({'label': option['label'],
+                         'command': f"!confirm-catalog {request['id']} {option['id']}"}
+                        for option in shown['semantic']['options'])
+        return self._reply(message, 'input_request', text(shown),
+                           actions=actions if message.channel.adapter == 'discord' else ())
+
+    def _resume_refinement_base(self, store: IssueConversationStore, binding: IssueBinding,
+                                message: InboundMessage, actor: str,
+                                *, require_answer: bool = False) -> OutboundMessage:
+        pending = store.get_pending()
+        if (not isinstance(pending, dict) or pending.get('kind') != 'recipe_suffix'
+                or pending.get('issue') != binding.issue or pending.get('actor') != actor
+                or pending.get('adapter') != message.channel.adapter
+                or pending.get('conversation_id') != message.channel.conversation_id
+                or pending.get('attempt') != _attempt(store.issue_root)):
+            raise ConversationError('No matching refinement base pause is available in this adapter and attempt.')
+        if self.contexts is None:
+            raise ConversationError('Project catalog is unavailable.')
+        kind, name = project_handoff_skill(self.contexts.project, 'issue_refinement')
+        if kind != 'recipe' or name != pending['recipe']:
+            raise ConversationError('Refinement mapping changed; recheck the original recipe.')
+        selected = self.contexts.bound_issue(binding.issue)
+        if selected is None:
+            raise ConversationError('Refinement context is no longer bound.')
+        if require_answer:
+            from .catalog_confirmation import answered
+            if answered(Path(selected['coordinator_root']), binding.issue, pending['request_id'],
+                        adapter=message.channel.adapter, session=message.channel.conversation_id,
+                        actor=actor) is None:
+                raise ConversationError('Answer the exact pending base question before resuming.')
+        source = store.state_dir / 'artifacts' / pending['source_turn_id']
+        plan = json.loads((source / 'plan.json').read_text(encoding='utf-8'))
+        from .recipe_suffix_resume import load
+        _, _, session = load(Path(selected['coordinator_root']), source, issue=binding.issue,
+                             recipe=name, adapter=plan['profile']['adapter'])
+        if session != pending['session']:
+            raise ConversationError('Refinement session changed before resume.')
+        result = self._invoke_project_skill(store, binding, message, actor, name, kind='recipe',
+                                            resume_source={'artifacts': str(source), 'issue': binding.issue},
+                                            catalog_adapter=plan['profile']['adapter'])
+        if store.get_pending() == pending:
+            store.set_pending(None)
+        return result
+
     def _invoke_project_skill(self, store: IssueConversationStore, binding: IssueBinding,
                               message: InboundMessage, actor: str, name: str,
-                              *, kind: str | None = None, inputs: dict[str, str] | None = None) -> OutboundMessage:
+                              *, kind: str | None = None, inputs: dict[str, str] | None = None,
+                              resume_source: dict[str, Any] | None = None,
+                              catalog_adapter: str | None = None) -> OutboundMessage:
         if self.contexts is None:
             suggestion = suggested_command(name)
             if suggestion is not None:
@@ -2631,10 +2729,12 @@ class ConversationService:
         try:
             result = self.agent.invoke_skill(
                 turn_id, name, matches[0], binding.issue,
-                self._catalog_ai_selection(store, message)[0],
+                catalog_adapter or self._catalog_ai_selection(store, message)[0],
                 store.state_dir / "artifacts" / turn_id,
                 project_root=Path(selected["coordinator_root"]),
                 **({"inputs": inputs} if inputs is not None else {}),
+                **({"resume_source": resume_source} if resume_source is not None else {}),
+                human_adapter=message.channel.adapter,
                 on_start=lambda pid, ticks: store.attach_process(turn_id, pid, ticks),
                 on_finish=lambda code: store.mark_execution_finished(turn_id, code))
             value = result.value if hasattr(result, "value") else result
@@ -2654,6 +2754,9 @@ class ConversationService:
         refinement_pause = self._refinement_pause(store, binding, message, actor, name, turn_id, output)
         if refinement_pause is not None:
             return refinement_pause
+        base_pause = self._refinement_base_pause(store, binding, message, actor, name, turn_id, output)
+        if base_pause is not None:
+            return base_pause
         pending = store.get_pending()
         if (pending is not None and pending.get("kind") == "refinement_input"
                 and pending.get("issue") == binding.issue

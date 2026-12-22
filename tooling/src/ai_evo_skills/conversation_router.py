@@ -27,7 +27,7 @@ def parse_command(text: str) -> LocalCommand | None:
         if re.fullmatch(r"[a-z][a-z0-9-]{2,127}", name):
             return LocalCommand("command-help", name)
         raise ConversationError("invalid help command")
-    if text in {"/status", "/progress", "/progressbar", "/queue", "/stop", "/take", "/help", "/toolbar", "/oppose", "/context", "/resume",
+    if text in {"/status", "/progress", "/progressbar", "/queue", "/stop", "/take", "/help", "/toolbar", "/oppose", "/context", "/resume", "/resume-base",
                 "/usage", "/switch-ai", "/switch-ai-core", "/switch-ai-catalog",
                 "/sync-base", "/investigate-error", "/rebase-branch", "/plan-info", "/plan-progress"}:
         return LocalCommand(text[1:])

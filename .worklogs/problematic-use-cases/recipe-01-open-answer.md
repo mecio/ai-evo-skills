@@ -25,3 +25,14 @@ attempt. The catalog resolver validates that receipt before replanning. The
 native workflow test covers both adapters and a symlinked shared worklog;
 `test_native_human_confirmation.py` checks refusal of model-supplied answers
 and a Discord-owned question.
+
+After the analysis checkpoint, `record_issue_base` may itself pause on a
+structured branch/OID choice. The core now keeps that final-command pause
+separate from the earlier open refinement question. `recipe_suffix_resume.load`
+checks the original plan, result artifacts, worklog checkpoint, session and
+attempt; the runner reuses the verified prefix and retries only the final
+command. Discord/CLI resume after `confirm-catalog` (or `resume-base` for a
+retry); Codex/Claude use `resume_recipe_suffix`. The base command still
+rechecks its snapshot and human choice. Focused checks are
+`test_recipe_suffix_resume.py`, `test_conversation_refine.py`,
+`test_native_recipe_suffix_resume.py`, and the catalog base gate test.

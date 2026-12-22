@@ -152,7 +152,7 @@ class ConversationSkillCatalogTest(unittest.TestCase):
                 self.calls = []
 
             def invoke_skill(self, turn_id, name, kind, issue_number, adapter, artifacts,
-                             *, project_root, on_start, on_finish):
+                             *, project_root, on_start, on_finish, human_adapter=None):
                 self.calls.append((name, kind, issue_number, adapter, project_root))
                 if name == "demo-recipe-report-plan":
                     return {"name": name, "kind": kind, "output": json.dumps({

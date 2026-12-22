@@ -418,6 +418,7 @@ connect the client to the existing catalog runtime and trusted human-input flow:
 | `confirm_wip_adoption(issue)` | Ask the human to authorize adoption of the exact verified WIP snapshot. |
 | `confirm_remote_effect(issue, request_id)` | Ask the human to approve an existing remote-effect gate; does not publish or resume the recipe. |
 | `answer_refinement_question(issue, artifacts_dir)` | Present one validated paused refinement question in the active Codex/Claude client and return a scoped answer envelope for replanning the same recipe attempt. The model cannot pass the answer as an argument. |
+| `resume_recipe_suffix(issue, artifacts_dir)` | Present the existing catalog choice in the active Codex/Claude client, verify the original recipe journal and checkpoint, then retry only its paused final command. The model cannot supply the choice. |
 
 `execute_catalog_command` is not a fallback for `confirm_remote_effect`: a pending
 remote effect requires its dedicated confirmation tool. The AI can request a
@@ -791,6 +792,29 @@ the project resolver verifies the receipt and source artifact before accepting
 the same worklog session. A repeated tool call for the same pause returns the
 recorded answer without asking again. Do not supply an answer through tool arguments or open
 `--new-attempt`. If Discord owns the issue, answer in its thread instead.
+
+If the last command of that same recipe pauses while selecting the issue base,
+the core presents its registered branch/OID choice separately. In Discord and
+the conversation CLI, approving `confirm-catalog` resumes only the paused base
+command; `!resume-base` or `/resume-base` retries it after a technical stop.
+Codex and Claude call `resume_recipe_suffix(issue=N, artifacts_dir=".../<run>")`
+with the original paused recipe artifacts. The MCP tool shows the existing
+choice and resumes after the human answers. The core verifies the original
+plan, results, pause, completed checkpoint, mapped recipe, adapter, session and
+attempt. The catalog command repeats inspect/apply and its OID and snapshot
+gates; it does not rerun the analysis or open a new attempt. If the native
+question has expired, the same tool retries only the base command to obtain
+a fresh question; call it again with the returned paused artifacts to answer.
+
+A project may register `native_question_routes` in `skills/config/conversation-routing.yaml`.
+For a mapped recipe with a single schema-validated text question, Codex or
+Claude calls `answer_recipe_question(issue=N, artifacts_dir=".../<run>", route="<key>")`.
+The artifacts must be under `.ai-evo-work/issue-N/native-recipe/`; the core
+checks the recipe mapping, paused command output, Assignee, adapter, session
+and attempt. It records the native answer with the original plan/pause digests
+and returns a scoped `developer_instructions` envelope. The project resolver
+must verify that envelope before replanning the same recipe; the model cannot
+provide the answer as a tool argument.
 
 When issue creation has an `inflight` journal, the core retains the approved
 draft and pending recipe session. `!reconcile-issue` in the project thread
