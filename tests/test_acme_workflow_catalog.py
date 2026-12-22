@@ -152,6 +152,9 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
             )
             self.assertEqual(0, delegated.returncode, delegated.stderr)
             plan = json.loads(delegated.stdout)
+            self.assertEqual({'analysis', 'creation', 'closure'}, set(plan['flow']['areas']))
+            self.assertEqual({'design_issue', 'create_issue', 'checkpoint_creation', 'save_result'},
+                             {step for members in plan['flow']['areas'].values() for step in members})
             self.assertEqual(["claude"] * len(plan["execution"]["steps"]), [
                 step["application"]["executor"] for step in plan["execution"]["steps"]
             ])

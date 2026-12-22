@@ -113,6 +113,7 @@ def validate_request(request: Any) -> None:
     if iterative and plan['execution'].get('iterations') != 'json-array-sequential-v1':
         raise ExecutionError('for_each plans require the json-array-sequential-v1 capability')
     check_reference(plan['result'], prior)
+    RecipeCoordinator(plan)
 
 
 def validate_recipe_snapshot(plan: Any) -> None:
@@ -201,9 +202,68 @@ def instantiate_iteration_step(step: dict[str, Any], loop_id: str, index: int, i
     return instantiated
 
 
-def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = None, *, validate_prefix: bool = False) -> dict[str, Any]:
+def validate_flow_coverage(flow: dict[str, Any], roots: set[str]) -> tuple[dict[str, str], set[tuple[str, str]]]:
+    """Validate a catalog flow against its declared root steps."""
+    areas: dict[str, str] = {}
+    edges: set[tuple[str, str]] = set()
+    for area, steps in flow['areas'].items():
+        for step in steps:
+            if step in areas:
+                raise ExecutionError(f'flow step {step} belongs to more than one area')
+            areas[step] = area
+    if set(areas) != roots:
+        raise ExecutionError('flow areas must cover each root recipe step exactly once: '
+                             + ', '.join(sorted(roots ^ set(areas))))
+    for edge in flow['transitions']:
+        source, target = edge['from'], edge['to']
+        if source not in flow['areas'] or target not in flow['areas'] or source == target:
+            raise ExecutionError(f'flow transition names invalid areas: {source} -> {target}')
+        edges.add((source, target))
+    return areas, edges
+
+
+class RecipeCoordinator:
+    """Apply project-declared area transitions to the ordinary step journal.
+
+    Areas describe a recipe's existing steps. They do not execute commands or
+    replace conditions, input/output contracts, human consent, or effect gates.
+    Recipes without a flow declaration retain their existing runtime behavior.
+    """
+
+    def __init__(self, plan: dict[str, Any]):
+        flow = plan.get('flow')
+        self.areas: dict[str, str] = {}
+        self.edges: set[tuple[str, str]] = set()
+        if flow is None:
+            return
+        roots = {node['id'].split('.')[0] for node in plan['execution']['steps']}
+        self.areas, self.edges = validate_flow_coverage(flow, roots)
+
+    def verify(self, results: list[dict[str, Any]], transition: dict[str, Any]) -> None:
+        if not self.areas:
+            return
+        steps = [result['step'] for result in results if result['status'] != 'skipped']
+        if transition['status'] == 'ready':
+            steps.append(transition['step']['id'])
+        previous: str | None = None
+        for step in steps:
+            root = step.split('.')[0]
+            if root not in self.areas:
+                raise ExecutionError(f'flow has no area for step {step}')
+            area = self.areas[root]
+            if previous is not None and area != previous and (previous, area) not in self.edges:
+                raise ExecutionError(f'flow does not allow transition {previous} -> {area} before {step}')
+            previous = area
+
+    def advance(self, request: Any, activity_coordinates: tuple[int, str] | None = None,
+                *, validate_prefix: bool = False) -> dict[str, Any]:
+        transition = _advance_recipe(request, activity_coordinates, validate_prefix=validate_prefix)
+        self.verify(request['results'], transition)
+        return transition
+
+
+def _advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = None, *, validate_prefix: bool = False) -> dict[str, Any]:
     """Validate the journal; optionally stop before preparing its unexecuted suffix."""
-    validate_request(request)
     plan, results = request['plan'], request['results']
     if activity_coordinates is None:
         activity_coordinates = coordinates_from_plan(plan)
@@ -312,3 +372,10 @@ def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = 
         if markdown is not None:
             completed['presentations'] = {'markdown': markdown, 'discord': present(plan['result'], json.loads(output), format='discord')}
     return completed
+
+
+def advance_recipe(request: Any, activity_coordinates: tuple[int, str] | None = None, *, validate_prefix: bool = False) -> dict[str, Any]:
+    """Use one coordinator for the existing runtime and area boundaries."""
+    validate_request(request)
+    return RecipeCoordinator(request['plan']).advance(
+        request, activity_coordinates, validate_prefix=validate_prefix)

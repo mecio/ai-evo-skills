@@ -17,6 +17,9 @@
     "name": {
       "$ref": "#/$defs/recipeName"
     },
+    "flow": {
+      "$ref": "#/$defs/flow"
+    },
     "inputs": {
       "$ref": "#/$defs/inputs"
     },
@@ -200,6 +203,37 @@
     }
   },
   "$defs": {
+    "flow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["areas", "transitions"],
+      "properties": {
+        "areas": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/identifier"},
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"$ref": "#/$defs/identifier"}
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": {"$ref": "#/$defs/identifier"},
+              "to": {"$ref": "#/$defs/identifier"}
+            }
+          }
+        }
+      }
+    },
     "recipeName": {
       "type": "string",
       "maxLength": 64,

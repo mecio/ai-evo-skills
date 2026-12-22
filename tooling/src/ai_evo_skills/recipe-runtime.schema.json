@@ -240,6 +240,37 @@
           "maxLength": 64,
           "pattern": "^[a-z]{3,6}-recipe-[a-z0-9]+(?:-[a-z0-9]+)*$"
         },
+        "flow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["areas", "transitions"],
+          "properties": {
+            "areas": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
+              "additionalProperties": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
+              }
+            },
+            "transitions": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "to"],
+                "properties": {
+                  "from": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "to": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
+                }
+              }
+            }
+          }
+        },
         "profile": {
           "type": "object",
           "additionalProperties": false,

@@ -1,5 +1,13 @@
 version: '1.0'
 name: acme-recipe-00-design-github-issue
+flow:
+  areas:
+    analysis: [design_issue]
+    creation: [create_issue]
+    closure: [checkpoint_creation, save_result]
+  transitions:
+    - { from: analysis, to: creation }
+    - { from: creation, to: closure }
 steps:
 - id: design_issue
   uses: acme-cmd-design-github-issue

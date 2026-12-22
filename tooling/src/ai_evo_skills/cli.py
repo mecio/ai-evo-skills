@@ -634,6 +634,10 @@ def load_context(require_config: bool = True, *, for_creation: bool = False) -> 
                         recipe_validation = schema_errors(recipe, engine / "schemas/recipe.schema.json", recipe_path)
                         errors += recipe_validation
                         if not recipe_validation and isinstance(recipe, dict):
+                            if "flow" in recipe:
+                                from .recipe_runtime import validate_flow_coverage
+                                validate_flow_coverage(recipe["flow"],
+                                                       {step["id"] for step in recipe["steps"]})
                             from .input_contract import load_recipe_inputs
                             inputs, input_contract = load_recipe_inputs(recipe_path, recipe)
                             if glossary_inputs is not None:
@@ -3393,6 +3397,8 @@ def cmd_recipe_plan(args: argparse.Namespace) -> None:
         "execution": {"mode": "sequential", "failure": "fail-fast", "steps": plan},
         "result": result,
     }
+    if "flow" in root.recipe:
+        payload["flow"] = root.recipe["flow"]
     if any(weight != 1 for weight in progress_weights.values()):
         payload["progress"] = {"weights": progress_weights}
     if any("when" in step or any("when" in child for child in step.get("steps", [])) for step in plan):
