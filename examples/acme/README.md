@@ -39,7 +39,7 @@ worklog checkpoints; there is no generic workflow-phase command.
 
 | Phase | Recipe | Outcome |
 |---|---|---|
-| 00 | `acme-recipe-00-design-github-issue` | Designed and created issue. |
+| 00 | `acme-recipe-00-design-github-issue` | Direct AI dialogue and approved issue creation. |
 | 01 | `acme-recipe-01-refine-github-issue` | Refined requirements. |
 | 02 | `acme-recipe-02-analyze-github-issue-code` | Evidence-backed code analysis. |
 | 03 | `acme-recipe-03-breakdown-github-issue` | Work-item or stacked-work plan. |
@@ -57,6 +57,11 @@ worklog checkpoints; there is no generic workflow-phase command.
 Start with phase 00. Each later recipe receives its issue, worklog session and immutable input from the previous
 checkpoint through `acme-cmd-report-github-issue-workflow`. Review the resolved input and invoke only the next
 appropriate phase. Phases 07 and 08 require explicit publication authorization.
+The bundled 00 is a direct recipe: its design command collects both approvals within one AI invocation. It does
+not implement managed conversation turns, so the example routing intentionally omits `handoffs.issue_creation`.
+Do not expose it through `!new-issue` until the [managed creation adoption checklist](recipe-00-adoption.md)
+is implemented and tested. The core's shared `RecipeEntry` and declared area coordinator still apply to this
+direct recipe when it is planned from CLI, Codex or Claude.
 When the resolver reports `branch-recovery-required`, run the bridge recipe. If the trunk advanced after the
 recorded publication, it returns `stack-rebase-required` and recommends the rebase bridge, including when a
 corrected intermediate layer requires only its descendants to be rewritten. First run it in simulation mode;

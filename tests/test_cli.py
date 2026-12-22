@@ -475,6 +475,9 @@ class CliIntegrationTest(unittest.TestCase):
             draft = root / ".ai-evo-prj/skills/catalog/recipes/abc-recipe-draft"
             self.assertIn("recipe-input-glossary.yaml", (draft / "recipe.yaml").read_text())
             self.assertIn("catalog validate", (draft / "SKILL.md").read_text())
+            scaffold = yaml.safe_load((draft / "recipe.yaml").read_text())
+            self.assertEqual({"action": ["TODO"]}, scaffold["flow"]["areas"])
+            self.assertEqual([], scaffold["flow"]["transitions"])
 
     def test_catalog_validate_requires_command_input_keys_in_glossary(self):
         temporary, root = self.repository()

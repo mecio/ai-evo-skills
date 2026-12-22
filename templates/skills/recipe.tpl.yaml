@@ -2,8 +2,17 @@ version: "1.0"
 name: <namespace>-recipe-<skill-name>
 
 # Input types, descriptions, required fields and defaults live only in this schema.
+# Add shared keys to skills/catalog/recipe-input-glossary.yaml first.
 # Legacy inline inputs mappings remain supported for existing catalogs.
 input-schema: references/input.schema.json
+
+# Group every root step exactly once. Add areas and edges as the recipe grows;
+# the core checks each declared transition against the result journal.
+# This is a single-area starting recipe, so no transition is needed yet.
+flow:
+  areas:
+    action: [TODO]
+  transitions: []
 
 steps:
   - id: TODO
@@ -25,3 +34,6 @@ outputs:
 # presentations:
 #   markdown: references/output.md.tpl
 # Create these regular files in the recipe directory; see docs/authoring.md.
+# A managed conversation needs phase-specific inputs and schema-valid outputs,
+# one dialogue step in its dialogue area, a final outcome step, and a project
+# routing mapping. Do not enable that mapping for a direct-only recipe.

@@ -64,7 +64,10 @@ flow:
 ```
 
 Each recipe declares only the areas it uses; the ACME issue creation example
-uses analysis, creation and closure. `RecipeCoordinator` in the core validates this mapping during catalog
+uses analysis, creation and closure for its direct path. It has no managed
+dialogue phase or `issue_creation` conversation handoff; see its
+[adoption checklist](../examples/acme/recipe-00-adoption.md) before enabling one.
+`RecipeCoordinator` in the core validates this mapping during catalog
 validation and planning, carries it in the runtime plan, and checks each
 boundary against the ordered result journal before returning a ready step.
 Only steps whose conditions are true count as visited. Nested and iterative

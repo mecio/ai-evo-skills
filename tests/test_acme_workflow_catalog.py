@@ -41,6 +41,9 @@ class AcmeWorkflowCatalogTest(unittest.TestCase):
     def test_conversation_starter_maps_existing_catalog_roles(self) -> None:
         index = yaml.safe_load((EXAMPLE / "conversation-routing.example.yaml").read_text())
         self.assertEqual(1, index["schema_version"])
+        # The bundled 00 has no managed dialogue/create/recover phases. Keep
+        # it off the conversational route until its project contract exists.
+        self.assertNotIn("issue_creation", index["handoffs"])
         for name in index["commands"].values():
             self.assertTrue((CATALOG / "commands" / name / "SKILL.md").is_file(), name)
         self.assertTrue((EXAMPLE / index["supervisor_control_script"]).is_file())

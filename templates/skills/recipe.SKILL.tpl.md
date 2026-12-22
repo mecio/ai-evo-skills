@@ -19,6 +19,9 @@ The formal interface is defined in `recipe.yaml`. Choose input keys from
 glossary under `skills/catalog/` for personal recipes. Define missing keys in
 the glossary before using them in `recipe.yaml`; `catalog validate` rejects
 unknown keys.
+The recipe's `flow.areas` groups every root step once; `flow.transitions`
+declares allowed moves between areas. `RecipeEntry` validates the inputs
+through the catalog schema before the runtime plans the steps.
 When invoked with only `--help`, run `.ai-evo/bin/ai-evo-skills catalog describe recipe <namespace>-recipe-<skill-name> --format markdown`
 and return its stdout without planning or executing steps.
 
@@ -63,3 +66,9 @@ TODO
 For structured results, declare JSON template/schema and optional Markdown
 presentation in recipe.yaml. The runtime compiles the result; do not ask the AI
 to produce the final recipe output. See the compiled-output contract in authoring.
+
+For a managed conversation, model each turn as a phase of this same recipe and
+keep the pending session and attempt stable. Declare the dialogue step in its
+own area, validate its structured output, and report the outcome after the
+dialogue guard. Register the station's handoff in project conversation routing
+only once those phases, checkpoints, and gates work for every adapter.

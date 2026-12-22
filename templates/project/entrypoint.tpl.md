@@ -14,3 +14,7 @@ plan only commands plus public or personal recipe entrypoints; internal artifact
 When coordinating recipes, use `.ai-evo/bin/ai-evo-skills runtime recipe advance` with the planned recipe and ordered
 result journal before executing each step. It evaluates conditions and resolves skipped outputs. Skip records
 are not failures; stop on execution or runtime validation failures. See `.ai-evo/docs/recipe-runtime.md`.
+The core validates entry inputs through the recipe schema and enforces declared `flow` area transitions.
+Keep station phases, checkpoint order and final outputs in the project recipe. Route an adapter request
+to that recipe through the project-owned `skills/config/conversation-routing.yaml` only when its managed
+turns and gates are implemented.

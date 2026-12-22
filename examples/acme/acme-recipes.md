@@ -6,7 +6,7 @@ Each recipe performs a bounded phase and saves its result under `.ai-evo-work/<w
 
 | Phase | Recipe | When to use it |
 |---:|---|---|
-| 00 | `acme-recipe-00-design-github-issue` | Describe a problem and create an approved issue. |
+| 00 | `acme-recipe-00-design-github-issue` | Direct AI dialogue, then approved issue creation; managed conversation phases are not included. |
 | 01 | `acme-recipe-01-refine-github-issue` | Optionally improve an existing or newly created issue. |
 | 02 | `acme-recipe-02-analyze-github-issue-code` | Analyze the issue, instructions, and code. |
 | 03 | `acme-recipe-03-breakdown-github-issue` | Decide whether the issue stays whole, becomes an epic, or uses stacked layers. |
