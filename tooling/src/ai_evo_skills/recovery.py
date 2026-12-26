@@ -20,7 +20,7 @@ def evidence_template(source, target):
     advance_recipe(source, validate_prefix=True)
     checks = []
     for result in source["results"]:
-        if result["status"] != "succeeded":
+        if result["status"] not in {"succeeded", "skipped"}:
             break
         checks.append({"step": result["step"], "output_sha256": fingerprint(result["output"]),
                        "valid": False, "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -51,15 +51,28 @@ def recover_prefix(source, target, evidence, *, session_parameter=None):
     for index, result in enumerate(source["results"]):
         old = advance_recipe(prior)
         new = advance_recipe(candidate)
-        if result["status"] != "succeeded":
-            reason = "source step is not succeeded"
+        if result["status"] not in {"succeeded", "skipped"}:
+            reason = "source step is neither succeeded nor skipped"
             break
-        if old["status"] != "ready" or new["status"] != "ready":
+        expected_status = "ready" if result["status"] == "succeeded" else "skipped"
+        if old["status"] != expected_status or new["status"] != expected_status:
             reason = "execution path changed or is not a ready step"
             break
-        old_step, new_step = old["step"], new["step"]
+        if expected_status == "ready":
+            old_step, new_step = old["step"], new["step"]
+        else:
+            old_step = next((step for step in source["plan"]["execution"]["steps"]
+                             if step["id"] == result["step"]), None)
+            new_step = next((step for step in target["execution"]["steps"]
+                             if step["id"] == result["step"]), None)
+            if old_step is None or new_step is None:
+                reason = "skipped step no longer exists"
+                break
         if result["step"] != old_step["id"] or result["step"] != new_step["id"]:
             reason = "step order changed"
+            break
+        if expected_status == "skipped" and (old["result"] != result or new["result"] != result):
+            reason = "skipped result differs from the planned condition"
             break
         comparable_old, comparable_new = deepcopy(old_step), deepcopy(new_step)
         # Only an explicitly named bookkeeping parameter may be rebound. It is
@@ -97,7 +110,7 @@ def recover_prefix(source, target, evidence, *, session_parameter=None):
         if not check["valid"] or before != after:
             reason = "dependencies/effects changed or validity not confirmed"
             break
-        contract = new_step["application"].get("output_contract")
+        contract = new_step["application"].get("output_contract") if expected_status == "ready" else None
         if contract:
             try:
                 decode_result(result["output"].encode("utf-8"), contract["schema"])
@@ -111,7 +124,11 @@ def recover_prefix(source, target, evidence, *, session_parameter=None):
                        "verification": deepcopy(check)})
     # Validate all recorded results without preparing the unexecuted source step.
     advance_recipe(source, validate_prefix=True)
-    transition = advance_recipe(candidate)
+    probe = deepcopy(candidate)
+    transition = advance_recipe(probe)
+    while transition['status'] == 'skipped':
+        probe['results'].append(transition['result'])
+        transition = advance_recipe(probe)
     return candidate, {"version": "1.0", "source_sha256": fingerprint(source),
                        "target_sha256": fingerprint(target), "reused": reused,
                        "stop_reason": reason, "next_step": transition.get("step", {}).get("id"),

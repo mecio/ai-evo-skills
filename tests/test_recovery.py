@@ -5,7 +5,8 @@ import unittest
 
 import test_recipe_conditions as fixtures
 from ai_evo_skills.execution import ExecutionError
-from ai_evo_skills.recovery import recover_prefix, fingerprint
+from ai_evo_skills.recovery import recover_prefix, evidence_template, fingerprint
+from ai_evo_skills.recipe_runtime import advance_recipe
 
 
 def evidence(source, target):
@@ -37,6 +38,36 @@ class RecoveryTest(unittest.TestCase):
             recovered, report = recover_prefix(source, plan, evidence(source, plan))
             self.assertEqual(source['results'], recovered['results'])
             self.assertEqual('legacy', report['next_step'])
+
+    def test_reuses_only_conditionally_skipped_steps_and_finds_next_real_step(self):
+        fixture = self.fixture()
+        with fixture.project() as (root, path, data):
+            plan = fixture.plan(root, path, data)
+            prefix = [fixture.result('detect', 'php72'), fixture.result('legacy', 'passed')]
+            skipped = advance_recipe({'plan': plan, 'results': prefix})['result']
+            source = {'plan': plan, 'results': prefix + [skipped]}
+            checks = evidence_template(source, plan)
+            for check in checks['checks']:
+                check.update(valid=True, reason='Verified local fixture',
+                             source_dependencies={'head': 'unchanged'},
+                             current_dependencies={'head': 'unchanged'})
+            recovered, report = recover_prefix(source, plan, checks)
+            self.assertEqual(source['results'], recovered['results'])
+            self.assertEqual('aggregate', report['next_step'])
+            without_skipped = {'plan': plan, 'results': prefix}
+            pending, report = recover_prefix(without_skipped, plan, evidence(without_skipped, plan))
+            self.assertEqual(prefix, pending['results'])
+            self.assertEqual('aggregate', report['next_step'])
+            data['steps'][2]['when']['equals'] = 'php72'
+            changed = fixture.plan(root, path, data)
+            changed_checks = evidence_template(source, changed)
+            for check in changed_checks['checks']:
+                check.update(valid=True, reason='Verified local fixture',
+                             source_dependencies={'head': 'unchanged'},
+                             current_dependencies={'head': 'unchanged'})
+            shortened, report = recover_prefix(source, changed, changed_checks)
+            self.assertEqual(prefix, shortened['results'])
+            self.assertEqual('unit', report['next_step'])
 
     def test_array_output_is_revalidated_before_recovery(self):
         fixture = self.fixture()
