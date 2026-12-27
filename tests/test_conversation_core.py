@@ -148,6 +148,44 @@ class ConversationCoreTest(unittest.TestCase):
         self.assertIn("Commit verificato", reply.text)
         self.assertIn("Prossimo passo: review.", reply.text)
 
+    def test_supervisor_catalog_choice_uses_active_adapter_and_resumes_after_answer(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        service = ConversationService(self.root, self.root / "identities.json",
+                                      ConversationConfig("chat", "supervise", "codex"), Mock())
+        binding = IssueBinding(42, self.root / "issue-42", "discord", "thread-42")
+        message = InboundMessage(ChannelRef("discord", "thread-42"), "run", "user-1",
+                                 "!run", NOW.isoformat(), language="it")
+        request = {'kind': 'catalog-choice', 'id': 'a' * 32, 'issue': 42,
+                   'request_sha256': 'b' * 64}
+        current = {'id': request['id'], 'request_sha256': request['request_sha256'],
+                   'semantic': {'question': 'Scegli il percorso verificato.', 'options': [
+                       {'id': 'restart_correction', 'label': 'Avvia correzione', 'description': 'Nuovo attempt'},
+                       {'id': 'hold', 'label': 'Resta in pausa', 'description': 'Nessun effetto'}]}}
+        result = {'issue': 42, 'profile': 'supervised-epic-draft-prs', 'status': 'input-required',
+                  'reason': 'Decisione richiesta', 'missing_inputs': ['verification_choice'],
+                  'human_request': request}
+        with patch.object(service, '_run', return_value=result), \
+             patch('ai_evo_skills.catalog_confirmation.pending', return_value=current), \
+             patch('ai_evo_skills.catalog_confirmation.present', return_value=current), \
+             patch('ai_evo_skills.catalog_confirmation.text', return_value=current['semantic']['question']):
+            reply = service._supervise(self.store, binding, message, 'alice', 'supervised-epic-draft-prs')
+        self.assertEqual('input_request', reply.kind)
+        self.assertEqual(['restart_correction', 'hold'],
+                         [action['command'].split()[-1] for action in reply.actions])
+        self.assertEqual('supervisor_catalog_choice', self.store.get_pending()['kind'])
+        identities = Mock()
+        identities.assignee.return_value = True
+        chosen = InboundMessage(message.channel, 'choice', 'user-1',
+                                discord_command_text(reply.actions[0]['command']), NOW.isoformat(), language='it')
+        with patch('ai_evo_skills.catalog_confirmation.answer', return_value={'choice': 'restart_correction'}), \
+             patch.object(service, '_supervise', return_value='resumed') as resume:
+            self.assertEqual('resumed', service._handle_authorized(
+                self.store, binding, chosen, {'repository': 'owner/repo', 'assignees': ['alice']},
+                identities, SimpleNamespace(developer_id='alice')))
+        self.assertEqual('supervised-epic-draft-prs', resume.call_args.args[-1])
+        self.assertIsNone(self.store.get_pending())
+
     def test_generic_plan_revision_apply_handoff_uses_project_script(self):
         project = self.root / "neutral-project"
         config = project / ".ai-evo-prj/skills/config"

@@ -192,6 +192,7 @@ class CatalogAgentRunner:
         environment.pop("AI_EVO_CONVERSATION_REQUIRED", None)
         environment.pop("AI_EVO_CONVERSATION_DRAFT_ID", None)
         environment.pop("AI_EVO_CATALOG_ADAPTER", None)
+        environment.pop("AI_EVO_HUMAN_ADAPTER", None)
         if catalog_adapter is not None:
             environment["AI_EVO_CATALOG_ADAPTER"] = catalog_adapter
         if conversation_required:
@@ -205,6 +206,8 @@ class CatalogAgentRunner:
         output_adapter = supplied.pop("output_adapter", None)
         if output_adapter is not None and output_adapter not in {"discord", "cli"}:
             raise ConversationError("unsupported conversation output adapter")
+        if output_adapter is not None:
+            environment["AI_EVO_HUMAN_ADAPTER"] = output_adapter
         argv = [*self.executable, "runtime", "command", "plan", command,
                 "--adapter", adapter, "--conversation-origin", "--inputs-json-stdin"]
         try:

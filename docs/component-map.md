@@ -186,6 +186,10 @@ the interactive command CLI own delivery and response collection. The catalog ca
 supply an answer through `human-input request`; it must re-read the same semantic
 request and revalidate evidence. Successful command output contracts remain separate
 from the additive `input-required` pause branch.
+`native_catalog.py` registers a raw catalog question after validating a direct
+command's output and binds it to its explicit native adapter. The interactive CLI
+registers the same raw shape before terminal presentation. Neither path maps a
+choice to a project recipe; the catalog's entry gate owns that validation.
 
 For issue creation, `catalog_confirmation.creation_authorization` reads the existing
 human-validated `IssueCreationService` dialogue without accepting a new approval

@@ -63,7 +63,9 @@ def _read(store):
     return value
 
 
-def request(workspace, semantic):
+def request(workspace, semantic, *, adapter=None):
+    if adapter is not None and adapter not in {'discord', 'cli', 'codex', 'claude'}:
+        raise ConversationError('invalid catalog question delivery adapter')
     digest=validate(semantic);store=store_for(workspace,semantic['issue'])
     with store.locked():
         value=_read(store)
@@ -71,7 +73,7 @@ def request(workspace, semantic):
             now=datetime.now(timezone.utc)
             value={'schema_version':1,'kind':'catalog-choice','id':uuid.uuid4().hex,'issue':semantic['issue'],
                 'request_sha256':digest,'semantic':semantic,'status':'pending','origin':None,
-                'delivery_adapter':(os.environ.get('AI_EVO_HUMAN_ADAPTER') or
+                'delivery_adapter':(adapter or os.environ.get('AI_EVO_HUMAN_ADAPTER') or
                                     ('discord' if os.environ.get('AI_EVO_CONVERSATION_REQUIRED')=='1' else
                                      os.environ.get('AI_EVO_ADAPTER') if os.environ.get('AI_EVO_ADAPTER') in {'codex','claude'} else 'cli')),
                 'created_at':now.isoformat(),'expires_at':(now+timedelta(minutes=30)).isoformat()}
@@ -168,6 +170,10 @@ def terminal_answer(workspace, value):
     import getpass
     if os.environ.get('AI_EVO_CAPABILITY_DIRECTORY') or os.environ.get('AI_EVO_CONVERSATION_REQUIRED') == '1': return False
     semantic=value.get('human_request') if isinstance(value,dict) else None
+    if isinstance(semantic,dict) and set(semantic)=={'command','issue','question','options','snapshot'}:
+        registered=request(workspace,semantic)
+        semantic={'kind':'catalog-choice','id':registered['id'],'issue':registered['issue'],
+                  'request_sha256':registered['request_sha256']}
     if not isinstance(semantic,dict) or semantic.get('kind')!='catalog-choice': return False
     current=pending(workspace,semantic['issue'])
     if not current or current['id']!=semantic.get('id') or current.get('delivery_adapter')!='cli': return False

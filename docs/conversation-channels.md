@@ -420,6 +420,17 @@ connect the client to the existing catalog runtime and trusted human-input flow:
 | `answer_refinement_question(issue, artifacts_dir)` | Present one validated paused refinement question in the active Codex/Claude client and return a scoped answer envelope for replanning the same recipe attempt. The model cannot pass the answer as an argument. |
 | `resume_recipe_suffix(issue, artifacts_dir)` | Present the existing catalog choice in the active Codex/Claude client, verify the original recipe journal and checkpoint, then retry only its paused final command. The model cannot supply the choice. |
 
+For a direct script command that returns a catalog-owned question with
+`command`, `issue`, `question`, `options` and `snapshot`, the wrapper registers
+the exact question with `catalog_confirmation` before presenting it to Codex
+or Claude. The answer is recorded in that native adapter, and the command is
+re-executed against its current inputs. An interactive CLI command uses the
+same registration before asking on its terminal. The catalog remains
+responsible for mapping each option to an executable action and revalidating
+the answer at recipe entry; the core does not select a project recipe.
+Managed conversation turns pass their output adapter explicitly to the child
+process, so a CLI question cannot be registered for Discord by default.
+
 `execute_catalog_command` is not a fallback for `confirm_remote_effect`: a pending
 remote effect requires its dedicated confirmation tool. The AI can request a
 question, but cannot supply human consent in the tool arguments. See

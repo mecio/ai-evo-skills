@@ -129,16 +129,18 @@ if 'plan' in sys.argv:
 else:
     print(json.dumps({'cwd': os.getcwd(),
                       'required': os.environ.get('AI_EVO_CONVERSATION_REQUIRED'),
+                      'human_adapter': os.environ.get('AI_EVO_HUMAN_ADAPTER'),
                       'draft_id': os.environ.get('AI_EVO_CONVERSATION_DRAFT_ID')}))
 """)
         fake.chmod(0o700)
         runner = CatalogAgentRunner(self.project, executable=(str(fake),))
-        result = runner.run("turn-1", "chat", "codex", {"issue": "42"},
+        result = runner.run("turn-1", "chat", "codex", {"issue": "42", "output_adapter": "cli"},
                             self.root / "artifacts/turn-1", read_only=True,
                             project_root=other, conversation_required=True,
                             conversation_draft_id="a" * 32)
         self.assertEqual(str(other), result.value["cwd"])
         self.assertEqual("1", result.value["required"])
+        self.assertEqual("cli", result.value["human_adapter"])
         self.assertEqual("a" * 32, result.value["draft_id"])
 
     def test_service_blocks_unbound_turn_and_passes_bound_checkout(self) -> None:

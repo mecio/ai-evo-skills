@@ -93,6 +93,44 @@ class CatalogConfirmationTest(unittest.TestCase):
                 self.assertEqual('yes',c.request(self.root,semantic)['choice'])
                 self.assertEqual('Adopted',client.messages[-1]['result']['content'][0]['text'])
 
+    def test_native_script_command_registers_catalog_question_before_presentation(self):
+        from ai_evo_skills.native_catalog import execute_command
+        from subprocess import CompletedProcess
+        from unittest.mock import patch
+        semantic = {**self.semantic, 'command': 'epic-verification-choice'}
+        plan = {'application': {'script_execution': {'kind': 'script'}}}
+        def fake_run(argv, **kwargs):
+            if 'plan' in argv:
+                return CompletedProcess(argv, 0, json.dumps(plan), '')
+            artifacts = Path(argv[argv.index('--artifacts-dir') + 1])
+            artifacts.mkdir(parents=True)
+            (artifacts / 'output.json').write_text(json.dumps({
+                'status': 'input-required', 'human_request': semantic}))
+            return CompletedProcess(argv, 3, '', '')
+        with patch.dict('os.environ', {'AI_EVO_HUMAN_ADAPTER': ''}), \
+             patch('ai_evo_skills.native_catalog.subprocess.run', side_effect=fake_run):
+            result, _ = execute_command(self.root, 'claude', 'native-1', semantic['command'], {'issue': '1'})
+        request = result['human_request']
+        self.assertEqual('catalog-choice', request['kind'])
+        self.assertEqual(request['id'], c.pending(self.root, 1)['id'])
+        self.assertEqual('claude', c.pending(self.root, 1)['delivery_adapter'])
+        c.present(self.root, 1, request['id'], adapter='claude', session='native-1', actor='human')
+        c.answer(self.root, 1, request['id'], 'yes', adapter='claude', session='native-1', actor='human')
+        self.assertEqual('yes', c.recorded(self.root, 1)['choice'])
+
+    def test_interactive_cli_registers_raw_catalog_question(self):
+        class Terminal:
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def write(self, _): return None
+            def flush(self): return None
+            def readline(self): return 'yes\n'
+        with mock.patch('builtins.open', return_value=Terminal()), \
+             mock.patch.dict('os.environ', {'AI_EVO_HUMAN_ADAPTER': 'cli'}):
+            self.assertTrue(c.terminal_answer(self.root, {'status': 'input-required',
+                                                           'human_request': self.semantic}))
+        self.assertEqual('yes', c.recorded(self.root, 1)['choice'])
+
     def test_conversation_answer_preserves_assignee_and_owner_gates(self):
         from test_conversation_wip_adoption import WipAdoptionTest
         f=WipAdoptionTest();f.setUp();self.addCleanup(f.doCleanups)

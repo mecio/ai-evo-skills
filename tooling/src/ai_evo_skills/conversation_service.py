@@ -1539,6 +1539,17 @@ class ConversationService:
                                              adapter=message.channel.adapter, session=message.channel.conversation_id,
                                              actor=developer.developer_id, received_at=message.received_at)
             suffix = store.get_pending()
+            if (isinstance(suffix, dict) and suffix.get('kind') == 'supervisor_catalog_choice'
+                    and suffix.get('request_id') == identity):
+                if (suffix.get('actor') != developer.developer_id
+                        or suffix.get('adapter') != message.channel.adapter
+                        or suffix.get('conversation_id') != message.channel.conversation_id):
+                    raise ConversationError('Catalog choice belongs to another human adapter session.')
+                profile = suffix.get('profile')
+                if not isinstance(profile, str) or not profile:
+                    raise ConversationError('Catalog choice has no supervisor profile.')
+                store.set_pending(None)
+                return self._supervise(store, binding, message, developer.developer_id, profile)
             if isinstance(suffix, dict) and suffix.get('kind') == 'recipe_suffix' and suffix.get('request_id') == identity:
                 if recorded_choice['choice'] != 'yes':
                     store.set_pending(None)
@@ -2937,6 +2948,35 @@ class ConversationService:
             raise ConversationError("invalid supervisor reason")
         if value.get('_recipe_presentations'):
             reason = '\n\n'.join([*value['_recipe_presentations'], reason])
+        human_request = value.get('human_request')
+        if human_request is not None:
+            if (not isinstance(human_request, dict)
+                    or set(human_request) != {'kind', 'id', 'issue', 'request_sha256'}
+                    or human_request.get('kind') != 'catalog-choice'
+                    or human_request.get('issue') != binding.issue):
+                raise ConversationError('invalid project catalog question')
+            from .catalog_confirmation import pending as pending_catalog, present as present_catalog, text as catalog_text
+            current = pending_catalog(self.worklog_root.parent, binding.issue)
+            if (not current or current['id'] != human_request['id']
+                    or current['request_sha256'] != human_request['request_sha256']):
+                raise ConversationError('catalog question changed before presentation')
+            shown = present_catalog(self.worklog_root.parent, binding.issue, current['id'],
+                                    adapter=message.channel.adapter,
+                                    session=message.channel.conversation_id, actor=actor)
+            store.set_pending({'schema_version': 1, 'kind': 'supervisor_catalog_choice',
+                               'issue': binding.issue, 'profile': profile, 'request_id': current['id'],
+                               'adapter': message.channel.adapter,
+                               'conversation_id': message.channel.conversation_id, 'actor': actor})
+            actions = tuple({'label': option['label'],
+                             'command': f"!confirm-catalog {current['id']} {option['id']}"}
+                            for option in shown['semantic']['options'])
+            prompt = catalog_text(shown)
+            if message.channel.adapter != 'discord':
+                prompt += (f"\n\nRispondi con /confirm-catalog {current['id']} <id-opzione>."
+                           if message.language == 'it' else
+                           f"\n\nReply with /confirm-catalog {current['id']} <option-id>.")
+            return self._reply(message, 'input_request', prompt,
+                               actions=actions if message.channel.adapter == 'discord' else ())
         if status == "input-required" and value.get("missing_inputs"):
             missing = value.get("missing_inputs")
             if not isinstance(missing, list) or any(not isinstance(item, str) for item in missing):

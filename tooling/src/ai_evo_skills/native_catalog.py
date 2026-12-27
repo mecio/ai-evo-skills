@@ -29,5 +29,14 @@ def execute_command(workspace, adapter, session, name, inputs):
     output = artifacts / 'output.json'
     if not output.is_file(): raise ConversationError('catalog execution did not produce validated output')
     value = json.loads(output.read_text())
+    semantic = value.get('human_request') if isinstance(value, dict) else None
+    if isinstance(semantic, dict) and set(semantic) == {'command', 'issue', 'question', 'options', 'snapshot'}:
+        from .catalog_confirmation import request
+        requested_issue = inputs.get('issue', inputs.get('epic_issue'))
+        if requested_issue is not None and str(semantic['issue']) != requested_issue:
+            raise ConversationError('catalog question issue differs from the requested issue')
+        registered = request(workspace, semantic, adapter=adapter)
+        value['human_request'] = {'kind': 'catalog-choice', 'id': registered['id'],
+                                  'issue': registered['issue'], 'request_sha256': registered['request_sha256']}
     presentation = artifacts / 'output.md'
     return value, presentation.read_text() if presentation.is_file() else result.stdout
