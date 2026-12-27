@@ -61,6 +61,9 @@
         "recipe_journal_recovery": {
           "$ref": "#/$defs/local_script"
         },
+        "native_recipe_closure": {
+          "$ref": "#/$defs/local_script"
+        },
         "investigation_resolution": {
           "$ref": "#/$defs/local_script"
         },

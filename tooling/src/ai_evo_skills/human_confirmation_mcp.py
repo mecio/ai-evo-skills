@@ -17,6 +17,7 @@ EFFECT_TOOL = 'confirm_remote_effect'
 RESOLUTION_TOOL = 'resolve_investigated_error'
 REFINEMENT_TOOL = 'answer_refinement_question'
 RECIPE_SUFFIX_TOOL = 'resume_recipe_suffix'
+RECIPE_CLOSURE_TOOL = 'resume_recipe_closure'
 RECIPE_QUESTION_TOOL = 'answer_recipe_question'
 
 
@@ -191,6 +192,13 @@ class HumanInputServer:
                         'issue': {'type': 'integer', 'minimum': 1},
                         'artifacts_dir': {'type': 'string', 'minLength': 1}}},
                 'annotations': {'readOnlyHint': False, 'destructiveHint': False}}, {
+                'name': RECIPE_CLOSURE_TOOL,
+                'description': 'Resume a project-verified direct recipe closure from its original native journal. The project selects the recipe and verifies the unchanged prefix; the core executes only the permitted suffix in the same attempt.',
+                'inputSchema': {'type': 'object', 'additionalProperties': False,
+                    'required': ['issue', 'artifacts_dir'], 'properties': {
+                        'issue': {'type': 'integer', 'minimum': 1},
+                        'artifacts_dir': {'type': 'string', 'minLength': 1}}},
+                'annotations': {'readOnlyHint': False, 'destructiveHint': False}}, {
                 'name': RECIPE_QUESTION_TOOL,
                 'description': 'Ask the human the single validated question from a paused mapped recipe in this native adapter. Return a receipt bound to its original plan, pause, session and attempt.',
                 'inputSchema': {'type': 'object', 'additionalProperties': False,
@@ -206,7 +214,7 @@ class HumanInputServer:
                 if previous != params: self.error(identity, -32600, 'Request ID reused with different arguments')
                 else: self.send({'id': identity, 'result': result})
                 return
-            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL, RESOLUTION_TOOL, REFINEMENT_TOOL, RECIPE_SUFFIX_TOOL, RECIPE_QUESTION_TOOL}: raise ValueError('unknown core wrapper tool')
+            if not isinstance(params, dict) or params.get('name') not in {TOOL, COMMAND_TOOL, EFFECT_TOOL, RESOLUTION_TOOL, REFINEMENT_TOOL, RECIPE_SUFFIX_TOOL, RECIPE_CLOSURE_TOOL, RECIPE_QUESTION_TOOL}: raise ValueError('unknown core wrapper tool')
             args = params.get('arguments')
             if params['name'] in {TOOL, RESOLUTION_TOOL}:
                 if not isinstance(args, dict) or set(args) != {'issue'} or type(args['issue']) is not int or args['issue'] < 1:
@@ -218,7 +226,7 @@ class HumanInputServer:
                         or not isinstance(args['request_id'], str)
                         or not re.fullmatch(r'[0-9a-f]{24}', args['request_id'])):
                     raise ValueError('remote confirmation accepts only issue and request_id; never consent or actor')
-            elif params['name'] in {REFINEMENT_TOOL, RECIPE_SUFFIX_TOOL}:
+            elif params['name'] in {REFINEMENT_TOOL, RECIPE_SUFFIX_TOOL, RECIPE_CLOSURE_TOOL}:
                 if (not isinstance(args, dict) or set(args) != {'issue', 'artifacts_dir'}
                         or type(args['issue']) is not int or args['issue'] < 1
                         or not isinstance(args['artifacts_dir'], str) or not args['artifacts_dir']):
@@ -234,6 +242,56 @@ class HumanInputServer:
             elif (not isinstance(args, dict) or set(args) != {'command', 'inputs'}):
                 raise ValueError('catalog wrapper accepts only command and inputs')
             try:
+                if params['name'] == RECIPE_CLOSURE_TOOL:
+                    from .conversation_store import IssueConversationStore
+                    from .native_refinement_answer import _developer
+                    from .conversation_plan_validation import local_handoff_script, _call
+                    from .conversation_skill_runner import execute_resolved_recipe
+                    from .discord_publisher import resolve_worklog_root
+                    worklog = resolve_worklog_root(self.workspace)
+                    issue_root = worklog / f"issue-{args['issue']}"
+                    owner = IssueConversationStore(worklog, args['issue']).snapshot()['owner_channel']
+                    if owner is not None and owner != self.adapter:
+                        raise ConversationError('Resume this issue in its owning conversation adapter.')
+                    _developer(self.workspace, args['issue'])
+                    source = Path(args['artifacts_dir']).absolute()
+                    if not source.resolve(strict=True).is_relative_to(issue_root.resolve(strict=True)):
+                        raise ConversationError('native closure source belongs to another issue')
+                    script = local_handoff_script(self.workspace, self.workspace,
+                                                  'native_recipe_closure')
+                    arguments = ['inspect-native', '--issue', str(args['issue']),
+                                 '--source', str(source), '--adapter', self.adapter]
+                    checked = _call(script, self.workspace, arguments, max_output=512 * 1024, timeout=60)
+                    if (checked.get('status') != 'ready' or checked.get('issue') != args['issue']
+                            or checked.get('adapter') != self.adapter
+                            or not isinstance(checked.get('recipe'), str)
+                            or not isinstance(checked.get('session_name'), str)
+                            or not isinstance(checked.get('inputs'), dict)
+                            or any(not isinstance(key, str) or not isinstance(value, str)
+                                   for key, value in checked['inputs'].items())
+                            or not isinstance(checked.get('recovery'), dict)):
+                        raise ConversationError(checked.get('reason') or 'project did not verify native recipe closure')
+                    directory = issue_root / 'native-recipe-resume' / uuid.uuid4().hex
+                    directory.mkdir(parents=True, mode=0o700)
+                    previous_directory = Path.cwd()
+                    try:
+                        os.chdir(self.workspace)
+                        output = execute_resolved_recipe(checked['recipe'], self.adapter,
+                            checked['inputs'], directory, 900, recovery=checked['recovery'],
+                            verify_recovery=lambda: {'ready': _call(script, self.workspace, arguments,
+                                max_output=512 * 1024, timeout=60) == checked})
+                    finally:
+                        os.chdir(previous_directory)
+                    try:
+                        rendered_output = json.loads(output)
+                    except (TypeError, ValueError):
+                        rendered_output = output
+                    value = {'schema_version': 1, 'status': 'complete', 'issue': args['issue'],
+                             'recipe': checked['recipe'], 'session': checked['session_name'],
+                             'artifacts_dir': str(directory), 'output': rendered_output}
+                    result = self.result(identity, value)
+                    self.completed[identity] = (params, result)
+                    return
                 if params['name'] == RECIPE_QUESTION_TOOL:
                     if not self.form_supported:
                         raise ConversationError('This client does not support native form elicitation.')

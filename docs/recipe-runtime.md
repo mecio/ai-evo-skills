@@ -35,6 +35,19 @@ Adapter transport, identity, draft state, human consent and remote-effect gates
 remain in their existing components. The same validated entry precedes the
 ordinary recipe journal and runtime for every adapter.
 
+A project may map `handoffs.native_recipe_closure` to a local verifier in
+`conversation-routing.yaml`. For a directly coordinated Codex or Claude
+recipe, the coordinator saves the original plan, ordered results and command
+artifacts under the issue work area. If its closure is interrupted, the
+`resume_recipe_closure` MCP tool takes only the issue and that artifact
+directory. The core asks the mapped project verifier to check the original
+journal, session, attempt and current dependencies, then uses `recover_prefix`
+and the ordinary recipe runtime for the verified suffix. The project is
+queried again immediately before execution. The core permits only direct
+scripts and host worklog checkpoints in this suffix; it cannot rerun AI steps
+or infer missing results. This route is optional and contains no project
+recipe names in the core.
+
 For a pending issue-creation dialogue, the host supplies a bound step guard
 with the prior draft, session and exact adapter action. The conversation
 runner resolves the catalog's `dialogue` area to its single step and applies

@@ -21,7 +21,7 @@ def local_handoff_script(project: Path, coordinator: Path, role: str) -> Path:
     """Resolve a configured local script in the bound coordinator checkout."""
     if role not in {"plan_validation", "implementation_plan", "plan_revision_choices",
                     "plan_revision_preflight", "plan_revision_base", "plan_revision_apply",
-                    "plan_content_preflight", "wip_adoption", "recipe_journal_recovery", "sync_base",
+                    "plan_content_preflight", "wip_adoption", "recipe_journal_recovery", "native_recipe_closure", "sync_base",
                     "investigation_resolution", "implementation_recovery", "workflow_actions"}:
         raise ConversationError("unknown local handoff")
     entry = ConversationRouting.from_project(project).handoff(role)
